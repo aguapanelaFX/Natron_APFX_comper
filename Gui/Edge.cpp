@@ -32,6 +32,7 @@
 #include <QSize>
 #include <QPainter>
 #include <sstream>
+#include "Gui/GuiDefines.h"
 #include <QApplication>
 #include <QGraphicsScene>
 
@@ -57,9 +58,11 @@
 
 #define EDGE_LENGTH_MIN 0.1
 #define ARROW_OFFSET 3 // offset of the arrow tip from the object border
-#define ARROW_SIZE_CONNECTED 10 // SOLVFX: small heads (was 14)
-#define ARROW_SIZE_DISCONNECTED 8 // SOLVFX (was 10)
-#define ARROW_HEAD_ANGLE ( M_PI / 5 ) // SOLVFX: 36 degrees, short wide heads
+// SOLVFX: arrow heads 12 long x 8 wide at an 18px node height, scaled to our node height
+#define SOLVFX_GRAPH_SCALE ( NODE_HEIGHT / 18. )
+#define ARROW_SIZE_CONNECTED ( 12.65 * SOLVFX_GRAPH_SCALE )
+#define ARROW_SIZE_DISCONNECTED ( 12.65 * SOLVFX_GRAPH_SCALE )
+#define ARROW_HEAD_ANGLE ( 2. * std::atan(4. / 12.) ) // SOLVFX: 12 long, 8 wide
 
 // number of offset pixels from the arrow that determine if a click is contained in the arrow or not
 #define kGraphicalContainerOffset 10
@@ -539,7 +542,7 @@ Edge::initLine()
     if (dest) {
         dst = destBBOX.center();
     } else if (source && !dest) {
-        dst = QPointF( sourceBBOX.x(), sourceBBOX.y() ) + QPointF(srcNodeSize.width() / 2., srcNodeSize.height() + 10);
+        dst = QPointF( sourceBBOX.x(), sourceBBOX.y() ) + QPointF(srcNodeSize.width() / 2., srcNodeSize.height() + 8 * SOLVFX_GRAPH_SCALE); // SOLVFX: short output stub
     }
 
     std::vector<QLineF> dstEdges;
@@ -931,8 +934,7 @@ Edge::paint(QPainter *painter,
     headPath.closeSubpath();
     myPen.setColor(arrowColor);
     myPen.setJoinStyle(Qt::MiterJoin);
-    painter->fillPath(headPath, color);
-    painter->strokePath(headPath, myPen); // also draw the outline, or arrows are too small
+    painter->fillPath(headPath, color); // SOLVFX: filled only, so the head is exactly its set size
 
     if (_imp->paintBendPoint) {
         QRectF arcRect(_imp->middlePoint.x() - 5, _imp->middlePoint.y() - 5, 10, 10);

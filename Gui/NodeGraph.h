@@ -126,6 +126,13 @@ public:
     void solvfxReconnectStamps(const NodesGuiList& nodes);
     void solvfxConnectSelection();
     bool solvfxPasteInStream();
+
+    // SOLVFX toolsets: saved groups of nodes, pasted back from the node graph menu or the Tab search
+    static QString solvfxToolsetDir();
+    static QStringList solvfxToolsetNames(); // relative paths without extension, "folder/name"
+    void solvfxCreateToolset();
+    bool solvfxLoadToolset(const QString& name, const QPointF& scenePos);
+    void solvfxDeleteToolset(const QString& name);
     NodeGuiPtr solvfxCreateStampNode(const char* pluginID, const QPointF& pos);
     NodeGuiPtr solvfxMakeStampOf(const NodeGuiPtr& anchor, const QPointF* atPos = 0);
     QPointF solvfxPosUnderCursor() const;

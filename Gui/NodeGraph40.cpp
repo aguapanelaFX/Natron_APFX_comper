@@ -27,6 +27,7 @@
 #include "NodeGraphPrivate.h"
 
 #include <limits>
+#include <cstring>
 #include <set>
 #include <sstream> // stringstream
 #include <stdexcept>
@@ -50,6 +51,12 @@ GCC_DIAG_ON(unused-parameter)
 #include <QClipboard>
 #include <QMimeData>
 #include <QUndoStack>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QInputDialog>
+#include <QMessageBox>
 
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -152,6 +159,128 @@ NodeGraph::copySelectedNodes()
 
     //ownership is transferred to the clipboard
     clipboard->setMimeData(mimedata);
+}
+
+// ============================================================================ SOLVFX toolsets
+#define SOLVFX_TOOLSET_EXT "solvtoolset"
+
+QString
+NodeGraph::solvfxToolsetDir()
+{
+    return QDir::homePath() + QString::fromUtf8("/.solvfx/ToolSets");
+}
+
+QStringList
+NodeGraph::solvfxToolsetNames()
+{
+    QStringList ret;
+    const QDir root( solvfxToolsetDir() );
+    if ( !root.exists() ) {
+        return ret;
+    }
+    QDirIterator it( root.absolutePath(), QStringList() << QString::fromUtf8("*." SOLVFX_TOOLSET_EXT), QDir::Files, QDirIterator::Subdirectories );
+    while ( it.hasNext() ) {
+        const QString path = it.next();
+        QString rel = root.relativeFilePath(path);
+        rel.chop( (int)std::strlen(SOLVFX_TOOLSET_EXT) + 1 );
+        ret << rel;
+    }
+    ret.sort(Qt::CaseInsensitive);
+
+    return ret;
+}
+
+static QString
+solvfxToolsetPath(const QString& name)
+{
+    return NodeGraph::solvfxToolsetDir() + QLatin1Char('/') + name + QString::fromUtf8("." SOLVFX_TOOLSET_EXT);
+}
+
+void
+NodeGraph::solvfxCreateToolset()
+{
+    if ( _imp->_selection.empty() ) {
+        Dialogs::warningDialog( tr("Create toolset").toStdString(), tr("Select the nodes to save as a toolset first.").toStdString() );
+
+        return;
+    }
+    bool ok = false;
+    QString name = QInputDialog::getText( this, tr("Create toolset"),
+                                          tr("toolset name (use / for sub-menus, e.g. keying/screen setup)"),
+                                          QLineEdit::Normal, QString(), &ok ).trimmed();
+    if ( !ok || name.isEmpty() ) {
+        return;
+    }
+    name.replace( QLatin1Char('\\'), QLatin1Char('/') );
+    name.remove( QString::fromUtf8("..") );
+    while ( name.startsWith( QLatin1Char('/') ) ) {
+        name.remove(0, 1);
+    }
+    if ( name.isEmpty() ) {
+        return;
+    }
+    const QString path = solvfxToolsetPath(name);
+    if ( QFile::exists(path) &&
+         ( QMessageBox::question( this, tr("Create toolset"), tr("A toolset named \"%1\" already exists. Replace it?").arg(name),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No ) != QMessageBox::Yes ) ) {
+        return;
+    }
+
+    NodeClipBoard cb;
+    _imp->copyNodesInternal(_imp->_selection, cb);
+    std::ostringstream ss;
+    try {
+        boost::archive::xml_oarchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Clipboard", cb);
+    } catch (...) {
+        Dialogs::errorDialog( tr("Create toolset").toStdString(), tr("Could not save the selected nodes.").toStdString() );
+
+        return;
+    }
+    QDir().mkpath( QFileInfo(path).absolutePath() );
+    QFile f(path);
+    if ( !f.open(QIODevice::WriteOnly | QIODevice::Truncate) ) {
+        Dialogs::errorDialog( tr("Create toolset").toStdString(), tr("Could not write %1").arg(path).toStdString() );
+
+        return;
+    }
+    const std::string data = ss.str();
+    f.write( data.c_str(), (qint64)data.size() );
+}
+
+bool
+NodeGraph::solvfxLoadToolset(const QString& name,
+                             const QPointF& scenePos)
+{
+    QFile f( solvfxToolsetPath(name) );
+    if ( !f.open(QIODevice::ReadOnly) ) {
+        return false;
+    }
+    const QByteArray data = f.readAll();
+    NodeClipBoard cb;
+    try {
+        std::stringstream ss( std::string( data.constData(), (std::size_t)data.size() ) );
+        boost::archive::xml_iarchive iArchive(ss);
+        iArchive >> boost::serialization::make_nvp("Clipboard", cb);
+    } catch (...) {
+        Dialogs::errorDialog( tr("Toolset").toStdString(), tr("Could not read the toolset \"%1\".").arg(name).toStdString() );
+
+        return false;
+    }
+    std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+    _imp->pasteNodesInternal(cb, _imp->_root->mapFromScene(scenePos), true, &newNodes);
+
+    return true;
+}
+
+void
+NodeGraph::solvfxDeleteToolset(const QString& name)
+{
+    if ( QMessageBox::question( this, tr("Delete toolset"), tr("Delete the toolset \"%1\"?").arg(name),
+                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No ) != QMessageBox::Yes ) {
+        return;
+    }
+    QFile::remove( solvfxToolsetPath(name) );
 }
 
 void

@@ -358,12 +358,25 @@ NodeGui::getColorFromGrouping(QColor* color)
     // SOLVFX: category colors come from Preferences > Nodegraph colors (defaults =
     // SOLVFX palette); 3D nodes have no preference yet
     if (!isBd && (majGroup == PLUGIN_GROUP_3D) && !iseffect->isReader() && !iseffect->isWriter()) {
-        color->setRgb(0x53, 0x7f, 0x35);
+        std::list<std::string>::const_iterator it = grouping.begin();
+        const std::string sub = (grouping.size() > 1) ? *(++it) : std::string();
+        if (sub == "Lights") {
+            color->setRgb(0xc9, 0x99, 0x44); // SOLVFX: lights amber
+        } else if (sub == "Shading") {
+            color->setRgb(0xff, 0x50, 0x00); // SOLVFX: materials / shaders orange
+        } else {
+            color->setRgb(0x00, 0x64, 0x13); // SOLVFX: geometry, cameras, scene, render: dark green
+        }
 
         return true;
     }
 
     const std::string pid = internalNode->getPluginID();
+    if (pid.find("OCIO") != std::string::npos) {
+        color->setRgb(0x1c, 0xaa, 0x98); // SOLVFX: colour-management nodes teal
+
+        return true;
+    }
     if (pid.find("SoftClip") != std::string::npos) {
         settings->getTimeGroupColor(&r, &g, &b); // SOLVFX: SoftClip with the time nodes (olive)
     } else if ( (pid.find("Premult") != std::string::npos) || (pid.find("Unpremult") != std::string::npos) ) {
@@ -3433,11 +3446,17 @@ void
 NodeGui::setCurrentColor(const QColor & cIn)
 {
     // SOLVFX: nodes saved with the previous default colours get the new ones
+    // (any colour that was a SOLVFX default before the Dec 2026 node colour table is recomputed from the node type)
     QColor c = cIn;
     switch (c.rgb() & 0xffffff) {
-    case 0x7792c6: c = QColor(0x7f, 0x9b, 0xcf); break; // color group -> light blue
-    case 0xa89c7f: c = QColor(0x8f, 0x8d, 0x55); break; // time group -> olive
-    case 0xd9bd33: c = QColor(0xa8, 0xa8, 0xa8); break; // Write: yellow -> grey (like Read)
+    case 0x7792c6: case 0x7f9bcf: case 0xa89c7f: case 0x8f8d55: case 0xa8a8a8: case 0x969696: case 0xd4844a:
+    case 0xad80c8: case 0x62b862: case 0x1cbf3a: case 0x98406d: case 0x4c62bc: case 0x537f35: {
+        QColor g;
+        if ( getColorFromGrouping(&g) ) {
+            c = g;
+        }
+        break;
+    }
     default: break;
     }
     onSettingsPanelColorChanged(c);

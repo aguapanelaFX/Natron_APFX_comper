@@ -908,7 +908,7 @@ Settings::initializeKnobsNodeGraphColors()
 
 
     _defaultNodeColor = AppManager::createKnob<KnobColor>(this, tr("Default node color"), 3);
-    _defaultNodeColor->setName("solvfxDefaultNodeColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultNodeColor->setName("solvfxN3SolvfxDefaultNodeColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultNodeColor->setSimplified(true);
     _defaultNodeColor->setHintToolTip( tr("The default color used for newly created nodes.") );
 
@@ -922,67 +922,67 @@ Settings::initializeKnobsNodeGraphColors()
     _nodegraphColorsTab->addKnob(_defaultBackdropColor);
 
     _defaultReaderColor =  AppManager::createKnob<KnobColor>(this, tr(PLUGIN_GROUP_IMAGE_READERS), 3);
-    _defaultReaderColor->setName("solvfxReaderColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultReaderColor->setName("solvfxN3SolvfxReaderColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultReaderColor->setSimplified(true);
     _defaultReaderColor->setHintToolTip( tr("The color used for newly created Reader nodes.") );
     _nodegraphColorsTab->addKnob(_defaultReaderColor);
 
     _defaultWriterColor =  AppManager::createKnob<KnobColor>(this, tr(PLUGIN_GROUP_IMAGE_WRITERS), 3);
-    _defaultWriterColor->setName("solvfxWriterColor2"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultWriterColor->setName("solvfxWriterColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultWriterColor->setSimplified(true);
     _defaultWriterColor->setHintToolTip( tr("The color used for newly created Writer nodes.") );
     _nodegraphColorsTab->addKnob(_defaultWriterColor);
 
     _defaultGeneratorColor =  AppManager::createKnob<KnobColor>(this, tr("Generators"), 3);
-    _defaultGeneratorColor->setName("solvfxGeneratorColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultGeneratorColor->setName("solvfxN3SolvfxGeneratorColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultGeneratorColor->setSimplified(true);
     _defaultGeneratorColor->setHintToolTip( tr("The color used for newly created Generator nodes.") );
     _nodegraphColorsTab->addKnob(_defaultGeneratorColor);
 
     _defaultColorGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Color group"), 3);
-    _defaultColorGroupColor->setName("solvfxColorNodesColor2"); // SOLVFX: light blue (Nov 22) // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultColorGroupColor->setName("solvfxN3SolvfxColorNodesColor2"); // SOLVFX: light blue (Nov 22) // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultColorGroupColor->setSimplified(true);
     _defaultColorGroupColor->setHintToolTip( tr("The color used for newly created Color nodes.") );
     _nodegraphColorsTab->addKnob(_defaultColorGroupColor);
 
     _defaultFilterGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Filter group"), 3);
-    _defaultFilterGroupColor->setName("solvfxFilterNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultFilterGroupColor->setName("solvfxN3SolvfxFilterNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultFilterGroupColor->setSimplified(true);
     _defaultFilterGroupColor->setHintToolTip( tr("The color used for newly created Filter nodes.") );
     _nodegraphColorsTab->addKnob(_defaultFilterGroupColor);
 
     _defaultTransformGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Transform group"), 3);
-    _defaultTransformGroupColor->setName("solvfxTransformNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultTransformGroupColor->setName("solvfxN3SolvfxTransformNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultTransformGroupColor->setSimplified(true);
     _defaultTransformGroupColor->setHintToolTip( tr("The color used for newly created Transform nodes.") );
     _nodegraphColorsTab->addKnob(_defaultTransformGroupColor);
 
     _defaultTimeGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Time group"), 3);
-    _defaultTimeGroupColor->setName("solvfxTimeNodesColor2"); // SOLVFX: olive (Nov 22) // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultTimeGroupColor->setName("solvfxN3SolvfxTimeNodesColor2"); // SOLVFX: olive (Nov 22) // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultTimeGroupColor->setSimplified(true);
     _defaultTimeGroupColor->setHintToolTip( tr("The color used for newly created Time nodes.") );
     _nodegraphColorsTab->addKnob(_defaultTimeGroupColor);
 
     _defaultDrawGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Draw group"), 3);
-    _defaultDrawGroupColor->setName("solvfxDrawNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultDrawGroupColor->setName("solvfxN3SolvfxDrawNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultDrawGroupColor->setSimplified(true);
     _defaultDrawGroupColor->setHintToolTip( tr("The color used for newly created Draw nodes.") );
     _nodegraphColorsTab->addKnob(_defaultDrawGroupColor);
 
     _defaultKeyerGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Keyer group"), 3);
-    _defaultKeyerGroupColor->setName("solvfxKeyerNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultKeyerGroupColor->setName("solvfxN3SolvfxKeyerNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultKeyerGroupColor->setSimplified(true);
     _defaultKeyerGroupColor->setHintToolTip( tr("The color used for newly created Keyer nodes.") );
     _nodegraphColorsTab->addKnob(_defaultKeyerGroupColor);
 
     _defaultChannelGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Channel group"), 3);
-    _defaultChannelGroupColor->setName("solvfxChannelNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultChannelGroupColor->setName("solvfxN3SolvfxChannelNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultChannelGroupColor->setSimplified(true);
     _defaultChannelGroupColor->setHintToolTip( tr("The color used for newly created Channel nodes.") );
     _nodegraphColorsTab->addKnob(_defaultChannelGroupColor);
 
     _defaultMergeGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Merge group"), 3);
-    _defaultMergeGroupColor->setName("solvfxMergeNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultMergeGroupColor->setName("solvfxN3SolvfxMergeNodesColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultMergeGroupColor->setSimplified(true);
     _defaultMergeGroupColor->setHintToolTip( tr("The color used for newly created Merge nodes.") );
     _nodegraphColorsTab->addKnob(_defaultMergeGroupColor);
@@ -994,7 +994,7 @@ Settings::initializeKnobsNodeGraphColors()
     _nodegraphColorsTab->addKnob(_defaultViewsGroupColor);
 
     _defaultDeepGroupColor =  AppManager::createKnob<KnobColor>(this, tr("Deep group"), 3);
-    _defaultDeepGroupColor->setName("defaultDeepColor");
+    _defaultDeepGroupColor->setName("solvfxN3DefaultDeepColor");
     _defaultDeepGroupColor->setSimplified(true);
     _defaultDeepGroupColor->setHintToolTip( tr("The color used for newly created Deep nodes.") );
     _nodegraphColorsTab->addKnob(_defaultDeepGroupColor);
@@ -1241,7 +1241,7 @@ Settings::initializeKnobsNodeGraph()
 
 
     _disconnectedArrowLength = AppManager::createKnob<KnobInt>( this, tr("Disconnected arrow length") );
-    _disconnectedArrowLength->setName("disconnectedArrowLength");
+    _disconnectedArrowLength->setName("solvfxDisconnectedArrowLength");
     _disconnectedArrowLength->setHintToolTip( tr("The size of a disconnected node input arrow in pixels.") );
     _disconnectedArrowLength->disableSlider();
 
@@ -1617,7 +1617,7 @@ Settings::setDefaultValues()
     _nodeGraphSnapToGrid->setDefaultValue(false);
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
-    _disconnectedArrowLength->setDefaultValue(30);
+    _disconnectedArrowLength->setDefaultValue(50); // SOLVFX: ~35 at a 18px node height, scaled to ours
     _hideOptionalInputsAutomatically->setDefaultValue(false); // SOLVFX: mask inputs always visible, like Nuke
     _useInputAForMergeAutoConnect->setDefaultValue(false); // SOLVFX: B is the main stream (Nuke-like)
     _usePluginIconsInNodeGraph->setDefaultValue(true);
@@ -1759,51 +1759,51 @@ Settings::setDefaultValues()
 
 
     // Appearance/Node Graph
-    _defaultNodeColor->setDefaultValue(150/255., 0); // SOLVFX palette
-    _defaultNodeColor->setDefaultValue(150/255., 1); // SOLVFX palette
-    _defaultNodeColor->setDefaultValue(150/255., 2); // SOLVFX palette
+    _defaultNodeColor->setDefaultValue(204/255., 0); // SOLVFX: node colour table
+    _defaultNodeColor->setDefaultValue(204/255., 1);
+    _defaultNodeColor->setDefaultValue(204/255., 2);
     _defaultBackdropColor->setDefaultValue(0.45, 0);
     _defaultBackdropColor->setDefaultValue(0.45, 1);
     _defaultBackdropColor->setDefaultValue(0.45, 2);
-    _defaultGeneratorColor->setDefaultValue(168/255., 0); // SOLVFX palette
-    _defaultGeneratorColor->setDefaultValue(168/255., 1); // SOLVFX palette
-    _defaultGeneratorColor->setDefaultValue(168/255., 2); // SOLVFX palette
-    _defaultReaderColor->setDefaultValue(168/255., 0); // SOLVFX palette
-    _defaultReaderColor->setDefaultValue(168/255., 1); // SOLVFX palette
-    _defaultReaderColor->setDefaultValue(168/255., 2); // SOLVFX palette
-    _defaultWriterColor->setDefaultValue(168/255., 0); // SOLVFX palette: Write grey like Read
-    _defaultWriterColor->setDefaultValue(168/255., 1); // SOLVFX palette
-    _defaultWriterColor->setDefaultValue(168/255., 2); // SOLVFX palette
-    _defaultColorGroupColor->setDefaultValue(127/255., 0); // SOLVFX palette (light blue)
-    _defaultColorGroupColor->setDefaultValue(155/255., 1); // SOLVFX palette
-    _defaultColorGroupColor->setDefaultValue(207/255., 2); // SOLVFX palette
-    _defaultFilterGroupColor->setDefaultValue(212/255., 0); // SOLVFX palette
-    _defaultFilterGroupColor->setDefaultValue(132/255., 1); // SOLVFX palette
-    _defaultFilterGroupColor->setDefaultValue(74/255., 2); // SOLVFX palette
-    _defaultTransformGroupColor->setDefaultValue(173/255., 0); // SOLVFX palette
-    _defaultTransformGroupColor->setDefaultValue(128/255., 1); // SOLVFX palette
-    _defaultTransformGroupColor->setDefaultValue(200/255., 2); // SOLVFX palette
-    _defaultTimeGroupColor->setDefaultValue(143/255., 0); // SOLVFX palette (olive)
-    _defaultTimeGroupColor->setDefaultValue(141/255., 1); // SOLVFX palette
-    _defaultTimeGroupColor->setDefaultValue(85/255., 2); // SOLVFX palette
-    _defaultDrawGroupColor->setDefaultValue(98/255., 0); // SOLVFX palette
-    _defaultDrawGroupColor->setDefaultValue(184/255., 1); // SOLVFX palette
-    _defaultDrawGroupColor->setDefaultValue(98/255., 2); // SOLVFX palette
-    _defaultKeyerGroupColor->setDefaultValue(28/255., 0); // SOLVFX palette
-    _defaultKeyerGroupColor->setDefaultValue(191/255., 1); // SOLVFX palette
-    _defaultKeyerGroupColor->setDefaultValue(58/255., 2); // SOLVFX palette
-    _defaultChannelGroupColor->setDefaultValue(152/255., 0); // SOLVFX palette
-    _defaultChannelGroupColor->setDefaultValue(64/255., 1); // SOLVFX palette
-    _defaultChannelGroupColor->setDefaultValue(109/255., 2); // SOLVFX palette
-    _defaultMergeGroupColor->setDefaultValue(76/255., 0); // SOLVFX palette
-    _defaultMergeGroupColor->setDefaultValue(98/255., 1); // SOLVFX palette
-    _defaultMergeGroupColor->setDefaultValue(188/255., 2); // SOLVFX palette
+    _defaultGeneratorColor->setDefaultValue(192/255., 0); // SOLVFX: node colour table
+    _defaultGeneratorColor->setDefaultValue(192/255., 1);
+    _defaultGeneratorColor->setDefaultValue(192/255., 2);
+    _defaultReaderColor->setDefaultValue(204/255., 0); // SOLVFX: node colour table
+    _defaultReaderColor->setDefaultValue(204/255., 1);
+    _defaultReaderColor->setDefaultValue(204/255., 2);
+    _defaultWriterColor->setDefaultValue(217/255., 0); // SOLVFX palette: Write yellow
+    _defaultWriterColor->setDefaultValue(189/255., 1); // SOLVFX palette
+    _defaultWriterColor->setDefaultValue(51/255., 2); // SOLVFX palette
+    _defaultColorGroupColor->setDefaultValue(122/255., 0); // SOLVFX: node colour table
+    _defaultColorGroupColor->setDefaultValue(169/255., 1);
+    _defaultColorGroupColor->setDefaultValue(255/255., 2);
+    _defaultFilterGroupColor->setDefaultValue(204/255., 0); // SOLVFX: node colour table
+    _defaultFilterGroupColor->setDefaultValue(128/255., 1);
+    _defaultFilterGroupColor->setDefaultValue(78/255., 2);
+    _defaultTransformGroupColor->setDefaultValue(165/255., 0); // SOLVFX: node colour table
+    _defaultTransformGroupColor->setDefaultValue(122/255., 1);
+    _defaultTransformGroupColor->setDefaultValue(170/255., 2);
+    _defaultTimeGroupColor->setDefaultValue(176/255., 0); // SOLVFX: node colour table
+    _defaultTimeGroupColor->setDefaultValue(164/255., 1);
+    _defaultTimeGroupColor->setDefaultValue(93/255., 2);
+    _defaultDrawGroupColor->setDefaultValue(113/255., 0); // SOLVFX: node colour table
+    _defaultDrawGroupColor->setDefaultValue(198/255., 1);
+    _defaultDrawGroupColor->setDefaultValue(113/255., 2);
+    _defaultKeyerGroupColor->setDefaultValue(0/255., 0); // SOLVFX: node colour table
+    _defaultKeyerGroupColor->setDefaultValue(255/255., 1);
+    _defaultKeyerGroupColor->setDefaultValue(0/255., 2);
+    _defaultChannelGroupColor->setDefaultValue(158/255., 0); // SOLVFX: node colour table
+    _defaultChannelGroupColor->setDefaultValue(60/255., 1);
+    _defaultChannelGroupColor->setDefaultValue(99/255., 2);
+    _defaultMergeGroupColor->setDefaultValue(75/255., 0); // SOLVFX: node colour table
+    _defaultMergeGroupColor->setDefaultValue(94/255., 1);
+    _defaultMergeGroupColor->setDefaultValue(198/255., 2);
     _defaultViewsGroupColor->setDefaultValue(0.5, 0);
     _defaultViewsGroupColor->setDefaultValue(0.9, 1);
     _defaultViewsGroupColor->setDefaultValue(0.7, 2);
-    _defaultDeepGroupColor->setDefaultValue(0., 0);
-    _defaultDeepGroupColor->setDefaultValue(0., 1);
-    _defaultDeepGroupColor->setDefaultValue(0.38, 2);
+    _defaultDeepGroupColor->setDefaultValue(0/255., 0); // SOLVFX: node colour table
+    _defaultDeepGroupColor->setDefaultValue(0/255., 1);
+    _defaultDeepGroupColor->setDefaultValue(96/255., 2);
 
 
     endChanges();

@@ -24,6 +24,11 @@
 // ***** END PYTHON BLOCK *****
 
 #include "NodeGraph.h"
+
+#include <map>
+#include <QDir>
+#include <QUrl>
+#include <QDesktopServices>
 #include "NodeGraphPrivate.h"
 
 #include <cmath>
@@ -392,6 +397,44 @@ NodeGraph::showMenu(const QPoint & pos)
     // SOLVFX: thumbnails are static; this is the only way to update them
     QAction* solvfxRefreshThumbs = _imp->_menu->addAction( _imp->_selection.empty() ? tr("Refresh thumbnails") : tr("Refresh thumbnails (selected)") );
 
+    // SOLVFX: toolsets
+    std::map<QAction*, QString> solvfxToolsetLoad, solvfxToolsetDelete;
+    Menu* toolsetsMenu = new Menu(tr("Toolsets"), _imp->_menu);
+    _imp->_menu->addAction( toolsetsMenu->menuAction() );
+    QAction* solvfxToolsetCreate = toolsetsMenu->addAction( tr("Create toolset...") );
+    solvfxToolsetCreate->setEnabled( !_imp->_selection.empty() );
+    QAction* solvfxToolsetOpenDir = 0;
+    {
+        const QStringList names = solvfxToolsetNames();
+        Menu* delMenu = new Menu(tr("Delete"), toolsetsMenu);
+        std::map<QString, Menu*> subMenus;
+        if ( !names.isEmpty() ) {
+            toolsetsMenu->addSeparator();
+        }
+        for (int i = 0; i < names.size(); ++i) {
+            const QString& n = names[i];
+            QMenu* parentMenu = toolsetsMenu;
+            const QStringList parts = n.split( QLatin1Char('/') );
+            QString key;
+            for (int j = 0; j + 1 < parts.size(); ++j) {
+                key += parts[j] + QLatin1Char('/');
+                std::map<QString, Menu*>::iterator found = subMenus.find(key);
+                if ( found == subMenus.end() ) {
+                    Menu* m = new Menu(parts[j], parentMenu);
+                    parentMenu->addAction( m->menuAction() );
+                    found = subMenus.insert( std::make_pair(key, m) ).first;
+                }
+                parentMenu = found->second;
+            }
+            solvfxToolsetLoad[ parentMenu->addAction( parts.last() ) ] = n;
+            solvfxToolsetDelete[ delMenu->addAction(n) ] = n;
+        }
+        toolsetsMenu->addSeparator();
+        toolsetsMenu->addAction( delMenu->menuAction() );
+        delMenu->setEnabled( !names.isEmpty() );
+        solvfxToolsetOpenDir = toolsetsMenu->addAction( tr("Open toolsets folder") );
+    }
+
 
     //QFont font(appFont,appFontSize);
     Menu* editMenu = new Menu(tr("Edit"), _imp->_menu);
@@ -560,7 +603,16 @@ NodeGraph::showMenu(const QPoint & pos)
     }
 
     QAction* ret = _imp->_menu->exec(pos);
-    if ( ret && solvfxStampNode && (ret == solvfxGoToAnchorAction) ) {
+    if ( ret && (ret == solvfxToolsetCreate) ) {
+        solvfxCreateToolset();
+    } else if ( ret && solvfxToolsetLoad.count(ret) ) {
+        solvfxLoadToolset( solvfxToolsetLoad[ret], mapToScene( mapFromGlobal(pos) ) );
+    } else if ( ret && solvfxToolsetDelete.count(ret) ) {
+        solvfxDeleteToolset( solvfxToolsetDelete[ret] );
+    } else if ( ret && (ret == solvfxToolsetOpenDir) ) {
+        QDir().mkpath( solvfxToolsetDir() );
+        QDesktopServices::openUrl( QUrl::fromLocalFile( solvfxToolsetDir() ) );
+    } else if ( ret && solvfxStampNode && (ret == solvfxGoToAnchorAction) ) {
         solvfxGoToAnchor(solvfxStampNode);
     } else if ( ret && solvfxStampNode && solvfxReconnectActions.count(ret) ) {
         solvfxReconnectStamp(solvfxStampNode, solvfxReconnectActions[ret]);

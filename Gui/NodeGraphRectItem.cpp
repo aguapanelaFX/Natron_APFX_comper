@@ -65,13 +65,9 @@ NodeGraphRectItem::solvfxTopColor(const QColor& bottom)
         { 0x537f35, 0x6f9c4e }, // 3D
         { 0x969696, 0xbcbcbc }, // other
     };
-    const unsigned int rgb = bottom.rgb() & 0xffffff;
-    for (std::size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
-        if (pairs[i][0] == rgb) {
-            return QColor( (int)( (pairs[i][1] >> 16) & 0xff ), (int)( (pairs[i][1] >> 8) & 0xff ), (int)(pairs[i][1] & 0xff) );
-        }
-    }
-
+    (void)pairs;
+    // SOLVFX: the node colour is the tile colour; the top of the gradient is it ~18% lighter (matches the reference
+    // screenshots: tile #7aa9ff -> top #a4c0f2, tile #4b5ec6 -> top #556be2)
     return bottom.lighter(118);
 }
 

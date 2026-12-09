@@ -54,6 +54,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/Plugin.h"
 #include "Gui/LineEdit.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/NodeGraph.h"
 
 /*
    If defined, the list will contain matches ordered by increasing match length of the regexp
@@ -706,6 +707,17 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
         }
     }
 
+    // SOLVFX: saved toolsets are listed too ("name  [ToolSets]")
+    {
+        const QStringList toolsets = NodeGraph::solvfxToolsetNames();
+        for (int k = 0; k < toolsets.size(); ++k) {
+            std::pair<QString, QString> idNamePair;
+            idNamePair.first = toolsets[k];
+            idNamePair.second = toolsets[k] + QString::fromUtf8("  [ToolSets]");
+            pluginsMap.insert( std::make_pair( getPluginWeight(QString::fromUtf8("solvfx.toolset:") + toolsets[k], 0), idNamePair ) );
+        }
+    }
+
     _imp->textEdit = new CompleterLineEdit(pluginsMap, true, this);
     // SOLVFX: slim dark search field with a light rounded frame
     _imp->textEdit->setStyleSheet( QString::fromUtf8(
@@ -737,6 +749,16 @@ QString
 NodeCreationDialog::getNodeName(int *major) const
 {
     QString name = _imp->textEdit->text();
+
+    // SOLVFX: a toolset entry returns "solvfx.toolset:<name>"
+    if ( name.endsWith( QString::fromUtf8("  [ToolSets]") ) ) {
+        const QString ts = name.left( name.size() - (int)QString::fromUtf8("  [ToolSets]").size() );
+        const QString ret = QString::fromUtf8("solvfx.toolset:") + ts;
+        *major = 0;
+        incrementPluginWeight(ret, 0);
+
+        return ret;
+    }
 
 
     for (PluginsMap::iterator it = _imp->items.begin(); it != _imp->items.end(); ++it) {

@@ -221,6 +221,13 @@ NodeGraph::onCreateNodeDialogFinished(bool accepted)
         int major;
         QString res = dialog->getNodeName(&major);
 
+        if ( accepted && res.startsWith( QString::fromUtf8("solvfx.toolset:") ) ) {
+            // SOLVFX: Tab search picked a toolset
+            solvfxLoadToolset( res.mid( (int)QString::fromUtf8("solvfx.toolset:").size() ), mapToScene( mapFromGlobal( QCursor::pos() ) ) );
+            dialog->close();
+
+            return;
+        }
         if (accepted) {
             _imp->_lastNodeCreatedName = res;
             const PluginsMap & allPlugins = appPTR->getPluginsList();
