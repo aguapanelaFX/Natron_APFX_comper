@@ -361,19 +361,21 @@ NodeGui::getColorFromGrouping(QColor* color)
         std::list<std::string>::const_iterator it = grouping.begin();
         const std::string sub = (grouping.size() > 1) ? *(++it) : std::string();
         if (sub == "Lights") {
-            color->setRgb(0xc9, 0x99, 0x44); // SOLVFX: lights amber
+            settings->get3DLightColor(&r, &g, &b);
         } else if (sub == "Shading") {
-            color->setRgb(0xff, 0x50, 0x00); // SOLVFX: materials / shaders orange
+            settings->get3DShadingColor(&r, &g, &b);
         } else {
-            color->setRgb(0x00, 0x64, 0x13); // SOLVFX: geometry, cameras, scene, render: dark green
+            settings->get3DGroupColor(&r, &g, &b); // geometry, cameras, scene, render
         }
+        color->setRgbF( Image::clamp<qreal>(r, 0., 1.), Image::clamp<qreal>(g, 0., 1.), Image::clamp<qreal>(b, 0., 1.) );
 
         return true;
     }
 
     const std::string pid = internalNode->getPluginID();
     if (pid.find("OCIO") != std::string::npos) {
-        color->setRgb(0x1c, 0xaa, 0x98); // SOLVFX: colour-management nodes teal
+        settings->getColorManagementColor(&r, &g, &b); // SOLVFX: colour-management nodes
+        color->setRgbF( Image::clamp<qreal>(r, 0., 1.), Image::clamp<qreal>(g, 0., 1.), Image::clamp<qreal>(b, 0., 1.) );
 
         return true;
     }

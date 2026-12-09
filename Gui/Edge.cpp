@@ -60,14 +60,28 @@
 #define ARROW_OFFSET 3 // offset of the arrow tip from the object border
 // SOLVFX: arrow heads 12 long x 8 wide at an 18px node height, scaled to our node height
 #define SOLVFX_GRAPH_SCALE ( NODE_HEIGHT / 18. )
-#define ARROW_SIZE_CONNECTED ( 12.65 * SOLVFX_GRAPH_SCALE )
-#define ARROW_SIZE_DISCONNECTED ( 12.65 * SOLVFX_GRAPH_SCALE )
-#define ARROW_HEAD_ANGLE ( 2. * std::atan(4. / 12.) ) // SOLVFX: 12 long, 8 wide
+#define ARROW_SIZE_CONNECTED ( std::sqrt( solvfxHeadLength() * solvfxHeadLength() + solvfxHeadHalfWidth() * solvfxHeadHalfWidth() ) )
+#define ARROW_SIZE_DISCONNECTED ARROW_SIZE_CONNECTED
+#define ARROW_HEAD_ANGLE ( 2. * std::atan2( solvfxHeadHalfWidth(), std::max(1e-6, solvfxHeadLength()) ) )
 
 // number of offset pixels from the arrow that determine if a click is contained in the arrow or not
 #define kGraphicalContainerOffset 10
 
 NATRON_NAMESPACE_ENTER
+
+// (length / width come from Preferences > Nodegraph)
+static double
+solvfxHeadLength()
+{
+    return std::max(0., appPTR->getCurrentSettings()->getArrowHeadLength() ) * SOLVFX_GRAPH_SCALE;
+}
+
+static double
+solvfxHeadHalfWidth()
+{
+    return std::max(0., appPTR->getCurrentSettings()->getArrowHeadWidth() ) * 0.5 * SOLVFX_GRAPH_SCALE;
+}
+
 
 struct EdgePrivate
 {
@@ -542,7 +556,7 @@ Edge::initLine()
     if (dest) {
         dst = destBBOX.center();
     } else if (source && !dest) {
-        dst = QPointF( sourceBBOX.x(), sourceBBOX.y() ) + QPointF(srcNodeSize.width() / 2., srcNodeSize.height() + 8 * SOLVFX_GRAPH_SCALE); // SOLVFX: short output stub
+        dst = QPointF( sourceBBOX.x(), sourceBBOX.y() ) + QPointF(srcNodeSize.width() / 2., srcNodeSize.height() + appPTR->getCurrentSettings()->getOutputArrowLength() * SOLVFX_GRAPH_SCALE); // SOLVFX: short output stub
     }
 
     std::vector<QLineF> dstEdges;
@@ -650,7 +664,7 @@ Edge::initLine()
         if (foundIntersection) {
             double distToCenter = std::sqrt( ( intersection.x() - dst.x() ) * ( intersection.x() - dst.x() ) +
                                              ( intersection.y() - dst.y() ) * ( intersection.y() - dst.y() ) );
-            distToCenter += TO_DPIY( appPTR->getCurrentSettings()->getDisconnectedArrowLength() );
+            distToCenter += TO_DPIY( appPTR->getCurrentSettings()->getDisconnectedArrowLength() * SOLVFX_GRAPH_SCALE );
 
             srcpt = QPointF( dst.x() + (std::cos(_imp->angle) * distToCenter * sc),
                              dst.y() - (std::sin(_imp->angle) * distToCenter * sc) );
@@ -866,6 +880,7 @@ Edge::paint(QPainter *painter,
     }
 
     QPen myPen = pen();
+    myPen.setWidthF( appPTR->getCurrentSettings()->getArrowWidth() ); // SOLVFX: pipe thickness from Preferences
     NodeGuiPtr dst = _imp->dest.lock();
     if (dst) {
         if ( dst->getDagGui()->isDoingNavigatorRender() ) {

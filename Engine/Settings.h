@@ -210,6 +210,15 @@ public:
     void getDefaultBackdropColor(float *r, float *g, float *b) const;
 
     int getDisconnectedArrowLength() const;
+    // SOLVFX: node graph arrows, in pixels at an 18px node height (scaled to the real node height)
+    double getArrowHeadLength() const;
+    double getArrowHeadWidth() const;
+    double getArrowWidth() const;
+    double getOutputArrowLength() const;
+    void get3DGroupColor(float *r, float *g, float *b) const;
+    void get3DLightColor(float *r, float *g, float *b) const;
+    void get3DShadingColor(float *r, float *g, float *b) const;
+    void getColorManagementColor(float *r, float *g, float *b) const;
 
     void getGeneratorColor(float *r, float *g, float *b) const;
     void getReaderColor(float *r, float *g, float *b) const;
@@ -561,6 +570,10 @@ private:
     KnobBoolPtr _useBWIcons;
     KnobIntPtr _maxUndoRedoNodeGraph;
     KnobIntPtr _disconnectedArrowLength;
+    KnobDoublePtr _arrowHeadLength;
+    KnobDoublePtr _arrowHeadWidth;
+    KnobDoublePtr _arrowWidth;
+    KnobDoublePtr _outputArrowLength;
     KnobBoolPtr _hideOptionalInputsAutomatically;
     KnobBoolPtr _useInputAForMergeAutoConnect;
     KnobBoolPtr _usePluginIconsInNodeGraph;
@@ -656,6 +669,10 @@ private:
     KnobColorPtr _defaultMergeGroupColor;
     KnobColorPtr _defaultViewsGroupColor;
     KnobColorPtr _defaultDeepGroupColor;
+    KnobColorPtr _default3DGroupColor;
+    KnobColorPtr _default3DLightColor;
+    KnobColorPtr _default3DShadingColor;
+    KnobColorPtr _defaultColorManagementColor;
     std::vector<ChoiceOption> _knownHostNames;
     bool _restoringSettings;
     bool _ocioRestored;

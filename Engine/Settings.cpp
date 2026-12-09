@@ -998,6 +998,31 @@ Settings::initializeKnobsNodeGraphColors()
     _defaultDeepGroupColor->setSimplified(true);
     _defaultDeepGroupColor->setHintToolTip( tr("The color used for newly created Deep nodes.") );
     _nodegraphColorsTab->addKnob(_defaultDeepGroupColor);
+
+    // SOLVFX: 3D and colour-management node colours
+    _default3DGroupColor =  AppManager::createKnob<KnobColor>(this, tr("3D group"), 3);
+    _default3DGroupColor->setName("solvfx3DNodesColor");
+    _default3DGroupColor->setSimplified(true);
+    _default3DGroupColor->setHintToolTip( tr("The color used for newly created 3D geometry, camera, scene and render nodes.") );
+    _nodegraphColorsTab->addKnob(_default3DGroupColor);
+
+    _default3DLightColor =  AppManager::createKnob<KnobColor>(this, tr("3D lights"), 3);
+    _default3DLightColor->setName("solvfx3DLightsColor");
+    _default3DLightColor->setSimplified(true);
+    _default3DLightColor->setHintToolTip( tr("The color used for newly created 3D light nodes.") );
+    _nodegraphColorsTab->addKnob(_default3DLightColor);
+
+    _default3DShadingColor =  AppManager::createKnob<KnobColor>(this, tr("3D shading"), 3);
+    _default3DShadingColor->setName("solvfx3DShadingColor");
+    _default3DShadingColor->setSimplified(true);
+    _default3DShadingColor->setHintToolTip( tr("The color used for newly created 3D material and shading nodes.") );
+    _nodegraphColorsTab->addKnob(_default3DShadingColor);
+
+    _defaultColorManagementColor =  AppManager::createKnob<KnobColor>(this, tr("Color management"), 3);
+    _defaultColorManagementColor->setName("solvfxColorManagementColor");
+    _defaultColorManagementColor->setSimplified(true);
+    _defaultColorManagementColor->setHintToolTip( tr("The color used for newly created OCIO nodes.") );
+    _nodegraphColorsTab->addKnob(_defaultColorManagementColor);
 } // Settings::initializeKnobsNodeGraphColors
 
 void
@@ -1241,11 +1266,48 @@ Settings::initializeKnobsNodeGraph()
 
 
     _disconnectedArrowLength = AppManager::createKnob<KnobInt>( this, tr("Disconnected arrow length") );
-    _disconnectedArrowLength->setName("solvfxDisconnectedArrowLength");
-    _disconnectedArrowLength->setHintToolTip( tr("The size of a disconnected node input arrow in pixels.") );
+    _disconnectedArrowLength->setName("solvfxUnconnectedInputArrowLength");
+    _disconnectedArrowLength->setHintToolTip( tr("Length of an unconnected input arrow, in pixels at an 18 px node height.") );
     _disconnectedArrowLength->disableSlider();
 
     _nodegraphTab->addKnob(_disconnectedArrowLength);
+
+    // SOLVFX: arrow geometry (pixels at an 18px node height, scaled to the node size)
+    _arrowHeadLength = AppManager::createKnob<KnobDouble>( this, tr("Arrow head length") );
+    _arrowHeadLength->setName("solvfxArrowHeadLength");
+    _arrowHeadLength->setHintToolTip( tr("Length of the arrow heads, in pixels at an 18 px node height.") );
+    _arrowHeadLength->setMinimum(0.);
+    _arrowHeadLength->setMaximum(40.);
+    _arrowHeadLength->setDisplayMinimum(0.);
+    _arrowHeadLength->setDisplayMaximum(40.);
+    _nodegraphTab->addKnob(_arrowHeadLength);
+
+    _arrowHeadWidth = AppManager::createKnob<KnobDouble>( this, tr("Arrow head width") );
+    _arrowHeadWidth->setName("solvfxArrowHeadWidth");
+    _arrowHeadWidth->setHintToolTip( tr("Width of the arrow heads, in pixels at an 18 px node height.") );
+    _arrowHeadWidth->setMinimum(0.);
+    _arrowHeadWidth->setMaximum(40.);
+    _arrowHeadWidth->setDisplayMinimum(0.);
+    _arrowHeadWidth->setDisplayMaximum(40.);
+    _nodegraphTab->addKnob(_arrowHeadWidth);
+
+    _arrowWidth = AppManager::createKnob<KnobDouble>( this, tr("Arrow width") );
+    _arrowWidth->setName("solvfxArrowWidth");
+    _arrowWidth->setHintToolTip( tr("Thickness of the connection pipes in pixels.") );
+    _arrowWidth->setMinimum(0.5);
+    _arrowWidth->setMaximum(10.);
+    _arrowWidth->setDisplayMinimum(0.5);
+    _arrowWidth->setDisplayMaximum(10.);
+    _nodegraphTab->addKnob(_arrowWidth);
+
+    _outputArrowLength = AppManager::createKnob<KnobDouble>( this, tr("Unconnected output arrow length") );
+    _outputArrowLength->setName("solvfxOutputArrowLength");
+    _outputArrowLength->setHintToolTip( tr("Length of the output stub under a node with nothing connected, in pixels at an 18 px node height.") );
+    _outputArrowLength->setMinimum(0.);
+    _outputArrowLength->setMaximum(40.);
+    _outputArrowLength->setDisplayMinimum(0.);
+    _outputArrowLength->setDisplayMaximum(40.);
+    _nodegraphTab->addKnob(_outputArrowLength);
 
     _hideOptionalInputsAutomatically = AppManager::createKnob<KnobBool>( this, tr("Auto hide masks inputs") );
     _hideOptionalInputsAutomatically->setName("solvfxAutoHideInputs"); // SOLVFX: renamed so the old saved value (on) is not reused
@@ -1617,7 +1679,11 @@ Settings::setDefaultValues()
     _nodeGraphSnapToGrid->setDefaultValue(false);
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
-    _disconnectedArrowLength->setDefaultValue(50); // SOLVFX: ~35 at a 18px node height, scaled to ours
+    _disconnectedArrowLength->setDefaultValue(35); // SOLVFX: at an 18px node height, scaled to ours
+    _arrowHeadLength->setDefaultValue(12);
+    _arrowHeadWidth->setDefaultValue(8);
+    _arrowWidth->setDefaultValue(2);
+    _outputArrowLength->setDefaultValue(8);
     _hideOptionalInputsAutomatically->setDefaultValue(false); // SOLVFX: mask inputs always visible, like Nuke
     _useInputAForMergeAutoConnect->setDefaultValue(false); // SOLVFX: B is the main stream (Nuke-like)
     _usePluginIconsInNodeGraph->setDefaultValue(true);
@@ -1804,6 +1870,18 @@ Settings::setDefaultValues()
     _defaultDeepGroupColor->setDefaultValue(0/255., 0); // SOLVFX: node colour table
     _defaultDeepGroupColor->setDefaultValue(0/255., 1);
     _defaultDeepGroupColor->setDefaultValue(96/255., 2);
+    _default3DGroupColor->setDefaultValue(0x00/255., 0); // SOLVFX: node colour table
+    _default3DGroupColor->setDefaultValue(0x64/255., 1);
+    _default3DGroupColor->setDefaultValue(0x13/255., 2);
+    _default3DLightColor->setDefaultValue(0xc9/255., 0);
+    _default3DLightColor->setDefaultValue(0x99/255., 1);
+    _default3DLightColor->setDefaultValue(0x44/255., 2);
+    _default3DShadingColor->setDefaultValue(0xff/255., 0);
+    _default3DShadingColor->setDefaultValue(0x50/255., 1);
+    _default3DShadingColor->setDefaultValue(0x00/255., 2);
+    _defaultColorManagementColor->setDefaultValue(0x1c/255., 0);
+    _defaultColorManagementColor->setDefaultValue(0xaa/255., 1);
+    _defaultColorManagementColor->setDefaultValue(0x98/255., 2);
 
 
     endChanges();
@@ -3213,6 +3291,24 @@ Settings::getDisconnectedArrowLength() const
 {
     return _disconnectedArrowLength->getValue();
 }
+
+double Settings::getArrowHeadLength() const { return _arrowHeadLength->getValue(); }
+double Settings::getArrowHeadWidth() const { return _arrowHeadWidth->getValue(); }
+double Settings::getArrowWidth() const { return _arrowWidth->getValue(); }
+double Settings::getOutputArrowLength() const { return _outputArrowLength->getValue(); }
+
+static void
+solvfxColorOf(const KnobColorPtr& k, float* r, float* g, float* b)
+{
+    *r = k->getValue(0);
+    *g = k->getValue(1);
+    *b = k->getValue(2);
+}
+
+void Settings::get3DGroupColor(float *r, float *g, float *b) const { solvfxColorOf(_default3DGroupColor, r, g, b); }
+void Settings::get3DLightColor(float *r, float *g, float *b) const { solvfxColorOf(_default3DLightColor, r, g, b); }
+void Settings::get3DShadingColor(float *r, float *g, float *b) const { solvfxColorOf(_default3DShadingColor, r, g, b); }
+void Settings::getColorManagementColor(float *r, float *g, float *b) const { solvfxColorOf(_defaultColorManagementColor, r, g, b); }
 
 std::string
 Settings::getHostName() const
