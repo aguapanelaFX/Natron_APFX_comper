@@ -677,7 +677,7 @@ NodeGui::createGui()
     // SOLVFX: rounded nodes (10px), backdrops 8px, Viewer as a pill; gradient body
     const bool isBackdropNode = dynamic_cast<BackdropGui*>(this) != 0;
     const bool isViewerNode = dynamic_cast<ViewerInstance*>( node->getEffectInstance().get() ) != 0;
-    int cornerRadiusPx = isBackdropNode ? TO_DPIX(3) : TO_DPIX(3); // SOLVFX: corners option C (was 8 / 10)
+    int cornerRadiusPx = isBackdropNode ? TO_DPIX(3) : TO_DPIX(1); // SOLVFX: nearly square nodes
     _boundingBox = new NodeGraphRectItem(this, cornerRadiusPx);
     _boundingBox->setZValue(depth);
     _boundingBox->setSolvfxLook( !isBackdropNode, solvfxShapeFor() );
@@ -3233,13 +3233,17 @@ NodeGui::setNameItemHtml(const QString & nameIn,
             if (endFontTag != -1) {
                 endFontTag += toFind.size();
             }
-            QString toInsert = QString::fromUtf8("<b>") + name.trimmed() + QString::fromUtf8("</b>"); // SOLVFX: bold name
+            QString toInsert = name.trimmed(); // SOLVFX: regular weight name
             int labelEndPos = -1;
             // is there really something before the closing font tag? if yes, insert a newline
             if (endFontTag != -1) {
                 labelEndPos = labelCopy.indexOf(QString::fromUtf8("</font>"), endFontTag);
                 if (labelEndPos != endFontTag) {
-                    toInsert += QLatin1Char('\n');
+                    // SOLVFX: a short "(operation)" label stays on the name's line ("Merge1 (over)")
+                    const QString content = labelCopy.mid(endFontTag, labelEndPos == -1 ? -1 : labelEndPos - endFontTag).trimmed();
+                    const bool oneLine = content.startsWith( QLatin1Char('(') ) && !content.contains( QLatin1Char('\n') ) &&
+                                         _channelsExtraLabel.isEmpty();
+                    toInsert += oneLine ? QLatin1Char(' ') : QLatin1Char('\n');
                 }
             }
             if (!_channelsExtraLabel.isEmpty()) {
@@ -3252,7 +3256,9 @@ NodeGui::setNameItemHtml(const QString & nameIn,
             }
             labelCopy.insert(endFontTag == -1 ? 0 : endFontTag, toInsert);
         } else {
-            labelCopy.prepend( QString::fromUtf8("<b>") + name.trimmed() + QString::fromUtf8("</b>") + QLatin1Char('\n') ); // SOLVFX: bold name
+            // SOLVFX: a short "(operation)" label goes on the same line as the name ("Merge1 (over)")
+            const bool oneLine = labelCopy.trimmed().startsWith( QLatin1Char('(') ) && !labelCopy.trimmed().contains( QLatin1Char('\n') );
+            labelCopy.prepend( name.trimmed() + ( oneLine ? QLatin1Char(' ') : QLatin1Char('\n') ) );
             if ( !_channelsExtraLabel.isEmpty() ) {
                 labelCopy.append( QLatin1Char('\n') + _channelsExtraLabel.trimmed() );
             }
@@ -3272,7 +3278,7 @@ NodeGui::setNameItemHtml(const QString & nameIn,
                            .arg( QColor(Qt::black).name() )
                            .arg(QApplication::font().family()));
            textLabel.append(fontTag);*/
-        textLabel.append( QString::fromUtf8("<b>") + name + QString::fromUtf8("</b>") + QLatin1Char('\n') + _channelsExtraLabel ); // SOLVFX: bold name
+        textLabel.append( name + QLatin1Char('\n') + _channelsExtraLabel ); // SOLVFX: regular weight name
         //textLabel.append("</font>");
     }
     QString finalText;
@@ -3431,6 +3437,7 @@ NodeGui::setCurrentColor(const QColor & cIn)
     switch (c.rgb() & 0xffffff) {
     case 0x7792c6: c = QColor(0x7f, 0x9b, 0xcf); break; // color group -> light blue
     case 0xa89c7f: c = QColor(0x8f, 0x8d, 0x55); break; // time group -> olive
+    case 0xd9bd33: c = QColor(0xa8, 0xa8, 0xa8); break; // Write: yellow -> grey (like Read)
     default: break;
     }
     onSettingsPanelColorChanged(c);

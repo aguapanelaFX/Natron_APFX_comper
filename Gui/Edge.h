@@ -118,6 +118,7 @@ public:
     void refreshState(bool hovered);
 
     bool computeVisibility(bool hovered) const;
+    bool solvfxLabelWanted() const;
 
 private:
 

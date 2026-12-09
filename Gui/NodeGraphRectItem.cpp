@@ -142,6 +142,8 @@ NodeGraphRectItem::paint(QPainter *painter, const QStyleOptionGraphicsItem* /*op
         top = top.lighter(112);
         bottom = bottom.lighter(112);
     }
+    // SOLVFX: strong top-to-bottom shading like other compositors: the bottom is the top colour at ~56%
+    bottom = QColor( (int)(top.red() * 0.56), (int)(top.green() * 0.56), (int)(top.blue() * 0.56) );
     QLinearGradient grad( r.topLeft(), r.bottomLeft() );
     grad.setColorAt(0., top);
     grad.setColorAt(1., bottom);

@@ -122,7 +122,8 @@ ViewerTab::onInputChanged(int inputNb)
         }
     }
 
-    //refreshLayerAndAlphaChannelComboBox();
+    // SOLVFX: the layer menus follow what is plugged in (rgba / rgba.alpha with nothing connected)
+    QTimer::singleShot( 0, this, SLOT(onAvailableComponentsChanged()) );
 
     // SOLVFX: in Input mode the range follows what is plugged into the viewer
     if (_imp->timelineRangeMode == 1) {

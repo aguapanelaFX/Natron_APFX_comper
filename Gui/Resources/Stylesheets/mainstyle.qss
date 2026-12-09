@@ -1352,3 +1352,8 @@ TabBar[mouseOverFocus="false"][clickFocus="false"]::tab:selected, Natron--TabBar
     color: #e2e2e2;
     border-top: 2px solid #e0743a;
 }
+
+/* SOLVFX: red / green / blue fields of an expanded colour parameter: a thin channel line under the value */
+SpinBox[channel="r"], Natron--SpinBox[channel="r"] { border-bottom: 2px solid #b03636; }
+SpinBox[channel="g"], Natron--SpinBox[channel="g"] { border-bottom: 2px solid #2f8f48; }
+SpinBox[channel="b"], Natron--SpinBox[channel="b"] { border-bottom: 2px solid #4a66d9; }

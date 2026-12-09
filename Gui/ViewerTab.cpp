@@ -1485,6 +1485,9 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     _imp->viewerNode->setUiContext( getViewer() );
 
     refreshLayerAndAlphaChannelComboBox();
+    // SOLVFX: again once the window is up and after a project is loaded (never a blank "-")
+    QTimer::singleShot( 0, this, SLOT(onAvailableComponentsChanged()) );
+    QObject::connect( gui->getApp()->getProject().get(), SIGNAL(projectNameChanged(QString,bool)), this, SLOT(onAvailableComponentsChanged()) );
 
     QTimer::singleShot( 25, _imp->timeLineGui, SLOT(recenterOnBounds()) );
 

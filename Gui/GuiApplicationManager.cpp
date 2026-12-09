@@ -880,7 +880,7 @@ GuiApplicationManager::initGui(const CLArgs& args)
         qDebug() << "fontID=" << fontID << "families=" << QFontDatabase::applicationFontFamilies(fontID);
     }
     QString fontFamily = QString::fromUtf8(NATRON_FONT);
-    int fontSize = NATRON_FONT_SIZE_11;
+    int fontSize = NATRON_FONT_SIZE_13; // SOLVFX
 
 
     ///Do not load old font stored in the setting "systemFont" on Natron < 2 because it might contain a crappy font.
@@ -895,8 +895,8 @@ GuiApplicationManager::initGui(const CLArgs& args)
     }
 
 
-    if ( settings.contains( QString::fromUtf8("fontSize") ) ) {
-        fontSize = settings.value( QString::fromUtf8("fontSize") ).toInt();
+    if ( settings.contains( QString::fromUtf8("solvfxFontSize") ) ) { // SOLVFX: old "fontSize" (11) is ignored
+        fontSize = settings.value( QString::fromUtf8("solvfxFontSize") ).toInt();
     }
     //fontFamily = "Courier"; fontSize = 24; // for debugging purposes
     qDebug() << "Setting application font to " << fontFamily << fontSize;

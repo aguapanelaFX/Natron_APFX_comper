@@ -31,6 +31,7 @@
 
 #include <QSize>
 #include <QPainter>
+#include <sstream>
 #include <QApplication>
 #include <QGraphicsScene>
 
@@ -56,9 +57,9 @@
 
 #define EDGE_LENGTH_MIN 0.1
 #define ARROW_OFFSET 3 // offset of the arrow tip from the object border
-#define ARROW_SIZE_CONNECTED 14
-#define ARROW_SIZE_DISCONNECTED 10
-#define ARROW_HEAD_ANGLE ( (2 * M_PI) / 15 ) // 24 degrees opening angle is a nice thin arrow
+#define ARROW_SIZE_CONNECTED 10 // SOLVFX: small heads (was 14)
+#define ARROW_SIZE_DISCONNECTED 8 // SOLVFX (was 10)
+#define ARROW_HEAD_ANGLE ( M_PI / 5 ) // SOLVFX: 36 degrees, short wide heads
 
 // number of offset pixels from the arrow that determine if a click is contained in the arrow or not
 #define kGraphicalContainerOffset 10
@@ -129,7 +130,7 @@ Edge::Edge(int inputNb_,
 {
     _imp->dest = dest_;
 
-    setPen( QPen(QColor(0x0e, 0x0e, 0x0e), 3., Qt::SolidLine, Qt::SquareCap, Qt::BevelJoin) ); // SOLVFX: 3px pipes (was 2)
+    setPen( QPen(QColor(0x0e, 0x0e, 0x0e), 2., Qt::SolidLine, Qt::SquareCap, Qt::BevelJoin) ); // SOLVFX: thin pipes
     _imp->initLabel();
     setAcceptedMouseButtons(Qt::LeftButton);
     initLine();
@@ -146,10 +147,10 @@ EdgePrivate::initLabel()
     if ( (inputNb != -1) && dst ) {
         label = new NodeGraphSimpleTextItem(dst->getDagGui(), _publicInterface, false);
         label->setText( QString::fromUtf8( dst->getNode()->getInputLabel(inputNb).c_str() ) );
-        // SOLVFX: A / B / mask input labels in orange, semi-bold
-        label->setBrush( QColor(0xe0, 0x74, 0x3a) );
+        // SOLVFX: input labels (A, B, img, ...) in a light orange, regular weight; single-input nodes and masks show none
+        label->setBrush( QColor(0xf2, 0xb2, 0x5c) );
         QFont f = qApp->font();
-        f.setWeight(QFont::DemiBold);
+        f.setWeight(QFont::Normal);
         bool antialias = appPTR->getCurrentSettings()->isNodeGraphAntiAliasingEnabled();
         if (!antialias) {
             f.setStyleStrategy(QFont::NoAntialias);
@@ -166,7 +167,7 @@ Edge::Edge(const NodeGuiPtr & src,
 {
     _imp->source = src;
     assert(src);
-    setPen( QPen(QColor(0x0e, 0x0e, 0x0e), 3., Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin) ); // SOLVFX: 3px pipes (was 2)
+    setPen( QPen(QColor(0x0e, 0x0e, 0x0e), 2., Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin) ); // SOLVFX: thin pipes
     setAcceptedMouseButtons(Qt::LeftButton);
     initLine();
     //setFlag(QGraphicsItem::ItemStacksBehindParent);
@@ -301,6 +302,72 @@ Edge::setSourceAndDestination(const NodeGuiPtr & src,
     initLine();
 }
 
+// SOLVFX: like other compositors, a node with one image input shows no label on it, and the mask input is a small
+// triangle with no label
+bool
+Edge::solvfxLabelWanted() const
+{
+    if (_imp->isOutputEdge || _imp->isMask) {
+        return false;
+    }
+    NodeGuiPtr dst = _imp->dest.lock();
+    NodePtr n = dst ? dst->getNode() : NodePtr();
+    EffectInstancePtr fx = n ? n->getEffectInstance() : EffectInstancePtr();
+    if (!fx) {
+        return false;
+    }
+    int count = 0;
+    for (int i = 0; i < n->getNInputs(); ++i) {
+        if ( !fx->isInputMask(i) && !fx->isInputRotoBrush(i) ) {
+            ++count;
+        }
+    }
+
+    return count > 1;
+}
+
+// SOLVFX: extra A inputs (A2, A3, ...) appear one at a time, once A, B and the previous ones are connected
+static bool
+solvfxExtraInputHidden(const NodePtr& n, int inputNb)
+{
+    if (!n) {
+        return false;
+    }
+    const std::string l = n->getInputLabel(inputNb);
+    if ( (l.size() < 2) || (l[0] != 'A') ) {
+        return false;
+    }
+    int k = 0;
+    for (std::size_t i = 1; i < l.size(); ++i) {
+        if ( (l[i] < '0') || (l[i] > '9') ) {
+            return false;
+        }
+        k = k * 10 + (l[i] - '0');
+    }
+    if (k < 2) {
+        return false;
+    }
+    if ( n->getInput(inputNb) ) {
+        return false;
+    }
+    std::vector<std::string> needed;
+    needed.push_back("A");
+    needed.push_back("B");
+    for (int j = 2; j < k; ++j) {
+        std::stringstream ss;
+        ss << 'A' << j;
+        needed.push_back( ss.str() );
+    }
+    for (std::size_t j = 0; j < needed.size(); ++j) {
+        const int idx = n->getInputNumberFromLabel(needed[j]);
+        if ( (idx >= 0) && !n->getInput(idx) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool
 Edge::computeVisibility(bool hovered) const
 {
@@ -322,6 +389,9 @@ Edge::computeVisibility(bool hovered) const
 
     bool inputVisibleInternally = dst ? dst->getNode()->isInputVisible(_imp->inputNb) : true;
     if (!inputVisibleInternally) {
+        return false;
+    }
+    if ( !_imp->isOutputEdge && solvfxExtraInputHidden(dst->getNode(), _imp->inputNb) ) {
         return false;
     }
 
@@ -351,7 +421,9 @@ Edge::computeVisibility(bool hovered) const
                 const std::string l = dst->getNode()->getInputLabel(_imp->inputNb);
                 isAB = (l == "A") || (l == "B");
             }
-            if ( !hovered && !isSelected && autoHide  && !isViewer &&
+            // SOLVFX: the mask input is always shown (a small triangle on the side of the node)
+            const bool isMaskInput = _imp->isMask && !_imp->isRotoMask;
+            if ( !hovered && !isSelected && autoHide  && !isViewer && !isMaskInput &&
                  ( (_imp->optional && !src && !isAB) || isReader ) ) {
                 return false;
             } else {
@@ -370,6 +442,7 @@ Edge::refreshState(bool hovered)
     if (effect) {
         ///Refresh properties
         _imp->isRotoMask = effect->isInputRotoBrush(_imp->inputNb);
+        const bool wasMask = _imp->isMask;
         _imp->isMask = effect->isInputMask(_imp->inputNb);
         _imp->optional = _imp->isMask || effect->isInputOptional(_imp->inputNb);
         // SOLVFX: only mask inputs are dashed (an edge object can be reused for another input)
@@ -379,6 +452,9 @@ Edge::refreshState(bool hovered)
         bool visible = computeVisibility(hovered);
         if (isVisible() != visible) {
             setVisible(visible);
+        }
+        if (wasMask != _imp->isMask) {
+            initLine();   // SOLVFX: the mask is drawn as a side triangle
         }
     }
 }
@@ -543,7 +619,7 @@ Edge::initLine()
                 int fontHeight = fm.height();
                 double txtWidth = fm.horizontalAdvance( _imp->label->text() );
 
-                if ( (visibleLength < fontHeight * 2) || (visibleLength < txtWidth) ) {
+                if ( (visibleLength < fontHeight * 2) || (visibleLength < txtWidth) || !solvfxLabelWanted() ) {
                     _imp->label->hide();
                     _imp->enoughSpaceToShowLabel = false;
                 } else {
@@ -594,6 +670,7 @@ Edge::initLine()
                 QPointF labelDst = dstIntersection; //QPointF( destBBOX.x(),destBBOX.y() ) + QPointF(dstNodeSize.width() / 2.,0);
 
                 _imp->label->setPos( ( ( labelDst.x() + srcpt.x() ) / 2. ) + yOffset, ( labelDst.y() + srcpt.y() ) / 2. - 20 );
+                _imp->label->setVisible( solvfxLabelWanted() );
             }
         }
     }
@@ -631,6 +708,21 @@ Edge::initLine()
 
     _imp->arrowHead.clear();
     _imp->arrowHead << arrowIntersect << arrowP1 << arrowP2;
+
+    // SOLVFX: an unconnected mask input is a small triangle just outside the right side of the node, as tall as
+    // about half the node, pointing in (drag it out to connect)
+    if ( !source && dest && _imp->isMask && !_imp->isRotoMask ) {
+        const double hh = std::max(3., destBBOX.height() * 0.28);
+        const QPointF tip( destBBOX.right() + 2. * sc, destBBOX.center().y() );
+        const QPointF b1( tip.x() + hh * 1.15, tip.y() - hh );
+        const QPointF b2( tip.x() + hh * 1.15, tip.y() + hh );
+        _imp->arrowHead.clear();
+        _imp->arrowHead << tip << b1 << b2;
+        setLine( QLineF(tip, tip) );
+        if (_imp->label) {
+            _imp->label->hide();
+        }
+    }
 } // initLine
 
 QPainterPath

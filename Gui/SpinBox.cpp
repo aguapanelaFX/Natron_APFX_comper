@@ -1016,19 +1016,26 @@ SpinBox::setUseLineColor(bool use,
 {
     _imp->useLineColor = use;
     _imp->lineColor = color;
-    // SOLVFX: the channel colour bar is a child widget so it is always drawn over the field
-    // (painting it in paintEvent was hidden by the style sheet frame)
-    SolvfxLineBar* bar = findChild<SolvfxLineBar*>( QString::fromUtf8("solvfxLineBar") );
+    // SOLVFX: the channel line is drawn by the field's own style (a "channel" property: r / g / b), like the
+    // animated / keyframe colours, so nothing can cover it and it survives panel rebuilds
+    QString ch;
     if (use) {
-        if (!bar) {
-            bar = new SolvfxLineBar(this);
+        const int r = color.red(), g = color.green(), b = color.blue();
+        if ( (r > g + 40) && (r > b + 40) ) {
+            ch = QString::fromUtf8("r");
+        } else if ( (g > r + 40) && (g > b + 20) ) {
+            ch = QString::fromUtf8("g");
+        } else if ( (b > r + 40) && (b > g + 40) ) {
+            ch = QString::fromUtf8("b");
         }
-        bar->color = color;
-        bar->place();
-        bar->show();
-        bar->raise();
-        bar->update();
-    } else if (bar) {
+    }
+    if ( property("channel").toString() != ch ) {
+        setProperty( "channel", ch );
+        style()->unpolish(this);
+        style()->polish(this);
+    }
+    SolvfxLineBar* bar = findChild<SolvfxLineBar*>( QString::fromUtf8("solvfxLineBar") );
+    if (bar) {
         bar->hide();
     }
     update();

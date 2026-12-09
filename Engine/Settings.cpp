@@ -728,7 +728,7 @@ Settings::initializeKnobsAppearance()
     _appearanceTab->addKnob(_systemFontChoice);
 
     _fontSize = AppManager::createKnob<KnobInt>( this, tr("Font size") );
-    _fontSize->setName("fontSize");
+    _fontSize->setName("solvfxFontSize"); // SOLVFX: new name so the 13 px default reaches existing installs
     _appearanceTab->addKnob(_fontSize);
 
     _qssFile = AppManager::createKnob<KnobFile>( this, tr("Stylesheet file (.qss)") );
@@ -928,7 +928,7 @@ Settings::initializeKnobsNodeGraphColors()
     _nodegraphColorsTab->addKnob(_defaultReaderColor);
 
     _defaultWriterColor =  AppManager::createKnob<KnobColor>(this, tr(PLUGIN_GROUP_IMAGE_WRITERS), 3);
-    _defaultWriterColor->setName("solvfxWriterColor"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
+    _defaultWriterColor->setName("solvfxWriterColor2"); // SOLVFX: new name so old Natron colors saved in prefs are not reused
     _defaultWriterColor->setSimplified(true);
     _defaultWriterColor->setHintToolTip( tr("The color used for newly created Writer nodes.") );
     _nodegraphColorsTab->addKnob(_defaultWriterColor);
@@ -1642,7 +1642,7 @@ Settings::setDefaultValues()
 
     // Appearance
     _systemFontChoice->setDefaultValue(0);
-    _fontSize->setDefaultValue(NATRON_FONT_SIZE_DEFAULT);
+    _fontSize->setDefaultValue(NATRON_FONT_SIZE_13); // SOLVFX: larger panel text
     //_qssFile
     //_defaultAppearanceVersion
 
@@ -1771,9 +1771,9 @@ Settings::setDefaultValues()
     _defaultReaderColor->setDefaultValue(168/255., 0); // SOLVFX palette
     _defaultReaderColor->setDefaultValue(168/255., 1); // SOLVFX palette
     _defaultReaderColor->setDefaultValue(168/255., 2); // SOLVFX palette
-    _defaultWriterColor->setDefaultValue(217/255., 0); // SOLVFX palette
-    _defaultWriterColor->setDefaultValue(189/255., 1); // SOLVFX palette
-    _defaultWriterColor->setDefaultValue(51/255., 2); // SOLVFX palette
+    _defaultWriterColor->setDefaultValue(168/255., 0); // SOLVFX palette: Write grey like Read
+    _defaultWriterColor->setDefaultValue(168/255., 1); // SOLVFX palette
+    _defaultWriterColor->setDefaultValue(168/255., 2); // SOLVFX palette
     _defaultColorGroupColor->setDefaultValue(127/255., 0); // SOLVFX palette (light blue)
     _defaultColorGroupColor->setDefaultValue(155/255., 1); // SOLVFX palette
     _defaultColorGroupColor->setDefaultValue(207/255., 2); // SOLVFX palette
