@@ -8,7 +8,9 @@
 // SOLVFX: painting of the self-drawn panel widgets in the "modern" look, shared by the app and the stand-alone
 // preview tool (tools/panelpreview) so the preview draws exactly what the app draws. Plain Qt, no Natron code.
 
+#include <QBrush>
 #include <QColor>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRectF>
@@ -47,9 +49,16 @@ paintMenuField(QPainter& p,
 {
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
-    QColor bg = stateFill( animation, QColor( QString::fromUtf8(hovered ? SolvfxTokens::kMenuHover : SolvfxTokens::kMenuBg) ) );
+    QBrush bg;
     if (pressedOrDirty) {
         bg = QColor( QString::fromUtf8(SolvfxTokens::kButtonPressed) );
+    } else if (animation != 0) {
+        bg = stateFill( animation, QColor() );
+    } else {
+        QLinearGradient g( rect.topLeft(), rect.bottomLeft() );
+        g.setColorAt( 0., QColor( QString::fromUtf8(hovered ? SolvfxTokens::kMenuHover : SolvfxTokens::kMenuTop) ) );
+        g.setColorAt( 1., QColor( QString::fromUtf8(SolvfxTokens::kMenuBottom) ) );
+        bg = g;
     }
     QColor border( QString::fromUtf8(focus ? SolvfxTokens::kFocus : SolvfxTokens::kFieldBorder) );
     const QRectF r = rect.adjusted(0.5, 0.5, -0.5, -0.5);
