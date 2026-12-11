@@ -704,7 +704,8 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
              ( dynamic_cast<KnobBool*>( knob.get() ) || ( dynamic_cast<KnobChoice*>( knob.get() ) && !knobsOnSameLine.empty() ) ) ) {
             solvfxWrapRow = true;
             for (KnobsVec::const_iterator itS = knobsOnSameLine.begin(); itS != knobsOnSameLine.end(); ++itS) {
-                if ( !(*itS)->getIsSecret() && !dynamic_cast<KnobBool*>( itS->get() ) ) {
+                // (a compact button at the end of a checkbox row is fine: Grade's normalize)
+                if ( !(*itS)->getIsSecret() && !dynamic_cast<KnobBool*>( itS->get() ) && !dynamic_cast<KnobButton*>( itS->get() ) ) {
                     solvfxWrapRow = false;
                 }
             }
@@ -943,6 +944,9 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                 labelAlignment = Qt::AlignLeft;
             } else {
                 labelAlignment = Qt::AlignRight;
+            }
+            if (solvfxWrapRow) {
+                labelAlignment |= Qt::AlignTop; // SOLVFX: a wrapped row keeps its label on the first line
             }
 
             if (!hasLabel) {

@@ -387,6 +387,8 @@ solvfxApplyModernRowMetrics(QWidget* fieldContainer)
             } else {
                 b->setStyleSheet( QString() ); // padding comes from the modern stylesheet
                 b->setFixedHeight(controlH);
+                // never cut the text ("normalize"): width from the text and the stylesheet padding
+                b->setMinimumWidth( b->fontMetrics().horizontalAdvance( b->text() ) + 2 * TO_DPIX(SolvfxTokens::kButtonPadX) + TO_DPIX(6) );
             }
         } else if ( QToolButton* tb = qobject_cast<QToolButton*>(w) ) {
             // colour wheel and other tool buttons in a row
