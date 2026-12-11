@@ -1273,7 +1273,7 @@ Settings::initializeKnobsNodeGraph()
 
 
     _disconnectedArrowLength = AppManager::createKnob<KnobInt>( this, tr("Disconnected arrow length") );
-    _disconnectedArrowLength->setName("solvfxUnconnectedInputArrowLength");
+    _disconnectedArrowLength->setName("solvfxUnconnectedInputArrowLength2"); // SOLVFX: renamed with the shorter default
     _disconnectedArrowLength->setHintToolTip( tr("Length of an unconnected input arrow, in pixels at an 18 px node height.") );
     _disconnectedArrowLength->disableSlider();
 
@@ -1686,7 +1686,7 @@ Settings::setDefaultValues()
     _nodeGraphSnapToGrid->setDefaultValue(false);
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
-    _disconnectedArrowLength->setDefaultValue(35); // SOLVFX: at an 18px node height, scaled to ours
+    _disconnectedArrowLength->setDefaultValue(26); // SOLVFX: at an 18px node height, scaled to ours (shorter stub)
     _arrowHeadLength->setDefaultValue(9);   // SOLVFX: shorter, less elongated heads
     _arrowHeadWidth->setDefaultValue(8);
     _arrowWidth->setDefaultValue(2);
