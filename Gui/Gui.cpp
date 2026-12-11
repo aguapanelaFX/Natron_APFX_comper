@@ -59,6 +59,12 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/ToolButton.h"
 #include "Gui/RenderStatsDialog.h"
 #include "Gui/ViewerTab.h"
+#include "Gui/NodeGui.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/Node.h"
+#include "Engine/Plugin.h"
+#include "Engine/Project.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -714,6 +720,14 @@ Gui::createMenuActions()
     _imp->menuHelp->addAction(_imp->actionHelpDocumentation);
     QObject::connect( _imp->actionHelpDocumentation, SIGNAL(triggered()), this, SLOT(openHelpDocumentation()) );
 
+    // SOLVFX: developer check of the parameter panel look (opens a set of typical node panels)
+    {
+        QAction* gallery = new QAction(this);
+        gallery->setText( tr("Panel Gallery (look check)") );
+        _imp->menuHelp->addAction(gallery);
+        QObject::connect( gallery, SIGNAL(triggered()), this, SLOT(solvfxOpenPanelGallery()) );
+    }
+
     _imp->actionHelpWebsite = new QAction(this);
     _imp->actionHelpWebsite->setText( tr("Website") );
     _imp->menuHelp->addAction(_imp->actionHelpWebsite);
@@ -757,6 +771,43 @@ void
 Gui::openHelpIssues()
 {
     QDesktopServices::openUrl( QUrl( QString::fromUtf8(NATRON_ISSUE_TRACKER_URL) ) );
+}
+
+// SOLVFX: creates one node of each typical kind in a row (undoable, delete them after) and opens their panels,
+// so the whole panel look can be checked in one glance after a build
+void
+Gui::solvfxOpenPanelGallery()
+{
+    static const char* const ids[] = {
+        PLUGINID_NATRON_READ, PLUGINID_NATRON_WRITE, PLUGINID_OFX_GRADE, PLUGINID_OFX_COLORCORRECT, PLUGINID_OFX_MERGE,
+        PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_BLURCIMG, PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT, PLUGINID_NATRON_ROTO,
+        "com.aguapanelafx.APFX.Keyer", "com.aguapanelafx.APFX.DespillPro", "com.aguapanelafx.solv3d.ScanlineRender",
+    };
+    GuiAppInstancePtr app = getApp();
+    if (!app) {
+        return;
+    }
+    const PluginsMap& plugins = appPTR->getPluginsList();
+    double x = 0.;
+    for (std::size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+        if ( plugins.find(ids[i]) == plugins.end() ) {
+            continue;
+        }
+        CreateNodeArgs args( ids[i], app->getProject() );
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, x, 0);
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, 0., 1);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, true);
+        args.setProperty<bool>(kCreateNodeArgsPropSilent, true);
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, true);
+        NodePtr n = app->createNode(args);
+        if (n) {
+            NodeGuiPtr g = std::dynamic_pointer_cast<NodeGui>( n->getNodeGui() );
+            if (g) {
+                g->setVisibleSettingsPanel(true);
+            }
+        }
+        x += 160.;
+    }
 }
 
 void

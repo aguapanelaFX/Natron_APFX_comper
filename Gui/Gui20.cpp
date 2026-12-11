@@ -68,6 +68,7 @@
 #include "Engine/ViewerInstance.h"
 
 #include "Gui/CurveEditor.h"
+#include "Gui/SolvfxTheme.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h" // appPTR
 #include "Gui/GuiPrivate.h"
@@ -316,7 +317,8 @@ Gui::loadStyleSheet()
                              .arg( qcolor_to_qstring(disCol) ) // %8: disabled editable text
                              .arg( qcolor_to_qstring(eCol) ) // %9: expression background color
                              .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
-                             .arg( qcolor_to_qstring(lightSelCol) ) ); // %11 = mouse over selection color
+                             .arg( qcolor_to_qstring(lightSelCol) ) // %11 = mouse over selection color
+                             + SolvfxTheme::modernPanelsStyleSheet() ); // SOLVFX: modern parameter panels (after the %N fill)
     } else {
         Dialogs::errorDialog( tr("Stylesheet").toStdString(), tr("Failure to load stylesheet file ").toStdString() + qss.fileName().toStdString() );
     }

@@ -172,6 +172,7 @@ SOURCES += \
     NodeGraph30.cpp \
     NodeGraph35.cpp \
     NodeGraph40.cpp \
+    SolvfxTheme.cpp \
     NodeGraph45.cpp \
     NodeGraphPrivate.cpp \
     NodeGraphPrivate10.cpp \
@@ -232,6 +233,9 @@ SOURCES += \
     $${GUI_WRAPPER_DIR}/natrongui_module_wrapper.cpp \
 
 HEADERS += \
+    SolvfxTheme.h \
+    SolvfxThemeTokens.h \
+    SolvfxPaint.h \
     AboutWindow.h \
     ActionShortcuts.h \
     AddKnobDialog.h \

@@ -74,6 +74,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/ScaleSliderQWidget.h"
 #include "Gui/SpinBox.h"
 #include "Gui/TabGroup.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <ofxNatron.h>
 
@@ -103,7 +104,14 @@ KnobGuiSeparator::createWidget(QHBoxLayout* layout)
     _line->setFixedHeight( std::max( 1, (int)TO_DPIY(1) ) );
     _line->setGeometry( 0, 0, TO_DPIX(300), std::max( 1, (int)TO_DPIY(1) ) );
     _line->setStyleSheet( QString::fromUtf8("QFrame#SolvfxKnobDivider { background-color: #5a5a5a; border: none; }") );
-    layout->setContentsMargins( 0, TO_DPIY(10), 0, TO_DPIY(6) ); // SOLVFX: sections get room above and below
+    if ( SolvfxTheme::modernPanels() ) {
+        _line->setStyleSheet( QString::fromUtf8("QFrame#SolvfxKnobDivider { background-color: %1; border: none; }")
+                              .arg( QString::fromUtf8(SolvfxTokens::kDivider) ) );
+        layout->setContentsMargins( 0, TO_DPIY(SolvfxTokens::kSectionTop), 0, TO_DPIY(SolvfxTokens::kSectionBottom) );
+        layout->setSpacing( TO_DPIX(8) );
+    } else {
+        layout->setContentsMargins( 0, TO_DPIY(10), 0, TO_DPIY(6) ); // SOLVFX: sections get room above and below
+    }
 
     //Without that the frame won't showup
     _line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);

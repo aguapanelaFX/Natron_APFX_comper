@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "LineEdit.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <stdexcept>
 
@@ -58,7 +59,7 @@ LineEdit::LineEdit(QWidget* parent)
     , altered(false)
 {
     setAttribute(Qt::WA_MacShowFocusRect, 0);
-    setFixedHeight( TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE + 3) ); // SOLVFX: +3 so underscores / descenders are not clipped
+    setFixedHeight( SolvfxTheme::modernPanels() ? TO_DPIY(SolvfxTokens::kControlH) : TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE + 3) ); // SOLVFX: +3 so underscores / descenders are not clipped
 }
 
 LineEdit::~LineEdit()

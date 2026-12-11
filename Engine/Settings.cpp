@@ -731,6 +731,13 @@ Settings::initializeKnobsAppearance()
     _fontSize->setName("solvfxFontSize"); // SOLVFX: new name so the 13 px default reaches existing installs
     _appearanceTab->addKnob(_fontSize);
 
+    _solvfxModernPanels = AppManager::createKnob<KnobBool>( this, tr("Modern parameter panels") );
+    _solvfxModernPanels->setName("solvfxModernPanels");
+    _solvfxModernPanels->setHintToolTip( tr("When checked, the properties panels use the modern SOLVFX layout (roomier rows, aligned "
+                                            "fields, flat widgets). Uncheck to go back to the classic panels. Requires a restart.") );
+    _solvfxModernPanels->setDefaultValue(true);
+    _appearanceTab->addKnob(_solvfxModernPanels);
+
     _qssFile = AppManager::createKnob<KnobFile>( this, tr("Stylesheet file (.qss)") );
     _qssFile->setName("stylesheetFile");
     _qssFile->setHintToolTip( tr("When pointing to a valid .qss file, the stylesheet of the application will be set according to this file instead of the default "
@@ -1896,6 +1903,7 @@ Settings::warnChangedKnobs(const std::vector<KnobI*>& knobs)
 
     for (U32 i = 0; i < knobs.size(); ++i) {
         if ( ( ( knobs[i] == _fontSize.get() ) ||
+               ( knobs[i] == _solvfxModernPanels.get() ) ||
                ( knobs[i] == _systemFontChoice.get() ) )
              && !didFontWarn ) {
             didFontWarn = true;
@@ -3291,6 +3299,8 @@ Settings::getDisconnectedArrowLength() const
 {
     return _disconnectedArrowLength->getValue();
 }
+
+bool Settings::isSolvfxModernPanelsEnabled() const { return _solvfxModernPanels->getValue(); }
 
 double Settings::getArrowHeadLength() const { return _arrowHeadLength->getValue(); }
 double Settings::getArrowHeadWidth() const { return _arrowHeadWidth->getValue(); }

@@ -212,6 +212,7 @@ public:
     int getDisconnectedArrowLength() const;
     // SOLVFX: node graph arrows, in pixels at an 18px node height (scaled to the real node height)
     double getArrowHeadLength() const;
+    bool isSolvfxModernPanelsEnabled() const;
     double getArrowHeadWidth() const;
     double getArrowWidth() const;
     double getOutputArrowLength() const;
@@ -602,6 +603,7 @@ private:
     KnobPagePtr _appearanceTab;
     KnobChoicePtr _systemFontChoice;
     KnobIntPtr _fontSize;
+    KnobBoolPtr _solvfxModernPanels;
     KnobFilePtr _qssFile;
     KnobIntPtr _defaultAppearanceVersion;
 

@@ -1,0 +1,107 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of SOLVFX (a Natron fork by AGUAPANELA FX), GPL v2 like Natron.
+ * ***** END LICENSE BLOCK ***** */
+
+#ifndef SOLVFX_THEME_TOKENS_H
+#define SOLVFX_THEME_TOKENS_H
+
+// SOLVFX design tokens for the parameter panels ("modern" look).
+//
+// This header has no Natron dependency on purpose: the app (Gui/SolvfxTheme.cpp) and the stand-alone preview
+// tool (tools/panelpreview) both read these values, so a preview made from them matches the app.
+// All sizes are logical pixels (the app scales them for the screen DPI).
+// The same values fill the @name@ placeholders of Resources/Stylesheets/solvfx_modern_panels.qss.
+
+namespace SolvfxTokens {
+
+// ---- metrics
+const int kControlH = 22;          // number / text fields, menus, buttons
+const int kIconButton = 22;        // square icon buttons in a row (file browse, reload, colour picker)
+const int kSmallIconButton = 18;   // the animation (curve) button at the end of a row
+const int kCheckBox = 18;          // checkbox widget (the box is 2 px smaller)
+const int kSliderH = 22;           // slider with its tick numbers
+const int kRowGap = 4;             // vertical gap between two rows
+const int kWidgetGap = 6;          // gap between widgets on a row
+const int kLabelGap = 10;          // gap between the label column and the fields
+const int kLabelColMin = 110;      // label column, min / max width (longer labels are elided with a tooltip)
+const int kLabelColMax = 170;
+const int kMarginL = 12;           // panel page margins
+const int kMarginT = 10;
+const int kMarginR = 14;
+const int kMarginB = 12;
+const int kSectionTop = 12;        // room above / below a section divider
+const int kSectionBottom = 4;
+const int kFieldRadius = 3;
+const int kButtonRadius = 4;
+const int kButtonPadX = 10;        // text button side padding
+const int kFieldPadX = 5;          // text inside fields
+const int kNumberMinW = 44;        // a number field never gets narrower than this
+const int kMenuMinW = 70;          // a drop-down never gets narrower than this
+const int kTabPadX = 12;           // page tabs (Controls / Node / Info)
+const int kTabH = 24;
+
+// ---- colours (from the SOLVFX UI guidelines)
+const char* const kText = "#c8c8c8";
+const char* const kLabelText = "#b4b4b4";
+const char* const kTextDim = "#6b6b6b";
+const char* const kSectionText = "#dcdcdc";
+const char* const kPanelBg = "#2f2f2f";
+const char* const kFieldBg = "#262626";
+const char* const kFieldBorder = "#141414";
+const char* const kFieldBorderHover = "#3c3c3c";
+const char* const kFocus = "#e0743a";
+const char* const kButtonBg = "#444444";
+const char* const kButtonHover = "#4e4e4e";
+const char* const kButtonPressed = "#383838";
+const char* const kMenuBg = "#3b3b3b";
+const char* const kMenuHover = "#444444";
+const char* const kDivider = "#4a4a4a";
+const char* const kTabBg = "#2a2a2a";
+const char* const kTabActiveBg = "#2f2f2f";
+const char* const kTabText = "#8c8c8c";
+const char* const kTabActiveText = "#dcdcdc";
+const char* const kAccent = "#e0743a";
+
+// field states (animated / keyframe / expression / linked)
+const char* const kAnimBg = "#6b4a2a";
+const char* const kAnimFg = "#f3b483";
+const char* const kKeyBg = "#e0743a";
+const char* const kKeyFg = "#141414";
+const char* const kExprBg = "#24524a";
+const char* const kExprFg = "#5fd3bc";
+const char* const kLinkBg = "#3f3358";
+const char* const kLinkFg = "#b9a2f0";
+
+// the @name@ table used to fill the stylesheet (name, value)
+struct Token
+{
+    const char* name;
+    int px;              // >= 0: a pixel value written as "<px>px"
+    const char* text;    // otherwise this text (colours)
+};
+
+inline const Token*
+tokens(int* count)
+{
+    static const Token t[] = {
+        {"control-h", kControlH, 0}, {"icon-button", kIconButton, 0}, {"small-icon-button", kSmallIconButton, 0},
+        {"checkbox", kCheckBox, 0}, {"row-gap", kRowGap, 0}, {"widget-gap", kWidgetGap, 0},
+        {"field-radius", kFieldRadius, 0}, {"button-radius", kButtonRadius, 0}, {"button-pad-x", kButtonPadX, 0},
+        {"field-pad-x", kFieldPadX, 0}, {"tab-pad-x", kTabPadX, 0}, {"tab-h", kTabH, 0},
+        {"text", -1, kText}, {"label-text", -1, kLabelText}, {"text-dim", -1, kTextDim}, {"section-text", -1, kSectionText},
+        {"panel-bg", -1, kPanelBg}, {"field-bg", -1, kFieldBg}, {"field-border", -1, kFieldBorder},
+        {"field-border-hover", -1, kFieldBorderHover}, {"focus", -1, kFocus}, {"button-bg", -1, kButtonBg},
+        {"button-hover", -1, kButtonHover}, {"button-pressed", -1, kButtonPressed}, {"menu-bg", -1, kMenuBg},
+        {"menu-hover", -1, kMenuHover}, {"divider", -1, kDivider}, {"tab-bg", -1, kTabBg},
+        {"tab-active-bg", -1, kTabActiveBg}, {"tab-text", -1, kTabText}, {"tab-active-text", -1, kTabActiveText},
+        {"accent", -1, kAccent}, {"anim-bg", -1, kAnimBg}, {"anim-fg", -1, kAnimFg}, {"key-bg", -1, kKeyBg},
+        {"key-fg", -1, kKeyFg}, {"expr-bg", -1, kExprBg}, {"expr-fg", -1, kExprFg}, {"link-bg", -1, kLinkBg},
+        {"link-fg", -1, kLinkFg},
+    };
+    *count = (int)( sizeof(t) / sizeof(t[0]) );
+
+    return t;
+}
+} // namespace SolvfxTokens
+
+#endif // SOLVFX_THEME_TOKENS_H

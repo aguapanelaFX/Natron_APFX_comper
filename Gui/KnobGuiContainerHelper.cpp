@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "KnobGuiContainerHelper.h"
+#include "Gui/SolvfxTheme.h"
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -261,9 +262,16 @@ KnobGuiContainerHelper::getOrCreatePage(const KnobPagePtr& page)
     tabLayout->setColumnStretch(1, 1);
     tabLayout->setSpacing( TO_DPIY(NATRON_FORM_LAYOUT_LINES_SPACING) );
     // SOLVFX: panel margins and a fixed-width, right-aligned label column, so fields line up on every node
-    tabLayout->setContentsMargins( TO_DPIX(10), TO_DPIY(8), TO_DPIX(12), TO_DPIY(8) );
-    tabLayout->setHorizontalSpacing( TO_DPIX(6) );
-    tabLayout->setColumnMinimumWidth( 0, TO_DPIX(120) );
+    if ( SolvfxTheme::modernPanels() ) {
+        tabLayout->setContentsMargins( TO_DPIX(SolvfxTokens::kMarginL), TO_DPIY(SolvfxTokens::kMarginT),
+                                       TO_DPIX(SolvfxTokens::kMarginR), TO_DPIY(SolvfxTokens::kMarginB) );
+        tabLayout->setHorizontalSpacing( TO_DPIX(SolvfxTokens::kLabelGap) );
+        tabLayout->setColumnMinimumWidth( 0, TO_DPIX(SolvfxTokens::kLabelColMin) );
+    } else {
+        tabLayout->setContentsMargins( TO_DPIX(10), TO_DPIY(8), TO_DPIX(12), TO_DPIY(8) );
+        tabLayout->setHorizontalSpacing( TO_DPIX(6) );
+        tabLayout->setColumnMinimumWidth( 0, TO_DPIX(120) );
+    }
 
     // Create the page gui
     KnobPageGuiPtr pageGui = std::make_shared<KnobPageGui>();
@@ -692,8 +700,13 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             ///if new line is not turned off, create a new line
             fieldContainer = createKnobHorizontalFieldContainer(page->tab);
             fieldLayout = new QHBoxLayout(fieldContainer);
-            fieldLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-            fieldLayout->setSpacing( TO_DPIX(5) ); // SOLVFX: more room between widgets on a row (was 2)
+            if ( SolvfxTheme::modernPanels() ) {
+                fieldLayout->setContentsMargins( 0, 0, 0, TO_DPIY(SolvfxTokens::kRowGap) );
+                fieldLayout->setSpacing( TO_DPIX(SolvfxTokens::kWidgetGap) );
+            } else {
+                fieldLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
+                fieldLayout->setSpacing( TO_DPIX(5) ); // SOLVFX: more room between widgets on a row (was 2)
+            }
             fieldLayout->setAlignment(Qt::AlignLeft);
         } else {
             ///otherwise re-use the last row's widget and layout
@@ -757,8 +770,13 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                 // SOLVFX: the label column is never narrower than its labels (they were clipped or covered by sliders)
                 labelContainer->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
                 labelLayout = new QHBoxLayout(labelContainer);
-                labelLayout->setContentsMargins( TO_DPIX(3), 0, TO_DPIX(4), TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-                labelLayout->setSpacing( TO_DPIX(4) );
+                if ( SolvfxTheme::modernPanels() ) {
+                    labelLayout->setContentsMargins( 0, 0, 0, TO_DPIY(SolvfxTokens::kRowGap) );
+                    labelLayout->setSpacing( TO_DPIX(4) );
+                } else {
+                    labelLayout->setContentsMargins( TO_DPIX(3), 0, TO_DPIX(4), TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
+                    labelLayout->setSpacing( TO_DPIX(4) );
+                }
             }
 
             label = new KnobClickableLabel(QString(), ret, page->tab);

@@ -689,6 +689,7 @@ public Q_SLOTS:
     void openHelpForum();
     void openHelpIssues();
     void openHelpDocumentation();
+    void solvfxOpenPanelGallery();
 
 #ifdef Q_OS_DARWIN
     void dockClicked();

@@ -46,6 +46,11 @@
 #include "Gui/Button.h"
 #include "Gui/Gui.h"
 #include "Gui/Menu.h"
+#include "Gui/SolvfxTheme.h"
+#include "Gui/LineEdit.h"
+#include "Gui/ComboBox.h"
+#include "Gui/AnimatedCheckBox.h"
+#include "Gui/ScaleSliderQWidget.h"
 #include <QStyle>
 #include <QPixmap>
 #include <QFile>
@@ -334,10 +339,71 @@ KnobGui::createGUI(QWidget* fieldContainer,
 // SOLVFX: compact single-line widgets of a knob row (fields, menus, buttons, checkboxes,
 // sliders) to 18 px and the text to ~92%; tall custom widgets (curves, text areas, the
 // Shuffle panel...) are left alone
+// SOLVFX modern panels: every widget of a row gets its size from the design tokens (SolvfxThemeTokens.h):
+// fields / menus / text buttons = control height, icon buttons = square, checkboxes, sliders; text is not shrunk.
+// Tall custom widgets (curves, text areas, tables) are left alone.
+static void
+solvfxApplyModernRowMetrics(QWidget* fieldContainer)
+{
+    if (!fieldContainer) {
+        return;
+    }
+    const int controlH = TO_DPIY(SolvfxTokens::kControlH);
+    const int iconB = TO_DPIY(SolvfxTokens::kIconButton);
+    const int smallIconB = TO_DPIY(SolvfxTokens::kSmallIconButton);
+    const int checkB = TO_DPIY(SolvfxTokens::kCheckBox);
+    const int sliderH = TO_DPIY(SolvfxTokens::kSliderH);
+    const QList<QWidget*> widgets = fieldContainer->findChildren<QWidget*>();
+    for (QWidget* w : widgets) {
+        if ( !w || w->isWindow() ) {
+            continue;
+        }
+        bool insideTall = false;
+        for (QWidget* p = w->parentWidget(); p && p != fieldContainer; p = p->parentWidget()) {
+            if ( p->sizeHint().height() > TO_DPIY(40) ) {
+                insideTall = true;
+                break;
+            }
+        }
+        if ( insideTall || ( w->sizeHint().height() > TO_DPIY(40) ) ) {
+            continue;
+        }
+        if ( qobject_cast<AnimatedCheckBox*>(w) ) {
+            w->setFixedSize(checkB, checkB);
+        } else if ( QPushButton* b = qobject_cast<QPushButton*>(w) ) {
+            if ( b->objectName() == QString::fromUtf8("SolvfxAnimButton") ) {
+                b->setFixedSize(smallIconB, smallIconB);
+                b->setProperty("solvfxIconButton", true);
+            } else if ( b->text().isEmpty() ) {
+                b->setFixedSize(iconB, iconB);
+                b->setIconSize( QSize( iconB - TO_DPIX(6), iconB - TO_DPIY(6) ) );
+                b->setProperty("solvfxIconButton", true);
+            } else {
+                b->setStyleSheet( QString() ); // padding comes from the modern stylesheet
+                b->setFixedHeight(controlH);
+            }
+        } else if ( qobject_cast<ScaleSliderQWidget*>(w) ) {
+            w->setFixedHeight(sliderH);
+        } else if ( qobject_cast<QLineEdit*>(w) || qobject_cast<ComboBox*>(w) ) {
+            w->setFixedHeight(controlH);
+        } else if ( ( w->minimumWidth() == w->maximumWidth() ) && ( w->minimumHeight() == w->maximumHeight() ) &&
+                    (w->minimumHeight() > 0) && (w->minimumHeight() <= TO_DPIY(30)) && qobject_cast<QFrame*>(w) ) {
+            // fixed square swatches (colour) -> icon button size
+            w->setFixedSize(iconB, iconB);
+        }
+    }
+}
+
 void
 KnobGui::solvfxCompact(QWidget* fieldContainer,
                        QWidget* label)
 {
+    if ( SolvfxTheme::modernPanels() ) {
+        (void)label;
+        solvfxApplyModernRowMetrics(fieldContainer);
+
+        return;
+    }
     const int h = TO_DPIY(16); // SOLVFX: rows ~10% smaller (was 18)
     if (label) {
         QFont lf = label->font();

@@ -24,6 +24,8 @@
 // ***** END PYTHON BLOCK *****
 
 #include "AnimatedCheckBox.h"
+#include "Gui/SolvfxTheme.h"
+#include "Gui/SolvfxPaint.h"
 
 #include <stdexcept>
 
@@ -142,6 +144,20 @@ AnimatedCheckBox::paintEvent(QPaintEvent* e)
     QFrame::paintEvent(e);
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
+
+    // SOLVFX modern panels: shared painting (SolvfxPaint.h, also used by the preview tool)
+    if ( SolvfxTheme::modernPanels() ) {
+        double br = 0., bg = 0., bb = 0.;
+        getBackgroundColor(&br, &bg, &bb);
+        double rr, rg, rb;
+        appPTR->getCurrentSettings()->getRaisedColor(&rr, &rg, &rb);
+        QColor t, raisedC;
+        t.setRgbF(br, bg, bb);
+        raisedC.setRgbF(rr, rg, rb);
+        SolvfxPaint::paintCheckBox( p, QRectF( rect() ), checked, animation, (t != raisedC) ? t : QColor(), readOnly, dirty, hasFocus() );
+
+        return;
+    }
 
     const double side = std::min( width(), height() ) - 2.;
     QRectF box( (width() - side) / 2., (height() - side) / 2., side, side );

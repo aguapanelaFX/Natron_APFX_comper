@@ -24,8 +24,11 @@
 // ***** END PYTHON BLOCK *****
 
 #include "Gui/ComboBox.h"
+#include "Gui/SolvfxTheme.h"
+#include "Gui/SolvfxPaint.h"
 
 #include <cassert>
+#include <cmath>
 #include <algorithm> // min, max
 #include <stdexcept>
 
@@ -117,7 +120,7 @@ ComboBox::ComboBox(QWidget* parent)
 
     setSizePolicy( QSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed, QSizePolicy::Label) );
     setFocusPolicy(Qt::StrongFocus);
-    setFixedHeight( TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE + 3) ); // SOLVFX: same height as text / number fields
+    setFixedHeight( SolvfxTheme::modernPanels() ? TO_DPIY(SolvfxTokens::kControlH) : TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE + 3) ); // SOLVFX: same height as text / number fields
 }
 
 QSize
@@ -138,6 +141,9 @@ ComboBox::sizeForWidth(int w) const
     QFontMetrics fm(font(), 0);
     Qt::Alignment align = QStyle::visualAlignment( Qt::LeftToRight, QFlag(_align) );
     int hextra = DROP_DOWN_ICON_SIZE * 2, vextra = 0;
+    if ( SolvfxTheme::modernPanels() ) {
+        hextra = (int)std::ceil( SolvfxPaint::menuFieldExtraWidth( (double)TO_DPIX(100) / 100. ) ) + 2; // padding + chevron
+    }
 
     ///Indent of 1 character
     int indent = fm.horizontalAdvance( QLatin1Char('x') );
@@ -273,6 +279,35 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
 
     QPainter p(this);
     QRectF bRect = rect();
+
+    // SOLVFX modern panels: flat field + thin chevron, shared with the preview tool (SolvfxPaint.h)
+    if ( SolvfxTheme::modernPanels() ) {
+        const double dpi = (double)TO_DPIX(100) / 100.;
+        const QRectF textRect = SolvfxPaint::paintMenuField(p, bRect, _animation, hasFocus(), underMouse(), _clicked || _dirty, dpi);
+        QColor textColor;
+        if (_readOnly || !_enabled) {
+            textColor = QColor( QString::fromUtf8(SolvfxTokens::kTextDim) );
+        } else if (_altered) {
+            double aR, aG, aB;
+            appPTR->getCurrentSettings()->getAltTextColor(&aR, &aG, &aB);
+            textColor.setRgbF(aR, aG, aB);
+        } else if (_animation == 2) {
+            textColor = QColor( QString::fromUtf8(SolvfxTokens::kKeyFg) );
+        } else {
+            textColor = QColor( QString::fromUtf8(SolvfxTokens::kText) );
+        }
+        if (_currentIndex == -1) {
+            QFont f = p.font();
+            f.setItalic(true);
+            p.setFont(f);
+        }
+        p.setPen(textColor);
+        const QString txt = _displayTransform ? _displayTransform(_currentText) : _currentText;
+        p.drawText( textRect.toRect(), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextForceLeftToRight,
+                    p.fontMetrics().elidedText( txt, Qt::ElideRight, (int)textRect.width() ) );
+
+        return;
+    }
 
     {
         ///Now draw the frame
@@ -770,7 +805,7 @@ ComboBox::setMaximumWidthFromText(const QString & str)
         return;
     }
     int w = fontMetrics().horizontalAdvance(str);
-    setMaximumWidth(w + DROP_DOWN_ICON_SIZE * 2);
+    setMaximumWidth( w + ( SolvfxTheme::modernPanels() ? (int)std::ceil( SolvfxPaint::menuFieldExtraWidth( (double)TO_DPIX(100) / 100. ) ) + 2 : DROP_DOWN_ICON_SIZE * 2 ) );
 }
 
 void

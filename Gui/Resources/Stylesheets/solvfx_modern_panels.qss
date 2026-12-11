@@ -1,0 +1,111 @@
+/* SOLVFX "modern" parameter panels.
+ * Appended after mainstyle.qss only when Preferences > Appearance > "modern parameter panels" is on.
+ * @name@ placeholders are filled from Gui/SolvfxThemeTokens.h (the stand-alone preview reads the same file).
+ * Everything is scoped to the properties panels (Natron--DockablePanel) so the rest of the UI is unchanged. */
+
+/* ---- labels */
+Natron--DockablePanel Natron--KnobClickableLabel,
+Natron--DockablePanel QLabel {
+    color: @label-text@;
+}
+
+/* ---- number and text fields */
+Natron--DockablePanel QLineEdit,
+Natron--DockablePanel Natron--LineEdit[animation="0"],
+Natron--DockablePanel Natron--SpinBox[animation="0"] {
+    background-color: @field-bg@;
+    color: @text@;
+    border: 1px solid @field-border@;
+    border-radius: @field-radius@;
+    padding: 0px @field-pad-x@;
+    min-height: 0px;
+}
+Natron--DockablePanel QLineEdit:hover,
+Natron--DockablePanel Natron--LineEdit[animation="0"]:hover,
+Natron--DockablePanel Natron--SpinBox[animation="0"]:hover {
+    border: 1px solid @field-border-hover@;
+}
+Natron--DockablePanel QLineEdit:focus,
+Natron--DockablePanel Natron--LineEdit:focus,
+Natron--DockablePanel Natron--SpinBox:focus {
+    border: 1px solid @focus@;
+}
+Natron--DockablePanel Natron--SpinBox[animation="1"], Natron--DockablePanel Natron--LineEdit[animation="1"] {
+    background-color: @anim-bg@; color: @anim-fg@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px @field-pad-x@;
+}
+Natron--DockablePanel Natron--SpinBox[animation="2"], Natron--DockablePanel Natron--LineEdit[animation="2"] {
+    background-color: @key-bg@; color: @key-fg@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px @field-pad-x@;
+}
+Natron--DockablePanel Natron--SpinBox[animation="3"], Natron--DockablePanel Natron--LineEdit[animation="3"] {
+    background-color: @expr-bg@; color: @expr-fg@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px @field-pad-x@;
+}
+Natron--DockablePanel Natron--SpinBox[animation="4"], Natron--DockablePanel Natron--LineEdit[animation="4"] {
+    background-color: @link-bg@; color: @link-fg@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px @field-pad-x@;
+}
+
+/* ---- text buttons ("Render", "File Info...", "OCIO config help...") */
+Natron--DockablePanel QPushButton {
+    background-color: @button-bg@;
+    color: @text@;
+    border: 1px solid @field-border@;
+    border-radius: @button-radius@;
+    padding: 0px @button-pad-x@;
+    min-height: 0px;
+}
+Natron--DockablePanel QPushButton:hover {
+    background-color: @button-hover@;
+    border: 1px solid @field-border@;
+}
+Natron--DockablePanel QPushButton:pressed,
+Natron--DockablePanel QPushButton:checked {
+    background-color: @button-pressed@;
+}
+Natron--DockablePanel QPushButton:focus {
+    border: 1px solid @focus@;
+}
+Natron--DockablePanel QPushButton:!enabled {
+    color: @text-dim@;
+}
+
+/* icon-only buttons in a row (file browse, reload, colour picker, curve button): flat until hovered */
+Natron--DockablePanel QPushButton[solvfxIconButton="true"] {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: @field-radius@;
+    padding: 0px;
+}
+Natron--DockablePanel QPushButton[solvfxIconButton="true"]:hover {
+    background-color: @button-hover@;
+    border: 1px solid @field-border@;
+}
+
+/* ---- page tabs (Controls / Node / Info) */
+Natron--DockablePanel QTabWidget::pane {
+    border: none;
+    border-top: 1px solid @divider@;
+    background-color: @panel-bg@;
+}
+Natron--DockablePanel QTabBar::tab {
+    background: @tab-bg@;
+    color: @tab-text@;
+    min-height: @tab-h@;
+    padding: 0px @tab-pad-x@;
+    border: 1px solid @field-border@;
+    border-bottom: none;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    margin-right: 2px;
+}
+Natron--DockablePanel QTabBar::tab:hover {
+    color: @text@;
+}
+Natron--DockablePanel QTabBar::tab:selected {
+    background: @tab-active-bg@;
+    color: @tab-active-text@;
+}
+
+/* ---- scroll area of a page: no frame, panel background */
+Natron--DockablePanel QScrollArea {
+    border: none;
+    background-color: @panel-bg@;
+}

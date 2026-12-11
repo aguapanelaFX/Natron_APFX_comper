@@ -1,0 +1,598 @@
+// SOLVFX panel preview (development tool, not shipped).
+//
+// Renders sample properties panels with the same stylesheet files (mainstyle.qss + solvfx_modern_panels.qss),
+// the same design tokens (Gui/SolvfxThemeTokens.h), the same shared painting code (Gui/SolvfxPaint.h) and the
+// same bundled font as the app, then saves a PNG. The row layout follows KnobGuiContainerHelper / KnobGui in
+// modern mode. The slider is a close copy of the app's slider drawing.
+//
+// usage: QT_QPA_PLATFORM=offscreen ./panelpreview <repo root> <out.png> [scale]
+
+#include <QApplication>
+#include <QFile>
+#include <QFontDatabase>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPixmap>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QTabWidget>
+#include <QTextStream>
+#include <QVBoxLayout>
+#include <QStyle>
+
+#include <cmath>
+#include <functional>
+#include <vector>
+
+#include "SolvfxThemeTokens.h"
+#include "SolvfxPaint.h"
+
+using namespace SolvfxTokens;
+
+static double gScale = 1.;
+static int px(double v) { return (int)std::lround(v * gScale); }
+
+// ---- stand-ins with the app's class names, so the stylesheet selectors match (Natron--SpinBox, ...)
+namespace Natron {
+class DockablePanel : public QFrame
+{
+    Q_OBJECT
+public:
+    explicit DockablePanel(QWidget* p = 0) : QFrame(p) {}
+};
+
+class KnobClickableLabel : public QLabel
+{
+    Q_OBJECT
+public:
+    explicit KnobClickableLabel(const QString& t, QWidget* p = 0) : QLabel(t, p) {}
+};
+
+class LineEdit : public QLineEdit
+{
+    Q_OBJECT
+public:
+    explicit LineEdit(QWidget* p = 0) : QLineEdit(p) { setProperty("animation", 0); }
+};
+
+class SpinBox : public LineEdit
+{
+    Q_OBJECT
+public:
+    explicit SpinBox(QWidget* p = 0) : LineEdit(p) {}
+};
+
+class ComboBox : public QFrame
+{
+    Q_OBJECT
+public:
+    ComboBox(const QString& t, QWidget* p = 0) : QFrame(p), text(t) { setFixedHeight( px(kControlH) ); }
+    QString text;
+    int animation = 0;
+    QSize sizeHint() const override
+    {
+        QFontMetrics fm(font());
+        return QSize( std::max( px(kMenuMinW), fm.horizontalAdvance(text) + (int)std::ceil( SolvfxPaint::menuFieldExtraWidth(gScale) ) + 2 + fm.horizontalAdvance(QLatin1Char('x')) ), px(kControlH) );
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        const QRectF tr = SolvfxPaint::paintMenuField(p, QRectF( rect() ), animation, false, false, false, gScale);
+        p.setPen( QColor( QString::fromUtf8(animation == 2 ? kKeyFg : kText) ) );
+        p.drawText( tr.toRect(), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(text, Qt::ElideRight, (int)tr.width()) );
+    }
+};
+
+class AnimatedCheckBox : public QFrame
+{
+    Q_OBJECT
+public:
+    AnimatedCheckBox(bool c, QColor t, QWidget* p = 0) : QFrame(p), checked(c), tint(t) { setFixedSize( px(kCheckBox), px(kCheckBox) ); }
+    bool checked;
+    QColor tint;
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        SolvfxPaint::paintCheckBox(p, QRectF( rect() ), checked, 0, tint, false, false, false);
+    }
+};
+
+// copy of the app slider drawing (ScaleSliderQWidget): thin black track, grey ticks, dark numbers, tan handle
+class ScaleSliderQWidget : public QWidget
+{
+    Q_OBJECT
+public:
+    ScaleSliderQWidget(double mn, double mx, double v, QWidget* p = 0) : QWidget(p), mn(mn), mx(mx), v(v)
+    {
+        setFixedHeight( px(kSliderH) );
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        f = font();
+        f.setPointSizeF( std::max(6., f.pointSizeF() * 10. / 13. * 0.85) );
+    }
+    double mn, mx, v;
+    QFont f;
+    QSize sizeHint() const override { return QSize( px(150), px(kSliderH) ); }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        QFontMetrics fm(f);
+        const double w = width();
+        auto xOf = [&](double val) { return 4. + (val - mn) / (mx - mn) * (w - 8.); };
+        const double lineY = height() - 1 - fm.height() - px(7) / 2.;
+        p.setPen( QColor(0x12, 0x12, 0x12) );
+        p.drawLine(QPointF(0, lineY), QPointF(w - 1, lineY));
+        p.setFont(f);
+        const int n = 4;
+        for (int i = 0; i <= n; ++i) {
+            const double val = mn + (mx - mn) * i / n;
+            const double x = xOf(val);
+            p.setPen( QPen(QColor(0x7a, 0x7a, 0x7a), 1.2) );
+            p.drawLine( QPointF(x, height() - 1 - fm.height()), QPointF(x, height() - 1 - fm.height() - px(7)) );
+            const QString s = QString::number(val, 'g', 3);
+            p.setPen( QColor(0x12, 0x12, 0x12) );
+            p.drawText( QPointF( x - fm.horizontalAdvance(s) / 2., height() - 1 - fm.descent() ), s );
+        }
+        const double hx = xOf(v);
+        const QColor hc(0xa8, 0x90, 0x70);
+        QRectF h( hx - px(4) / 2., height() - 1 - fm.height() / 2. - px(15), px(4), px(15) );
+        p.fillRect(h, hc);
+        p.setPen(Qt::black);
+        p.drawLine( h.bottomLeft(), h.topLeft() );
+        p.drawLine( h.topLeft(), h.topRight() );
+        p.drawLine( h.topRight(), h.bottomRight() );
+    }
+};
+} // namespace Natron
+
+using namespace Natron;
+
+// ---- row builder (KnobGuiContainerHelper + KnobGui::solvfxCompact in modern mode)
+struct Page
+{
+    QGridLayout* grid;
+    QWidget* parent;
+    int row = 0;
+};
+
+static QPushButton*
+iconButton(QWidget* parent, std::function<void(QPainter&, QRectF)> draw)
+{
+    QPixmap pm( px(kIconButton - 6) * 2, px(kIconButton - 6) * 2 );
+    pm.fill(Qt::transparent);
+    {
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        draw( p, QRectF( 0, 0, pm.width(), pm.height() ) );
+    }
+    pm.setDevicePixelRatio(2.);
+    QPushButton* b = new QPushButton(QIcon(pm), QString(), parent);
+    b->setProperty("solvfxIconButton", true);
+    b->setFixedSize( px(kIconButton), px(kIconButton) );
+    b->setIconSize( QSize( px(kIconButton - 6), px(kIconButton - 6) ) );
+
+    return b;
+}
+
+static QPushButton*
+animButton(QWidget* parent)
+{
+    QPixmap pm( px(28), px(28) );
+    pm.fill(Qt::transparent);
+    {
+        QPainter cp(&pm);
+        cp.setRenderHint(QPainter::Antialiasing, true);
+        cp.setPen( QPen(QColor(0xd0, 0xd0, 0xd0), pm.width() / 11.) );
+        QPainterPath c;
+        const double W = pm.width();
+        c.moveTo(W * 0.15, W * 0.82);
+        c.cubicTo(W * 0.55, W * 0.82, W * 0.45, W * 0.18, W * 0.85, W * 0.18);
+        cp.drawPath(c);
+    }
+    QPushButton* b = new QPushButton(QIcon(pm), QString(), parent);
+    b->setProperty("solvfxIconButton", true);
+    b->setFixedSize( px(kSmallIconButton), px(kSmallIconButton) );
+    b->setIconSize( QSize( px(14), px(14) ) );
+
+    return b;
+}
+
+static QHBoxLayout*
+newField(Page& pg, QWidget** container)
+{
+    QWidget* c = new QWidget(pg.parent);
+    QHBoxLayout* l = new QHBoxLayout(c);
+    l->setContentsMargins( 0, 0, 0, px(kRowGap) );
+    l->setSpacing( px(kWidgetGap) );
+    l->setAlignment(Qt::AlignLeft);
+    *container = c;
+
+    return l;
+}
+
+static void
+addRow(Page& pg, const QString& label, std::function<void(QHBoxLayout*, QWidget*)> fill, bool stretch = true)
+{
+    QWidget* fc;
+    QHBoxLayout* fl = newField(pg, &fc);
+    fill(fl, fc);
+    if (stretch) {
+        fl->addStretch();
+    }
+    if ( label.isEmpty() ) {
+        pg.grid->addWidget(fc, pg.row, 1, 1, 1);
+    } else {
+        QWidget* lc = new QWidget(pg.parent);
+        lc->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
+        QHBoxLayout* ll = new QHBoxLayout(lc);
+        ll->setContentsMargins( 0, 0, 0, px(kRowGap) );
+        ll->addWidget( new KnobClickableLabel(label, lc) );
+        pg.grid->addWidget(lc, pg.row, 0, 1, 1, Qt::AlignRight);
+        pg.grid->addWidget(fc, pg.row, 1, 1, 1);
+    }
+    ++pg.row;
+}
+
+static void
+number(Page& pg, const QString& label, const QString& val, bool slider = false, double mn = 0., double mx = 1., double v = 0., bool anim = true)
+{
+    addRow(pg, label, [&](QHBoxLayout* l, QWidget* c) {
+        SpinBox* s = new SpinBox(c);
+        s->setText(val);
+        s->setFixedHeight( px(kControlH) );
+        s->setMinimumWidth( px(kNumberMinW) );
+        s->setMaximumWidth( px(60) );
+        l->addWidget(s);
+        if (slider) {
+            l->addWidget(new ScaleSliderQWidget(mn, mx, v, c), 1);
+        }
+        if (anim) {
+            l->addWidget( animButton(c) );
+        }
+    }, !slider);
+}
+
+static void
+numbers(Page& pg, const QString& label, const QStringList& vals)
+{
+    addRow(pg, label, [&](QHBoxLayout* l, QWidget* c) {
+        for (const QString& v : vals) {
+            SpinBox* s = new SpinBox(c);
+            s->setText(v);
+            s->setFixedHeight( px(kControlH) );
+            s->setMinimumWidth( px(kNumberMinW) );
+            s->setMaximumWidth( px(60) );
+            l->addWidget(s);
+        }
+        l->addWidget( animButton(c) );
+    });
+}
+
+static void
+menu(Page& pg, const QString& label, const QString& val, std::function<void(QHBoxLayout*, QWidget*)> more = nullptr)
+{
+    addRow(pg, label, [&](QHBoxLayout* l, QWidget* c) {
+        l->addWidget( new ComboBox(val, c) );
+        if (more) {
+            more(l, c);
+        }
+    });
+}
+
+static void
+file(Page& pg, const QString& label, const QString& val, bool reload)
+{
+    addRow(pg, label, [&](QHBoxLayout* l, QWidget* c) {
+        LineEdit* e = new LineEdit(c);
+        e->setText(val);
+        e->setPlaceholderText( QString::fromUtf8("File path...") );
+        e->setFixedHeight( px(kControlH) );
+        l->addWidget(e, 1);
+        l->addWidget( iconButton(c, [](QPainter& p, QRectF r) {     // folder
+            p.setPen(Qt::NoPen);
+            p.setBrush( QColor(0xc8, 0xc8, 0xc8) );
+            QPainterPath f;
+            f.addRoundedRect( r.adjusted(r.width() * 0.1, r.height() * 0.3, -r.width() * 0.1, -r.height() * 0.15), 2, 2 );
+            f.addRoundedRect( QRectF( r.left() + r.width() * 0.1, r.top() + r.height() * 0.2, r.width() * 0.35, r.height() * 0.2 ), 2, 2 );
+            p.drawPath(f);
+        }) );
+        if (reload) {
+            l->addWidget( iconButton(c, [](QPainter& p, QRectF r) {  // reload arc
+                QPen pen( QColor(0xc8, 0xc8, 0xc8), r.width() / 9. );
+                pen.setCapStyle(Qt::RoundCap);
+                p.setPen(pen);
+                p.drawArc( r.adjusted(r.width() * 0.2, r.height() * 0.2, -r.width() * 0.2, -r.height() * 0.2), 60 * 16, 290 * 16 );
+            }) );
+        }
+    }, false);
+}
+
+static void
+checks(Page& pg, const QList<QPair<QString, bool> >& items, const QList<QColor>& tints = QList<QColor>())
+{
+    addRow(pg, QString(), [&](QHBoxLayout* l, QWidget* c) {
+        for (int i = 0; i < items.size(); ++i) {
+            l->addWidget( new AnimatedCheckBox( items[i].second, i < tints.size() ? tints[i] : QColor(), c ) );
+            l->addSpacing( px(2) - px(kWidgetGap) + px(2) );
+            l->addWidget( new KnobClickableLabel(items[i].first, c) );
+            l->addSpacing( px(6) );
+        }
+    });
+}
+
+static void
+buttons(Page& pg, const QStringList& texts)
+{
+    addRow(pg, QString(), [&](QHBoxLayout* l, QWidget* c) {
+        for (const QString& t : texts) {
+            QPushButton* b = new QPushButton(t, c);
+            b->setFixedHeight( px(kControlH) );
+            l->addWidget(b);
+        }
+    });
+}
+
+static void
+section(Page& pg, const QString& title)
+{
+    QWidget* fc;
+    QHBoxLayout* fl = newField(pg, &fc);
+    fl->setContentsMargins( 0, px(kSectionTop), 0, px(kSectionBottom) );
+    fl->setSpacing( px(8) );
+    if ( !title.isEmpty() ) {
+        KnobClickableLabel* t = new KnobClickableLabel(title, fc);
+        QFont f = t->font();
+        f.setBold(true);
+        t->setFont(f);
+        fl->addWidget(t);
+    }
+    QFrame* line = new QFrame(fc);
+    line->setObjectName( QString::fromUtf8("SolvfxKnobDivider") );
+    line->setFrameShape(QFrame::NoFrame);
+    line->setFixedHeight(1);
+    line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    line->setStyleSheet( QString::fromUtf8("QFrame#SolvfxKnobDivider { background-color: %1; border: none; }").arg( QString::fromUtf8(kDivider) ) );
+    fl->addWidget(line, 1);
+    pg.grid->addWidget(fc, pg.row, 0, 1, 2);
+    ++pg.row;
+}
+
+// ---- a properties panel: header + tabs + one page
+static QWidget*
+panel(const QString& name, std::function<void(Page&)> build)
+{
+    DockablePanel* dp = new DockablePanel;
+    dp->setFixedWidth( px(430) );
+    QVBoxLayout* v = new QVBoxLayout(dp);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+
+    QWidget* header = new QWidget(dp);
+    header->setObjectName( QString::fromUtf8("SolvfxPanelHeader") );
+    QHBoxLayout* hl = new QHBoxLayout(header);
+    hl->setContentsMargins( px(5), px(3), px(5), px(3) );
+    hl->setSpacing( px(4) );
+    LineEdit* n = new LineEdit(header);
+    n->setText(name);
+    n->setFixedHeight( px(kControlH) );
+    hl->addWidget(n, 1);
+    v->addWidget(header);
+
+    QTabWidget* tabs = new QTabWidget(dp);
+    QWidget* page = new QWidget;
+    QGridLayout* grid = new QGridLayout(page);
+    grid->setColumnStretch(1, 1);
+    grid->setSpacing(0);
+    grid->setContentsMargins( px(kMarginL), px(kMarginT), px(kMarginR), px(kMarginB) );
+    grid->setHorizontalSpacing( px(kLabelGap) );
+    grid->setColumnMinimumWidth( 0, px(kLabelColMin) );
+    Page pg{grid, page};
+    build(pg);
+    grid->setRowStretch(pg.row, 1);
+    tabs->addTab( page, QString::fromUtf8("Controls") );
+    tabs->addTab( new QWidget, QString::fromUtf8("Node") );
+    tabs->addTab( new QWidget, QString::fromUtf8("Info") );
+    v->addWidget(tabs, 1);
+
+    return dp;
+}
+
+static QString
+readFile(const QString& path)
+{
+    QFile f(path);
+    if ( !f.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+        return QString();
+    }
+    QTextStream in(&f);
+
+    return in.readAll();
+}
+
+int
+main(int argc, char** argv)
+{
+    if (argc < 3) {
+        return 1;
+    }
+    if (argc > 3) {
+        gScale = atof(argv[3]);
+    }
+    if (gScale != 1.) {
+        qputenv( "QT_SCALE_FACTOR", QByteArray::number(gScale) );
+        gScale = 1.; // Qt scales everything (like the app on a high-DPI screen)
+    }
+    QApplication app(argc, argv);
+    const QString root = QString::fromLocal8Bit(argv[1]);
+
+    // same font and stylesheet as the app (Gui::loadStyleSheet, default colours, 13 pt)
+    QFontDatabase::addApplicationFont( root + QString::fromUtf8("/Gui/Resources/Fonts/SourceSans3-Regular.ttf") );
+    QFontDatabase::addApplicationFont( root + QString::fromUtf8("/Gui/Resources/Fonts/SourceSans3-Bold.ttf") );
+    QFontDatabase::addApplicationFont( root + QString::fromUtf8("/Gui/Resources/Fonts/SourceSans3-Semibold.ttf") );
+    auto c = [](double r, double g, double b) { return QColor( (int)(r * 255.999), (int)(g * 255.999), (int)(b * 255.999) ).name(); };
+    QString qss = QString::fromUtf8("QWidget { font-family: \"%1\"; font-size: %2pt; }\n").arg( QString::fromUtf8("Source Sans 3") ).arg(13);
+    qss += readFile( root + QString::fromUtf8("/Gui/Resources/Stylesheets/mainstyle.qss") );
+    qss = qss.arg( c(0.95, 0.54, 0.) ).arg( c(0.19, 0.19, 0.19) ).arg( c(0.28, 0.28, 0.28) ).arg( c(0.12, 0.12, 0.12) )
+             .arg( c(0.78, 0.78, 0.78) ).arg( c(0.34, 0.46, 0.6) ).arg( c(0.08, 0.38, 0.97) ).arg( c(0., 0., 0.) )
+             .arg( c(0.7, 0.78, 0.39) ).arg( c(0.6, 0.6, 0.6) ).arg( c(1., 0.75, 0.47) );
+    QString modern = readFile( root + QString::fromUtf8("/Gui/Resources/Stylesheets/solvfx_modern_panels.qss") );
+    int n = 0;
+    const Token* t = tokens(&n);
+    for (int i = 0; i < n; ++i) {
+        modern.replace( QLatin1Char('@') + QString::fromUtf8(t[i].name) + QLatin1Char('@'),
+                        t[i].px >= 0 ? QString::number(t[i].px) + QString::fromUtf8("px") : QString::fromUtf8(t[i].text) );
+    }
+    app.setStyleSheet(qss + modern);
+
+    const QColor red(0xd3, 0x3a, 0x3a), green(0x2f, 0xa8, 0x4f), blue(0x55, 0x77, 0xff), alpha(0xc8, 0xc8, 0xc8);
+
+    QWidget* write = panel(QString::fromUtf8("Write1"), [&](Page& pg) {
+        checks(pg, { {QString::fromUtf8("R"), true}, {QString::fromUtf8("G"), true}, {QString::fromUtf8("B"), true}, {QString::fromUtf8("A"), false} },
+               { red, green, blue, alpha });
+        file(pg, QString::fromUtf8("file"), QString(), false);
+        menu(pg, QString::fromUtf8("format type"), QString::fromUtf8("Input Format"));
+        section(pg, QString::fromUtf8("Output Transform"));
+        menu(pg, QString::fromUtf8("input premult"), QString::fromUtf8("PreMultiplied"), [](QHBoxLayout* l, QWidget* c) {
+            QPushButton* b = new QPushButton(QString::fromUtf8("Clip Info..."), c);
+            b->setFixedHeight( px(kControlH) );
+            l->addWidget(b);
+        });
+        menu(pg, QString::fromUtf8("input colorspace"), QString::fromUtf8("ACES/ACES - ACEScg"));
+        menu(pg, QString::fromUtf8("file colorspace"), QString::fromUtf8("ACES/ACES - ACEScg"));
+        section(pg, QString());
+        menu(pg, QString::fromUtf8("frame range"), QString::fromUtf8("Project frame range"));
+        number(pg, QString::fromUtf8("frame increment"), QString::fromUtf8("1"), false, 0, 1, 0, false);
+        checks(pg, { {QString::fromUtf8("read back file"), false} });
+        section(pg, QString::fromUtf8("OCIO"));
+        file(pg, QString::fromUtf8("OCIO config file"), QString::fromUtf8("[OCIO]config.ocio"), false);
+        buttons(pg, { QString::fromUtf8("OCIO config help...") });
+        section(pg, QString());
+        buttons(pg, { QString::fromUtf8("Render") });
+    });
+
+    QWidget* read = panel(QString::fromUtf8("Read1"), [&](Page& pg) {
+        file(pg, QString::fromUtf8("file"), QString::fromUtf8("C:/Users/JoRM/Desktop/dogAtSpace.png"), true);
+        addRow(pg, QString::fromUtf8("frame range"), [](QHBoxLayout* l, QWidget* c) {
+            for (int i = 0; i < 2; ++i) {
+                SpinBox* s = new SpinBox(c);
+                s->setText( QString::fromUtf8("1") );
+                s->setFixedHeight( px(kControlH) );
+                s->setMinimumWidth( px(kNumberMinW) );
+                s->setMaximumWidth( px(50) );
+                l->addWidget(s);
+                l->addWidget( new ComboBox(QString::fromUtf8("Hold"), c) );
+            }
+        });
+        menu(pg, QString::fromUtf8("missing frames"), QString::fromUtf8("Error"));
+        addRow(pg, QString::fromUtf8("frame"), [](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new ComboBox(QString::fromUtf8("Starting Time"), c) );
+            SpinBox* s = new SpinBox(c);
+            s->setText( QString::fromUtf8("1") );
+            s->setFixedHeight( px(kControlH) );
+            s->setMinimumWidth( px(kNumberMinW) );
+            s->setMaximumWidth( px(50) );
+            l->addWidget(s);
+        });
+        file(pg, QString::fromUtf8("proxy file"), QString(), false);
+        menu(pg, QString::fromUtf8("file premult"), QString::fromUtf8("Opaque"));
+        menu(pg, QString::fromUtf8("output premult"), QString::fromUtf8("Opaque"));
+        menu(pg, QString::fromUtf8("output components"), QString::fromUtf8("RGB"));
+        addRow(pg, QString::fromUtf8("frame rate"), [](QHBoxLayout* l, QWidget* c) {
+            SpinBox* s = new SpinBox(c);
+            s->setText( QString::fromUtf8("24.0") );
+            s->setFixedHeight( px(kControlH) );
+            s->setMinimumWidth( px(kNumberMinW) );
+            s->setMaximumWidth( px(60) );
+            l->addWidget(s);
+            l->addWidget(new ScaleSliderQWidget(0, 50, 24, c), 1);
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new KnobClickableLabel(QString::fromUtf8("custom FPS"), c) );
+        }, false);
+        buttons(pg, { QString::fromUtf8("File Info..."), QString::fromUtf8("Reload") });
+        menu(pg, QString::fromUtf8("decoder"), QString::fromUtf8("Default"));
+        section(pg, QString::fromUtf8("Decoder Options"));
+        buttons(pg, { QString::fromUtf8("libpng Info...") });
+        file(pg, QString::fromUtf8("OCIO config file"), QString::fromUtf8("[OCIO]config.ocio"), false);
+        menu(pg, QString::fromUtf8("file colorspace"), QString::fromUtf8("Utility/Utility - sRGB - Texture"));
+        menu(pg, QString::fromUtf8("output colorspace"), QString::fromUtf8("ACES/ACES - ACEScg"));
+        buttons(pg, { QString::fromUtf8("OCIO config help...") });
+    });
+
+    QWidget* grade = panel(QString::fromUtf8("Grade1"), [&](Page& pg) {
+        menu(pg, QString::fromUtf8("channels"), QString::fromUtf8("rgba"));
+        number(pg, QString::fromUtf8("blackpoint"), QString::fromUtf8("0"), true, -1, 1, 0);
+        number(pg, QString::fromUtf8("whitepoint"), QString::fromUtf8("1"), true, 0, 4, 1);
+        number(pg, QString::fromUtf8("lift"), QString::fromUtf8("0"), true, -1, 1, 0);
+        number(pg, QString::fromUtf8("gain"), QString::fromUtf8("1"), true, 0, 4, 1);
+        numbers(pg, QString::fromUtf8("multiply"), { QString::fromUtf8("1.2"), QString::fromUtf8("1"), QString::fromUtf8("0.95"), QString::fromUtf8("1") });
+        number(pg, QString::fromUtf8("offset"), QString::fromUtf8("0"), true, -1, 1, 0);
+        number(pg, QString::fromUtf8("gamma"), QString::fromUtf8("1"), true, 0.2, 5, 1);
+        checks(pg, { {QString::fromUtf8("reverse"), false}, {QString::fromUtf8("black clamp"), true}, {QString::fromUtf8("white clamp"), false} });
+        section(pg, QString());
+        addRow(pg, QString::fromUtf8("mask"), [](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new ComboBox(QString::fromUtf8("none"), c) );
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new KnobClickableLabel(QString::fromUtf8("invert"), c) );
+        });
+        addRow(pg, QString::fromUtf8("(un)premult by"), [](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new ComboBox(QString::fromUtf8("rgba.alpha"), c) );
+        });
+        number(pg, QString::fromUtf8("mix"), QString::fromUtf8("1"), true, 0, 1, 1);
+    });
+
+    QWidget* merge = panel(QString::fromUtf8("Merge1"), [&](Page& pg) {
+        menu(pg, QString::fromUtf8("operation"), QString::fromUtf8("over"));
+        menu(pg, QString::fromUtf8("bounding box"), QString::fromUtf8("Union"));
+        addRow(pg, QString::fromUtf8("A channels"), [&](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new ComboBox(QString::fromUtf8("rgba"), c) );
+            const QList<QColor> ts = { red, green, blue, alpha };
+            const char* const nm[] = { "r", "g", "b", "a" };
+            for (int i = 0; i < 4; ++i) {
+                l->addWidget( new AnimatedCheckBox(true, ts[i], c) );
+                l->addWidget( new KnobClickableLabel(QString::fromUtf8(nm[i]), c) );
+            }
+        });
+        addRow(pg, QString::fromUtf8("B channels"), [&](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new ComboBox(QString::fromUtf8("rgba"), c) );
+        });
+        menu(pg, QString::fromUtf8("output"), QString::fromUtf8("rgba"));
+        checks(pg, { {QString::fromUtf8("alpha masking"), false} });
+        section(pg, QString());
+        addRow(pg, QString::fromUtf8("mask"), [](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new ComboBox(QString::fromUtf8("none"), c) );
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new KnobClickableLabel(QString::fromUtf8("invert"), c) );
+        });
+        number(pg, QString::fromUtf8("mix"), QString::fromUtf8("1"), true, 0, 1, 1);
+    });
+
+    QWidget board;
+    board.setObjectName( QString::fromUtf8("board") );
+    board.setStyleSheet( QString::fromUtf8("QWidget#board { background: #1e1e1e; }") );
+    QHBoxLayout* bl = new QHBoxLayout(&board);
+    bl->setContentsMargins(16, 16, 16, 16);
+    bl->setSpacing(16);
+    for (QWidget* w : { write, read, grade, merge }) {
+        w->setParent(&board);
+        bl->addWidget(w, 0, Qt::AlignTop);
+    }
+    board.adjustSize();
+    board.resize( board.sizeHint() );
+    board.show();
+    app.processEvents();
+    QPixmap shot = board.grab();
+    shot.save( QString::fromLocal8Bit(argv[2]) );
+
+    return 0;
+}
+
+#include "main.moc"
