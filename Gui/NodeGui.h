@@ -615,6 +615,10 @@ private:
 
     /*A pointer to the rectangle of the node.*/
     NodeGraphRectItem* _boundingBox;
+public:
+    // SOLVFX: the visible node body (without the outline margin), in this item's coordinates
+    QRectF solvfxBodyRect() const;
+private:
 
     /*A pointer to the channels pixmap displayed*/
     QGraphicsPixmapItem* _channelsPixmap;

@@ -1281,7 +1281,7 @@ Settings::initializeKnobsNodeGraph()
 
     // SOLVFX: arrow geometry (pixels at an 18px node height, scaled to the node size)
     _arrowHeadLength = AppManager::createKnob<KnobDouble>( this, tr("Arrow head length") );
-    _arrowHeadLength->setName("solvfxArrowHeadLength");
+    _arrowHeadLength->setName("solvfxArrowHeadLength2"); // SOLVFX: renamed with the shorter default
     _arrowHeadLength->setHintToolTip( tr("Length of the arrow heads, in pixels at an 18 px node height.") );
     _arrowHeadLength->setMinimum(0.);
     _arrowHeadLength->setMaximum(40.);
@@ -1290,7 +1290,7 @@ Settings::initializeKnobsNodeGraph()
     _nodegraphTab->addKnob(_arrowHeadLength);
 
     _arrowHeadWidth = AppManager::createKnob<KnobDouble>( this, tr("Arrow head width") );
-    _arrowHeadWidth->setName("solvfxArrowHeadWidth");
+    _arrowHeadWidth->setName("solvfxArrowHeadWidth2");
     _arrowHeadWidth->setHintToolTip( tr("Width of the arrow heads, in pixels at an 18 px node height.") );
     _arrowHeadWidth->setMinimum(0.);
     _arrowHeadWidth->setMaximum(40.);
@@ -1687,7 +1687,7 @@ Settings::setDefaultValues()
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
     _disconnectedArrowLength->setDefaultValue(35); // SOLVFX: at an 18px node height, scaled to ours
-    _arrowHeadLength->setDefaultValue(12);
+    _arrowHeadLength->setDefaultValue(9);   // SOLVFX: shorter, less elongated heads
     _arrowHeadWidth->setDefaultValue(8);
     _arrowWidth->setDefaultValue(2);
     _outputArrowLength->setDefaultValue(8);

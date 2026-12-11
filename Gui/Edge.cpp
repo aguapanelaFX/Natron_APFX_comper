@@ -547,8 +547,9 @@ Edge::initLine()
     }
 
     double sc = scale();
-    QRectF sourceBBOX = source ? mapFromItem( source.get(), source->boundingRect() ).boundingRect() : QRectF(0, 0, 1, 1);
-    QRectF destBBOX = dest ? mapFromItem( dest.get(), dest->boundingRect() ).boundingRect()  : QRectF(0, 0, 1, 1);
+    // SOLVFX: arrows meet the visible node edge (not the outline margin of the bounding rect)
+    QRectF sourceBBOX = source ? mapFromItem( source.get(), source->solvfxBodyRect() ).boundingRect() : QRectF(0, 0, 1, 1);
+    QRectF destBBOX = dest ? mapFromItem( dest.get(), dest->solvfxBodyRect() ).boundingRect()  : QRectF(0, 0, 1, 1);
     QSize dstNodeSize;
     QSize srcNodeSize;
     if (dest) {
@@ -956,7 +957,24 @@ Edge::paint(QPainter *painter,
     painter->setPen(myPen);
 
 
-    painter->drawLine( line() );
+    // SOLVFX: the pipe stops at the base of the arrow head so the thick pen never blunts the tip; the side and
+    // output triangles have no pipe at all
+    {
+        QLineF l = line();
+        const bool triangleOnly = !_imp->source.lock() || !dst;   // unconnected input (side / mask) or output
+        if ( (_imp->arrowHead.size() == 3) && !triangleOnly ) {
+            const QPointF baseMid = (_imp->arrowHead[1] + _imp->arrowHead[2]) / 2.;
+            l.setP1(baseMid);
+        }
+        const bool sideOrOutput = ( !_imp->source.lock() && dst && ( _imp->isMask || ( std::abs(_imp->angle - M_PI) < 1e-3 ) ) ) ||
+                                  ( _imp->source.lock() && !dst );
+        if (!sideOrOutput) {
+            if ( !_imp->source.lock() && (_imp->arrowHead.size() == 3) ) {
+                l.setP1( (_imp->arrowHead[1] + _imp->arrowHead[2]) / 2. );
+            }
+            painter->drawLine(l);
+        }
+    }
 
     myPen.setStyle(Qt::SolidLine);
     painter->setPen(myPen);

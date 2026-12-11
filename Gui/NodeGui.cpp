@@ -1762,6 +1762,12 @@ NodeGui::shape() const
 }
 
 QRectF
+NodeGui::solvfxBodyRect() const
+{
+    return _boundingBox ? _boundingBox->rect() : boundingRect();
+}
+
+QRectF
 NodeGui::boundingRect() const
 {
     QTransform t;
