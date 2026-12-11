@@ -615,6 +615,7 @@ private:
 
     /*A pointer to the rectangle of the node.*/
     NodeGraphRectItem* _boundingBox;
+    std::vector<QGraphicsPolygonItem*> _solvfxCornerHandles; // SOLVFX: backdrop resize triangles on the other 3 corners
 public:
     // SOLVFX: the visible node body (without the outline margin), in this item's coordinates
     QRectF solvfxBodyRect() const;

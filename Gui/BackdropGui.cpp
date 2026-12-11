@@ -133,7 +133,7 @@ BackdropGui::adjustSizeToContent(int *w,
     QRectF labelBbox = _imp->label->boundingRect();
 
     *h = std::max( (double)*h, labelBbox.height() * 1.5 );
-    *w = std::max( (double)*w, _imp->label->textWidth() );
+    // SOLVFX: a long label does not widen the backdrop (it runs past the edge)
 }
 
 void
@@ -146,14 +146,15 @@ BackdropGui::resizeExtraContent(int w,
         const double area = std::max(1., (double)w * (double)h);
         setZValue( getBaseDepth() + 9. / ( 1. + area / 200000. ) );
     }
-    QPointF p = pos();
-    QPointF thisItemPos = mapFromParent(p);
-    int nameHeight = getFrameNameHeight();
-
-    _imp->label->setPos( thisItemPos.x(), thisItemPos.y() + nameHeight + TO_DPIY(10) );
-    if (!forceResize) {
-        _imp->label->adjustSize();
-    }
+    (void)w;
+    (void)h;
+    (void)forceResize;
+    // SOLVFX: the label sits inside the backdrop, under the title bar; it never wraps (only where you press
+    // Enter) and a long line simply runs past the edge
+    const QRectF body = solvfxBodyRect();
+    const int nameHeight = getFrameNameHeight();
+    _imp->label->setTextWidth(-1);
+    _imp->label->setPos( body.x() + TO_DPIX(6), body.y() + nameHeight + TO_DPIY(4) );
 }
 
 void
@@ -184,7 +185,13 @@ BackdropGuiPrivate::refreshLabelText(int nameHeight,
         label->setFont(f);
     }
 
+    label->setTextWidth(-1); // SOLVFX: no wrapping, never keep an old width
     label->setHtml(textLabel);
+    label->setTextWidth(-1);
+    {
+        const QRectF body = _publicInterface->solvfxBodyRect();
+        label->setPos( body.x() + TO_DPIX(6), body.y() + nameHeight + TO_DPIY(4) );
+    }
 
 
     QRectF bbox = _publicInterface->boundingRect();

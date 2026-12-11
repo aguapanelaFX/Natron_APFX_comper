@@ -1115,11 +1115,30 @@ NodeGui::resize(int width,
 
 
     if ( mustAddResizeHandle() ) {
+        const double hs = TO_DPIX(20);
         QPolygonF poly;
-        poly.push_back( QPointF( bottomRight.x() - TO_DPIX(20), bottomRight.y() ) );
+        poly.push_back( QPointF( bottomRight.x() - hs, bottomRight.y() ) );
         poly.push_back(bottomRight);
-        poly.push_back( QPointF( bottomRight.x(), bottomRight.y() - TO_DPIY(20) ) );
+        poly.push_back( QPointF( bottomRight.x(), bottomRight.y() - hs ) );
         _resizeHandle->setPolygon(poly);
+        // SOLVFX: a resize triangle in every corner (all four resize, see NodeGraph::hasItemNearbyMouse)
+        if ( _solvfxCornerHandles.empty() ) {
+            for (int i = 0; i < 3; ++i) {
+                QGraphicsPolygonItem* h = new QGraphicsPolygonItem(this);
+                h->setZValue( _resizeHandle->zValue() );
+                h->setPen(Qt::NoPen);
+                h->setBrush( _resizeHandle->brush() );
+                _solvfxCornerHandles.push_back(h);
+            }
+        }
+        const QPointF tl = topLeft, tr = topRight, bl( topLeft.x(), bottomRight.y() );
+        QPolygonF p0, p1, p2;
+        p0 << tl << QPointF(tl.x() + hs, tl.y()) << QPointF(tl.x(), tl.y() + hs);
+        p1 << tr << QPointF(tr.x() - hs, tr.y()) << QPointF(tr.x(), tr.y() + hs);
+        p2 << bl << QPointF(bl.x() + hs, bl.y()) << QPointF(bl.x(), bl.y() - hs);
+        _solvfxCornerHandles[0]->setPolygon(p0);
+        _solvfxCornerHandles[1]->setPolygon(p1);
+        _solvfxCornerHandles[2]->setPolygon(p2);
     }
 
     QString persistentMessage = _persistentMessage->text();
@@ -1894,10 +1913,16 @@ NodeGui::applyBrush(const QBrush & brush)
 {
     _boundingBox->setBrush(brush);
     if ( mustFrameName() ) {
-        _nameFrame->setBrush(Qt::NoBrush); // SOLVFX: see createGui()
+        // SOLVFX: a title bar across the top of the backdrop, a shade darker than the body
+        _nameFrame->setBrush( QBrush( brush.color().darker(118) ) );
     }
     if ( mustAddResizeHandle() ) {
-        _resizeHandle->setBrush(brush);
+        // SOLVFX: resize triangles a shade lighter than the body
+        const QBrush hb( brush.color().lighter(135) );
+        _resizeHandle->setBrush(hb);
+        for (std::size_t i = 0; i < _solvfxCornerHandles.size(); ++i) {
+            _solvfxCornerHandles[i]->setBrush(hb);
+        }
     }
 }
 
