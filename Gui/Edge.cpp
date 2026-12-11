@@ -57,7 +57,7 @@
 #endif
 
 #define EDGE_LENGTH_MIN 0.1
-#define ARROW_OFFSET 3 // offset of the arrow tip from the object border
+#define ARROW_OFFSET 0 // SOLVFX: arrow tips touch the node (was 3)
 // SOLVFX: arrow heads 12 long x 8 wide at an 18px node height, scaled to our node height
 #define SOLVFX_GRAPH_SCALE ( NODE_HEIGHT / 18. )
 #define ARROW_SIZE_CONNECTED ( std::sqrt( solvfxHeadLength() * solvfxHeadLength() + solvfxHeadHalfWidth() * solvfxHeadHalfWidth() ) )
@@ -327,6 +327,13 @@ Edge::solvfxLabelWanted() const
     if (_imp->isOutputEdge || _imp->isMask) {
         return false;
     }
+    // SOLVFX: unconnected inputs show no number / label, except the A and B of merge-like nodes
+    if ( !_imp->source.lock() && _imp->label ) {
+        const QString t = _imp->label->text();
+        if ( ( t != QString::fromUtf8("A") ) && ( t != QString::fromUtf8("B") ) ) {
+            return false;
+        }
+    }
     NodeGuiPtr dst = _imp->dest.lock();
     NodePtr n = dst ? dst->getNode() : NodePtr();
     EffectInstancePtr fx = n ? n->getEffectInstance() : EffectInstancePtr();
@@ -556,7 +563,7 @@ Edge::initLine()
     if (dest) {
         dst = destBBOX.center();
     } else if (source && !dest) {
-        dst = QPointF( sourceBBOX.x(), sourceBBOX.y() ) + QPointF(srcNodeSize.width() / 2., srcNodeSize.height() + appPTR->getCurrentSettings()->getOutputArrowLength() * SOLVFX_GRAPH_SCALE); // SOLVFX: short output stub
+        dst = QPointF( sourceBBOX.x(), sourceBBOX.y() ) + QPointF(srcNodeSize.width() / 2., srcNodeSize.height() + appPTR->getCurrentSettings()->getOutputArrowLength() * SOLVFX_GRAPH_SCALE * sc); // SOLVFX: short output stub
     }
 
     std::vector<QLineF> dstEdges;
@@ -726,19 +733,29 @@ Edge::initLine()
     _imp->arrowHead.clear();
     _imp->arrowHead << arrowIntersect << arrowP1 << arrowP2;
 
-    // SOLVFX: an unconnected mask input is a small triangle just outside the right side of the node, as tall as
-    // about half the node, pointing in (drag it out to connect)
-    if ( !source && dest && _imp->isMask && !_imp->isRotoMask ) {
-        const double hh = std::max(3., destBBOX.height() * 0.28);
-        const QPointF tip( destBBOX.right() + 2. * sc, destBBOX.center().y() );
-        const QPointF b1( tip.x() + hh * 1.15, tip.y() - hh );
-        const QPointF b2( tip.x() + hh * 1.15, tip.y() + hh );
+    // SOLVFX: fixed-size side and output triangles (they do not grow with the node)
+    const double headLen = TO_DPIX( solvfxHeadLength() ) * sc;
+    const double headHalfW = TO_DPIX( solvfxHeadHalfWidth() ) * sc;
+    const bool isSideInput = !source && dest && !_imp->isOutputEdge && !_imp->isRotoMask &&
+                             ( _imp->isMask || ( std::abs(_imp->angle - M_PI) < 1e-3 ) );
+    if (isSideInput) {
+        // unconnected mask (right side) or extra input (left side): a small triangle touching the node, pointing in
+        const bool left = !_imp->isMask;
+        const QPointF tip( left ? destBBOX.left() : destBBOX.right(), destBBOX.center().y() );
+        const double bx = left ? tip.x() - headLen : tip.x() + headLen;
         _imp->arrowHead.clear();
-        _imp->arrowHead << tip << b1 << b2;
-        setLine( QLineF(tip, tip) );
+        _imp->arrowHead << tip << QPointF(bx, tip.y() - headHalfW) << QPointF(bx, tip.y() + headHalfW);
+        setLine( QLineF(tip, QPointF( (tip.x() + bx) / 2., tip.y() ) ) );
         if (_imp->label) {
             _imp->label->hide();
         }
+    } else if (source && !dest) {
+        // unconnected output: a triangle under the node, base on the node, no tail
+        const QPointF base( sourceBBOX.center().x(), sourceBBOX.bottom() );
+        const QPointF tip( base.x(), base.y() + std::max( headLen, appPTR->getCurrentSettings()->getOutputArrowLength() * SOLVFX_GRAPH_SCALE * sc ) );
+        _imp->arrowHead.clear();
+        _imp->arrowHead << tip << QPointF(base.x() - headHalfW, base.y()) << QPointF(base.x() + headHalfW, base.y());
+        setLine( QLineF( base, (base + tip) / 2. ) );
     }
 } // initLine
 
@@ -880,7 +897,7 @@ Edge::paint(QPainter *painter,
     }
 
     QPen myPen = pen();
-    myPen.setWidthF( appPTR->getCurrentSettings()->getArrowWidth() ); // SOLVFX: pipe thickness from Preferences
+    myPen.setWidthF( appPTR->getCurrentSettings()->getArrowWidth() * SOLVFX_GRAPH_SCALE ); // SOLVFX: pipe thickness from Preferences, scaled like the heads
     NodeGuiPtr dst = _imp->dest.lock();
     if (dst) {
         if ( dst->getDagGui()->isDoingNavigatorRender() ) {

@@ -993,10 +993,11 @@ NodeGui::adjustSizeToContent(int* w,
             getSizeWithPreview(&pw, &ph);
             *h = ph;
         } else {
-            *h = labelBbox.height() * 1.2;
+            // SOLVFX: the node keeps its default height and only grows with extra label lines
+            *h = std::max( (double)TO_DPIY(NODE_HEIGHT), labelBbox.height() * 1.1 );
         }
     } else {
-        *h = std::max( (double)*h, labelBbox.height() * 1.2 );
+        *h = std::max( (double)*h, labelBbox.height() * 1.1 );
     }
     if (_pluginIcon && _pluginIcon->isVisible() && _presetIcon && _presetIcon->isVisible()) {
         int iconsHeight = _pluginIcon->boundingRect().height() + _presetIcon->boundingRect().height();
@@ -1701,6 +1702,9 @@ NodeGui::initializeInputs()
     } else {
         double piDividedbyX = M_PI / (inputsCount + 1);
         double angle =  piDividedbyX;
+        if (inputsCount == 1) {
+            angle = M_PI_2 + M_PI / 6.; // SOLVFX: a single input comes in from the upper left, 30 degrees off vertical
+        }
         int maskIndex = 0;
         for (U32 i = 0; i < _inputEdges.size(); ++i) {
             if ( node && !node->getEffectInstance()->isInputRotoBrush(i) ) {
@@ -3335,8 +3339,10 @@ NodeGui::setNameItemHtml(const QString & nameIn,
     }
     _nameItem->setDefaultTextColor(color);
     _nameItem->setFont(f);
+    _nameItem->setTextWidth(-1); // SOLVFX: never keep the old name's width (a longer name wrapped and the node grew)
     _nameItem->setHtml(finalText);
     _nameItem->adjustSize();
+    _nameItem->setTextWidth(-1);
 
 
     QRectF bbox = _boundingBox->rect(); // SOLVFX: see refreshSize()
