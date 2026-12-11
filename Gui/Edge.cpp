@@ -69,6 +69,19 @@
 
 NATRON_NAMESPACE_ENTER
 
+// SOLVFX: "Mask" -> "mask" on the pipe (lowercase like the panel labels); A, B, numbers unchanged
+static QString
+solvfxInputLabelText(const std::string& l)
+{
+    QString t = QString::fromUtf8( l.c_str() );
+    if ( t.compare(QString::fromUtf8("Mask"), Qt::CaseInsensitive) == 0 ) {
+        t = QString::fromUtf8("mask");
+    }
+
+    return t;
+}
+
+
 // (length / width come from Preferences > Nodegraph)
 static double
 solvfxHeadLength()
@@ -163,7 +176,7 @@ EdgePrivate::initLabel()
 
     if ( (inputNb != -1) && dst ) {
         label = new NodeGraphSimpleTextItem(dst->getDagGui(), _publicInterface, false);
-        label->setText( QString::fromUtf8( dst->getNode()->getInputLabel(inputNb).c_str() ) );
+        label->setText( solvfxInputLabelText( dst->getNode()->getInputLabel(inputNb) ) );
         // SOLVFX: input labels (A, B, img, ...) in a light orange, regular weight; single-input nodes and masks show none
         label->setBrush( QColor(0xf2, 0xb2, 0x5c) );
         QFont f = qApp->font();
@@ -312,7 +325,7 @@ Edge::setSourceAndDestination(const NodeGuiPtr & src,
     if (!_imp->label) {
         _imp->initLabel();
     } else {
-        _imp->label->setText( QString::fromUtf8( dst->getNode()->getInputLabel(_imp->inputNb).c_str() ) );
+        _imp->label->setText( solvfxInputLabelText( dst->getNode()->getInputLabel(_imp->inputNb) ) );
         //_imp->label->setPlainText( QString( dst->getNode()->getInputLabel(_imp->inputNb).c_str() ) );
     }
     refreshState(false);
@@ -324,8 +337,12 @@ Edge::setSourceAndDestination(const NodeGuiPtr & src,
 bool
 Edge::solvfxLabelWanted() const
 {
-    if (_imp->isOutputEdge || _imp->isMask) {
+    if (_imp->isOutputEdge) {
         return false;
+    }
+    // SOLVFX: a connected mask shows "mask" on its pipe; the unconnected mask is only the side triangle
+    if (_imp->isMask) {
+        return (bool)_imp->source.lock();
     }
     // SOLVFX: unconnected inputs show no number / label, except the A and B of merge-like nodes
     if ( !_imp->source.lock() && _imp->label ) {
@@ -469,9 +486,9 @@ Edge::refreshState(bool hovered)
         const bool wasMask = _imp->isMask;
         _imp->isMask = effect->isInputMask(_imp->inputNb);
         _imp->optional = _imp->isMask || effect->isInputOptional(_imp->inputNb);
-        // SOLVFX: only mask inputs are dashed (an edge object can be reused for another input)
+        // SOLVFX: mask pipes are solid like the others (an edge object can be reused for another input)
         if ( !dynamic_cast<ViewerInstance*>( effect.get() ) ) {
-            _imp->paintWithDash = _imp->isMask;
+            _imp->paintWithDash = false;
         }
         bool visible = computeVisibility(hovered);
         if (isVisible() != visible) {
