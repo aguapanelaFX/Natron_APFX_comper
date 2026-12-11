@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "DockablePanel.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <stdexcept>
 
@@ -1362,7 +1363,12 @@ DockablePanel::solvfxShowBottomBar(bool show)
         bar = new QWidget(this);
         bar->setObjectName( QString::fromUtf8("solvfxBottomBar") );
         QHBoxLayout* l = new QHBoxLayout(bar);
-        l->setContentsMargins( TO_DPIX(6), TO_DPIY(3), TO_DPIX(6), TO_DPIY(5) );
+        if ( SolvfxTheme::modernPanels() ) {
+            bar->setAttribute(Qt::WA_StyledBackground, true);
+            l->setContentsMargins( TO_DPIX(10), TO_DPIY(7), TO_DPIX(10), TO_DPIY(7) );
+        } else {
+            l->setContentsMargins( TO_DPIX(6), TO_DPIY(3), TO_DPIX(6), TO_DPIY(5) );
+        }
         l->setSpacing( TO_DPIX(6) );
         l->addStretch();
         const char* names[3] = { "Revert", "Cancel", "Close" };
@@ -1370,8 +1376,13 @@ DockablePanel::solvfxShowBottomBar(bool show)
         for (int i = 0; i < 3; ++i) {
             btns[i] = new QPushButton(tr(names[i]), bar);
             btns[i]->setFocusPolicy(Qt::NoFocus);
-            btns[i]->setFixedHeight( TO_DPIY(20) );
-            btns[i]->setMinimumWidth( TO_DPIX(64) );
+            if ( SolvfxTheme::modernPanels() ) {
+                btns[i]->setFixedHeight( TO_DPIY(SolvfxTokens::kBottomButtonH) );
+                btns[i]->setMinimumWidth( TO_DPIX(SolvfxTokens::kBottomButtonW) );
+            } else {
+                btns[i]->setFixedHeight( TO_DPIY(20) );
+                btns[i]->setMinimumWidth( TO_DPIX(64) );
+            }
             l->addWidget(btns[i]);
         }
         btns[0]->setToolTip( tr("Undo every change made since this window was opened.") );

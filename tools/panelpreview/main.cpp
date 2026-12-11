@@ -505,6 +505,22 @@ panel(const QString& name, std::function<void(Page&)> build)
     tabs->addTab( new QWidget, QString::fromUtf8("Info") );
     v->addWidget(tabs, 1);
 
+    // Revert / Cancel / Close (floating properties windows), like DockablePanel::solvfxShowBottomBar
+    QWidget* bar = new QWidget(dp);
+    bar->setObjectName( QString::fromUtf8("solvfxBottomBar") );
+    bar->setAttribute(Qt::WA_StyledBackground, true);
+    QHBoxLayout* bl = new QHBoxLayout(bar);
+    bl->setContentsMargins( px(10), px(7), px(10), px(7) );
+    bl->setSpacing( px(6) );
+    bl->addStretch();
+    for (const char* t : { "Revert", "Cancel", "Close" }) {
+        QPushButton* b = new QPushButton(QString::fromUtf8(t), bar);
+        b->setFixedHeight( px(kBottomButtonH) );
+        b->setMinimumWidth( px(kBottomButtonW) );
+        bl->addWidget(b);
+    }
+    v->addWidget(bar);
+
     return dp;
 }
 
@@ -682,27 +698,30 @@ main(int argc, char** argv)
         number(pg, QString::fromUtf8("mix"), QString::fromUtf8("1"), true, 0, 1, 1);
     });
 
+    // Merge as SOLVFX lays it out (Engine/Node.cpp solvfx Merge rows)
     QWidget* merge = panel(QString::fromUtf8("Merge1"), [&](Page& pg) {
-        menu(pg, QString::fromUtf8("operation"), QString::fromUtf8("over"));
-        menu(pg, QString::fromUtf8("bounding box"), QString::fromUtf8("Union"));
-        addRow(pg, QString::fromUtf8("A channels"), [&](QHBoxLayout* l, QWidget* c) {
-            ComboBox* cm = new ComboBox(QString::fromUtf8("rgba"), c);
-            cm->setFixedWidth( px(kLayerMenuW) );
-            l->addWidget(cm);
-            const QList<QColor> ts = { red, green, blue, alpha };
-            const char* const nm[] = { "r", "g", "b", "a" };
-            for (int i = 0; i < 4; ++i) {
-                l->addWidget( new AnimatedCheckBox(true, ts[i], c) );
-                l->addWidget( new KnobClickableLabel(QString::fromUtf8(nm[i]), c) );
-            }
+        addRow(pg, QString::fromUtf8("operation"), [&](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new ComboBox(QString::fromUtf8("over"), c) );
+            l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
+            l->addWidget( new KnobClickableLabel(QString::fromUtf8("alpha masking"), c) );
         });
-        addRow(pg, QString::fromUtf8("B channels"), [&](QHBoxLayout* l, QWidget* c) {
-            ComboBox* cm = new ComboBox(QString::fromUtf8("rgba"), c);
-            cm->setFixedWidth( px(kLayerMenuW) );
-            l->addWidget(cm);
-        });
-        menu(pg, QString::fromUtf8("output"), QString::fromUtf8("rgba"));
-        checks(pg, { {QString::fromUtf8("alpha masking"), false} });
+        menu(pg, QString::fromUtf8("set bbox to"), QString::fromUtf8("Union"));
+        section(pg, QString());
+        const QList<QColor> ts = { red, green, blue, alpha };
+        const char* const nm[] = { "red", "green", "blue", "alpha" };
+        const char* const rows[] = { "A channels", "B channels", "output" };
+        for (int r = 0; r < 3; ++r) {
+            addRow(pg, QString::fromUtf8(rows[r]), [&](QHBoxLayout* l, QWidget* c) {
+                ComboBox* cm = new ComboBox(QString::fromUtf8("rgba"), c);
+                cm->setFixedWidth( px(kLayerMenuW) );
+                l->addWidget(cm);
+                for (int i = 0; i < 4; ++i) {
+                    l->addWidget( new AnimatedCheckBox(true, ts[i], c) );
+                    l->addWidget( new KnobClickableLabel(QString::fromUtf8(nm[i]), c) );
+                }
+            });
+        }
+        checks(pg, { {QString::fromUtf8("all layers"), false} });
         section(pg, QString());
         addRow(pg, QString::fromUtf8("mask"), [](QHBoxLayout* l, QWidget* c) {
             l->addWidget( new AnimatedCheckBox(false, QColor(), c) );

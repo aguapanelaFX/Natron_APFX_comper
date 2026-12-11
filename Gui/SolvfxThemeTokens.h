@@ -18,6 +18,8 @@ namespace SolvfxTokens {
 const int kControlH = 19;          // number / text fields, menus, buttons
 const int kIconButton = 19;        // square icon buttons in a row (file browse, reload, colour picker)
 const int kSmallIconButton = 18;
+const int kBottomButtonH = 22;      // Revert / Cancel / Close at the bottom of floating panels
+const int kBottomButtonW = 76;
 const int kFontPt = 10;            // panel text size (pt); the app font size preference default   // the animation (curve) button at the end of a row
 const int kCheckBox = 16;          // checkbox widget (the box is 2 px smaller)
 const int kSliderH = 19;           // slider with its tick numbers
@@ -36,11 +38,11 @@ const int kFieldRadius = 3;
 const int kButtonRadius = 4;
 const int kButtonPadX = 10;        // text button side padding
 const int kFieldPadX = 5;          // text inside fields
-const int kNumberMinW = 44;
-const int kNumberMaxW = 72;        // a single number field next to a slider        // a number field never gets narrower than this
-const int kMenuMinW = 70;
+const int kNumberMinW = 44;        // a number field never gets narrower than this
+const int kNumberMaxW = 72;        // a single number field next to a slider
+const int kMenuMinW = 90;          // a drop-down never gets narrower than this
 const int kLayerMenuW = 165;       // channel / layer menus ("channels  rgb", "A channels")
-const int kMaskMenuMinW = 150;     // mask / (un)premult menus fill the rest of their row          // a drop-down never gets narrower than this
+const int kMaskMenuMinW = 150;     // mask / (un)premult menus fill the rest of their row
 const int kTabPadX = 12;           // page tabs (Controls / Node / Info)
 const int kTabH = 24;
 const int kSliderMinW = 100;       // a slider never gets narrower than this
@@ -71,6 +73,8 @@ const char* const kAccent = "#e0743a";
 const char* const kHeaderTop = "#4c4c4c";
 const char* const kHeaderBottom = "#333333";
 const char* const kHeaderLine = "#1a1a1a";
+const char* const kButtonTop = "#505050";      // bottom bar buttons: soft shade like the header
+const char* const kButtonBottom = "#3c3c3c";
 const char* const kTabTop = "#3a3a3a";
 const char* const kTabBottom = "#2c2c2c";
 const char* const kTabActiveTop = "#474747";
@@ -111,6 +115,7 @@ tokens(int* count)
         {"field-pad-x", kFieldPadX, 0}, {"tab-pad-x", kTabPadX, 0}, {"tab-h", kTabH, 0},
         {"number-align", -1, kNumberAlign},
         {"header-top", -1, kHeaderTop}, {"header-bottom", -1, kHeaderBottom}, {"header-line", -1, kHeaderLine},
+        {"button-top", -1, kButtonTop}, {"button-bottom", -1, kButtonBottom},
         {"tab-top", -1, kTabTop}, {"tab-bottom", -1, kTabBottom}, {"tab-active-top", -1, kTabActiveTop},
         {"tab-active-bottom", -1, kTabActiveBottom},
         {"ch-r", -1, kChR}, {"ch-g", -1, kChG}, {"ch-b", -1, kChB}, {"ch-a", -1, kChA},

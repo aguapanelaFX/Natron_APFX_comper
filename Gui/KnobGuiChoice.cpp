@@ -348,6 +348,8 @@ KnobGuiChoice::createWidget(QHBoxLayout* layout)
             layout->setStretchFactor(_comboBox, 1);
         } else if (isLayerMenu) {
             _comboBox->setFixedWidth( TO_DPIX(SolvfxTokens::kLayerMenuW) );
+        } else if ( _comboBox->minimumWidth() < TO_DPIX(SolvfxTokens::kMenuMinW) ) {
+            _comboBox->setMinimumWidth( TO_DPIX(SolvfxTokens::kMenuMinW) );
         }
     }
     if ( _comboBox->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding ) {
