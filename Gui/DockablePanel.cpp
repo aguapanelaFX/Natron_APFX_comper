@@ -1316,6 +1316,9 @@ DockablePanel::floatPanel()
         assert(!_imp->_floatingWidget);
 
         QSize curSize = sizeHint();
+        if ( SolvfxTheme::modernPanels() ) {
+            curSize.setWidth( std::max( curSize.width(), (int)TO_DPIX(SolvfxTokens::kPanelW) ) ); // SOLVFX: roomy by default
+        }
 
 
         _imp->_floatingWidget = new FloatingWidget(_imp->_gui, _imp->_gui);

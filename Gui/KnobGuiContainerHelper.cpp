@@ -25,6 +25,7 @@
 
 #include "KnobGuiContainerHelper.h"
 #include "Gui/SolvfxTheme.h"
+#include "Gui/SolvfxWrapRowLayout.h"
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -696,10 +697,23 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
         QWidget* fieldContainer = 0;
         QHBoxLayout* fieldLayout = 0;
 
+        // SOLVFX modern: a row made only of checkboxes wraps onto a second line in a narrow panel
+        bool solvfxWrapRow = false;
+        // (also "channels [rgb] [x] red [x] green ...": a menu followed only by checkboxes)
+        if ( makeNewLine && SolvfxTheme::modernPanels() &&
+             ( dynamic_cast<KnobBool*>( knob.get() ) || ( dynamic_cast<KnobChoice*>( knob.get() ) && !knobsOnSameLine.empty() ) ) ) {
+            solvfxWrapRow = true;
+            for (KnobsVec::const_iterator itS = knobsOnSameLine.begin(); itS != knobsOnSameLine.end(); ++itS) {
+                if ( !(*itS)->getIsSecret() && !dynamic_cast<KnobBool*>( itS->get() ) ) {
+                    solvfxWrapRow = false;
+                }
+            }
+        }
+
         if (makeNewLine) {
             ///if new line is not turned off, create a new line
             fieldContainer = createKnobHorizontalFieldContainer(page->tab);
-            fieldLayout = new QHBoxLayout(fieldContainer);
+            fieldLayout = solvfxWrapRow ? new SolvfxWrapRowLayout(fieldContainer) : new QHBoxLayout(fieldContainer);
             if ( SolvfxTheme::modernPanels() ) {
                 fieldLayout->setContentsMargins( 0, 0, 0, TO_DPIY(SolvfxTokens::kRowGap) );
                 fieldLayout->setSpacing( TO_DPIX(SolvfxTokens::kWidgetGap) );

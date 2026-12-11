@@ -236,6 +236,7 @@ HEADERS += \
     SolvfxTheme.h \
     SolvfxThemeTokens.h \
     SolvfxPaint.h \
+    SolvfxWrapRowLayout.h \
     AboutWindow.h \
     ActionShortcuts.h \
     AddKnobDialog.h \

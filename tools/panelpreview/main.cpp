@@ -32,6 +32,7 @@
 
 #include "SolvfxThemeTokens.h"
 #include "SolvfxPaint.h"
+#include "SolvfxWrapRowLayout.h"
 
 using namespace SolvfxTokens;
 
@@ -219,11 +220,14 @@ animButton(QWidget* parent)
     return b;
 }
 
+static bool gWrapNext = false;   // the next row is a checkbox-only row (wraps like the app)
+
 static QHBoxLayout*
 newField(Page& pg, QWidget** container)
 {
     QWidget* c = new QWidget(pg.parent);
-    QHBoxLayout* l = new QHBoxLayout(c);
+    QHBoxLayout* l = gWrapNext ? new SolvfxWrapRowLayout(c) : new QHBoxLayout(c);
+    gWrapNext = false;
     l->setContentsMargins( 0, 0, 0, px(gRowGap) );
     l->setSpacing( px(gWidgetGap) );
     l->setAlignment(Qt::AlignLeft);
@@ -326,7 +330,7 @@ colorRow(Page& pg, const QString& label, const QStringList& vals, double mn, dou
             SpinBox* s = new SpinBox(c);
             s->setText(vals[i]);
             s->setFixedHeight( px(gControlH) );
-            s->setMinimumWidth( px(gNumberMinW) );
+            s->setMinimumWidth( split ? px(26) : px(gNumberMinW) ); // like KnobGuiValue: split fields min 26
             s->setMaximumWidth( split ? QWIDGETSIZE_MAX : px(gNumberMaxW) );
             if (split && ch[i][0]) {
                 s->setProperty("channel", QString::fromUtf8(ch[i]));
@@ -398,14 +402,14 @@ file(Page& pg, const QString& label, const QString& val, bool reload)
 static void
 checks(Page& pg, const QList<QPair<QString, bool> >& items, const QList<QColor>& tints = QList<QColor>())
 {
+    gWrapNext = true;
     addRow(pg, QString(), [&](QHBoxLayout* l, QWidget* c) {
         for (int i = 0; i < items.size(); ++i) {
             l->addWidget( new AnimatedCheckBox( items[i].second, i < tints.size() ? tints[i] : QColor(), c ) );
-            l->addSpacing( px(2) - px(gWidgetGap) + px(2) );
+            l->addSpacing( px(2) );
             KnobClickableLabel* lb = new KnobClickableLabel(items[i].first, c);
             lb->setMinimumWidth( lb->sizeHint().width() );
             l->addWidget(lb);
-            l->addSpacing( px(6) );
         }
     });
 }
@@ -665,6 +669,7 @@ main(int argc, char** argv)
     });
 
     QWidget* grade = panel(QString::fromUtf8("Grade1"), [&](Page& pg) {
+        gWrapNext = true;
         addRow(pg, QString::fromUtf8("channels"), [&](QHBoxLayout* l, QWidget* c) {
             ComboBox* cm = new ComboBox(QString::fromUtf8("rgb"), c);
             cm->setFixedWidth( px(kLayerMenuW) );
@@ -700,6 +705,7 @@ main(int argc, char** argv)
 
     // Merge as SOLVFX lays it out (Engine/Node.cpp solvfx Merge rows)
     QWidget* merge = panel(QString::fromUtf8("Merge1"), [&](Page& pg) {
+        gWrapNext = true;
         addRow(pg, QString::fromUtf8("operation"), [&](QHBoxLayout* l, QWidget* c) {
             l->addWidget( new ComboBox(QString::fromUtf8("over"), c) );
             l->addWidget( new AnimatedCheckBox(false, QColor(), c) );
@@ -711,6 +717,7 @@ main(int argc, char** argv)
         const char* const nm[] = { "red", "green", "blue", "alpha" };
         const char* const rows[] = { "A channels", "B channels", "output" };
         for (int r = 0; r < 3; ++r) {
+            gWrapNext = true;
             addRow(pg, QString::fromUtf8(rows[r]), [&](QHBoxLayout* l, QWidget* c) {
                 ComboBox* cm = new ComboBox(QString::fromUtf8("rgba"), c);
                 cm->setFixedWidth( px(kLayerMenuW) );
