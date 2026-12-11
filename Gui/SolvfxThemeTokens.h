@@ -18,7 +18,7 @@ namespace SolvfxTokens {
 const int kControlH = 19;          // number / text fields, menus, buttons
 const int kIconButton = 19;        // square icon buttons in a row (file browse, reload, colour picker)
 const int kSmallIconButton = 18;
-const int kPanelW = 670;           // floating properties window width when it opens
+const int kPanelW = 700;           // floating properties window width when it opens
 const int kBottomButtonH = 22;      // Revert / Cancel / Close at the bottom of floating panels
 const int kBottomButtonW = 76;
 const int kFontPt = 10;            // panel text size (pt); the app font size preference default   // the animation (curve) button at the end of a row
