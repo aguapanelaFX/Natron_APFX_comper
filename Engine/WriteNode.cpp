@@ -25,6 +25,8 @@
 
 #include "WriteNode.h"
 
+#include <algorithm>
+
 #include <sstream> // stringstream
 
 #include "Global/QtCompat.h"
@@ -236,6 +238,7 @@ public:
     }
 
     void placeWriteNodeKnobsInPage();
+    void solvfxOrderPage(KnobPage* isPage);
 
     void createReadNodeAndConnectGraph(const std::string& filename);
 
@@ -360,6 +363,84 @@ WriteNodePrivate::placeWriteNodeKnobsInPage()
     if (renderB) {
         renderB->setParentKnob( KnobIPtr() );
         isPage->removeKnob( renderB.get() );
+        isPage->addKnob(renderB);
+    }
+
+    solvfxOrderPage(isPage);
+}
+
+// SOLVFX: the Write panel grouped like other compositors: channels, file, format; an "Output Transform" section
+// (premult, colourspaces); a divider then the frame range; then the OCIO config options; encoder options; Render.
+// Knobs that share a row stay together. Unknown knobs keep their order after the known ones.
+void
+WriteNodePrivate::solvfxOrderPage(KnobPage* isPage)
+{
+    static const char* const order[] = {
+        "solvfxAbsPath",
+        kNatronOfxParamProcessR, kNatronOfxParamProcessG, kNatronOfxParamProcessB, kNatronOfxParamProcessA,
+        kParamFilename,
+        kParamFormatType, kParamOutputFormat, kParamFormatSize, kParamFormatPar, kParamClipToProject,
+        "solvfxSepOutputTransform",
+        kParamInputPremult, kParamClipInfo,
+        kOCIOParamInputSpaceChoice, kOCIOParamInputSpace,
+        kOCIOParamOutputSpaceChoice, kOCIOParamOutputSpace, kParamOutputSpaceSet,
+        "solvfxSepFrames",
+        kParamFrameRange, kParamFirstFrame, kParamLastFrame, kNatronWriteParamFrameStep, kNatronWriteParamReadBack,
+        "solvfxSepOCIO",
+        kOCIOParamConfigFile, kOCIOParamContext, kOCIOHelpButton, kOCIOHelpLooksButton, kOCIOHelpDisplaysButton,
+    };
+    const int nOrder = (int)( sizeof(order) / sizeof(order[0]) );
+
+    KnobsVec children = isPage->getChildren();
+    KnobButtonPtr renderB = renderButtonKnob.lock();
+
+    // rows: a knob without a new line shares the row with the next one
+    std::vector<KnobsVec> rows;
+    std::vector<int> rank;
+    KnobsVec cur;
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        if ( renderB && (children[i] == renderB) ) {
+            continue;
+        }
+        cur.push_back(children[i]);
+        if ( children[i]->isNewLineActivated() || (i + 1 == children.size()) ) {
+            int r = nOrder;
+            for (std::size_t j = 0; j < cur.size(); ++j) {
+                for (int k = 0; k < nOrder; ++k) {
+                    if (cur[j]->getName() == order[k]) {
+                        r = std::min(r, k);
+                        break;
+                    }
+                }
+            }
+            rows.push_back(cur);
+            rank.push_back(r);
+            cur.clear();
+        }
+    }
+    if ( !cur.empty() ) {
+        rows.push_back(cur);
+        rank.push_back(nOrder);
+    }
+
+    std::vector<std::size_t> idx( rows.size() );
+    for (std::size_t i = 0; i < idx.size(); ++i) {
+        idx[i] = i;
+    }
+    std::stable_sort( idx.begin(), idx.end(), [&rank](std::size_t a, std::size_t b) { return rank[a] < rank[b]; } );
+
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        isPage->removeKnob( children[i].get() );
+    }
+    for (std::size_t i = 0; i < idx.size(); ++i) {
+        const KnobsVec& row = rows[ idx[i] ];
+        for (std::size_t j = 0; j < row.size(); ++j) {
+            row[j]->setParentKnob( KnobIPtr() );
+            isPage->addKnob(row[j]);
+        }
+    }
+    if (renderB) {
+        renderB->setParentKnob( KnobIPtr() );
         isPage->addKnob(renderB);
     }
 }
@@ -1128,6 +1209,17 @@ WriteNode::initializeKnobs()
     controlpage->addKnob(separator);
     _imp->separatorKnob = separator;
     _imp->writeNodeKnobs.push_back(separator);
+
+    // SOLVFX: section dividers (placed by solvfxOrderPage)
+    {
+        const char* const seps[][2] = { {"solvfxSepOutputTransform", "Output Transform"}, {"solvfxSepFrames", ""}, {"solvfxSepOCIO", "OCIO"} };
+        for (int i = 0; i < 3; ++i) {
+            KnobSeparatorPtr sep = AppManager::createKnob<KnobSeparator>( this, std::string(seps[i][1]) );
+            sep->setName(seps[i][0]);
+            controlpage->addKnob(sep);
+            _imp->writeNodeKnobs.push_back(sep);
+        }
+    }
 
     KnobStringPtr pluginID = AppManager::createKnob<KnobString>( this, tr("PluginID") );
     pluginID->setAnimationEnabled(false);

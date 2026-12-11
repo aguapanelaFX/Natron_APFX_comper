@@ -102,8 +102,8 @@ KnobGuiSeparator::createWidget(QHBoxLayout* layout)
     _line->setFrameShape(QFrame::NoFrame);
     _line->setFixedHeight( std::max( 1, (int)TO_DPIY(1) ) );
     _line->setGeometry( 0, 0, TO_DPIX(300), std::max( 1, (int)TO_DPIY(1) ) );
-    _line->setStyleSheet( QString::fromUtf8("QFrame#SolvfxKnobDivider { background-color: #4d4d4d; border: none; }") );
-    layout->setContentsMargins( 0, TO_DPIY(4), 0, TO_DPIY(4) );
+    _line->setStyleSheet( QString::fromUtf8("QFrame#SolvfxKnobDivider { background-color: #5a5a5a; border: none; }") );
+    layout->setContentsMargins( 0, TO_DPIY(10), 0, TO_DPIY(6) ); // SOLVFX: sections get room above and below
 
     //Without that the frame won't showup
     _line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);

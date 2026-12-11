@@ -117,7 +117,7 @@ ComboBox::ComboBox(QWidget* parent)
 
     setSizePolicy( QSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed, QSizePolicy::Label) );
     setFocusPolicy(Qt::StrongFocus);
-    setFixedHeight( TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
+    setFixedHeight( TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE + 3) ); // SOLVFX: same height as text / number fields
 }
 
 QSize

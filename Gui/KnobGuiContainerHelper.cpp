@@ -48,7 +48,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/TabGroup.h"
 
 #define NATRON_FORM_LAYOUT_LINES_SPACING 0
-#define NATRON_SETTINGS_VERTICAL_SPACING_PIXELS 4 // SOLVFX: a bit more air between rows (was 3, compact 2 was too tight)
+#define NATRON_SETTINGS_VERTICAL_SPACING_PIXELS 6 // SOLVFX: airy rows like other compositors (was 4)
 
 
 NATRON_NAMESPACE_ENTER
@@ -260,6 +260,10 @@ KnobGuiContainerHelper::getOrCreatePage(const KnobPagePtr& page)
     layoutContainer->setLayout(tabLayout);
     tabLayout->setColumnStretch(1, 1);
     tabLayout->setSpacing( TO_DPIY(NATRON_FORM_LAYOUT_LINES_SPACING) );
+    // SOLVFX: panel margins and a fixed-width, right-aligned label column, so fields line up on every node
+    tabLayout->setContentsMargins( TO_DPIX(10), TO_DPIY(8), TO_DPIX(12), TO_DPIY(8) );
+    tabLayout->setHorizontalSpacing( TO_DPIX(6) );
+    tabLayout->setColumnMinimumWidth( 0, TO_DPIX(120) );
 
     // Create the page gui
     KnobPageGuiPtr pageGui = std::make_shared<KnobPageGui>();
@@ -689,7 +693,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             fieldContainer = createKnobHorizontalFieldContainer(page->tab);
             fieldLayout = new QHBoxLayout(fieldContainer);
             fieldLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-            fieldLayout->setSpacing( TO_DPIY(2) );
+            fieldLayout->setSpacing( TO_DPIX(5) ); // SOLVFX: more room between widgets on a row (was 2)
             fieldLayout->setAlignment(Qt::AlignLeft);
         } else {
             ///otherwise re-use the last row's widget and layout
@@ -750,9 +754,11 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
         if (hasLabel) {
             if (makeNewLine) {
                 labelContainer = new QWidget(page->tab);
+                // SOLVFX: the label column is never narrower than its labels (they were clipped or covered by sliders)
+                labelContainer->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
                 labelLayout = new QHBoxLayout(labelContainer);
-                labelLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-                labelLayout->setSpacing( TO_DPIY(2) );
+                labelLayout->setContentsMargins( TO_DPIX(3), 0, TO_DPIX(4), TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
+                labelLayout->setSpacing( TO_DPIX(4) );
             }
 
             label = new KnobClickableLabel(QString(), ret, page->tab);
@@ -791,7 +797,8 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                 QString labelStr( QString::fromUtf8( descriptionLabel.c_str() ) );
                 // SOLVFX (Nuke-style panel): lowercase parameter labels ("Black Point" -> "black point").
                 // Only plain Capitalized words change; acronyms (RGB, OCIO) and single letters (X, A) stay.
-                {
+                // Section titles (bold dividers, "Output Transform") keep their capitals.
+                if ( !ret->isLabelBold() ) {
                     QStringList words = labelStr.split( QLatin1Char(' ') );
                     for (int w = 0; w < words.size(); ++w) {
                         const QString& word = words[w];
@@ -907,7 +914,13 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             }
 
             if (!hasLabel) {
-                layout->addWidget(fieldContainer, rowIndex, 0, 1, 2);
+                // SOLVFX: a row of buttons without a label ("File Info...  Reload", "OCIO config help...") starts in
+                // the field column, aligned with the other fields, instead of at the panel's left edge
+                if ( dynamic_cast<KnobButton*>( knob.get() ) ) {
+                    layout->addWidget(fieldContainer, rowIndex, 1, 1, 1);
+                } else {
+                    layout->addWidget(fieldContainer, rowIndex, 0, 1, 2);
+                }
             } else {
                 if (label) {
                     if (labelOnSameColumn) {
