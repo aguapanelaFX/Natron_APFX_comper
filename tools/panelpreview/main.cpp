@@ -5,7 +5,8 @@
 // same bundled font as the app, then saves a PNG. The row layout follows KnobGuiContainerHelper / KnobGui in
 // modern mode. The slider is a close copy of the app's slider drawing.
 //
-// usage: QT_QPA_PLATFORM=offscreen ./panelpreview <repo root> <out.png> [scale]
+// usage: QT_QPA_PLATFORM=offscreen ./panelpreview <repo root> <out.png> [key=value ...]
+//   scale=1.25  font=12  ticks=#6b6b6b  align=AlignRight  width=430  panels=write,read,grade,merge
 
 #include <QApplication>
 #include <QFile>
@@ -20,6 +21,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <QStyle>
@@ -34,6 +36,7 @@
 using namespace SolvfxTokens;
 
 static double gScale = 1.;
+static QString gTicks = QString::fromUtf8(SolvfxTokens::kSliderNumbers);
 static int px(double v) { return (int)std::lround(v * gScale); }
 
 // ---- stand-ins with the app's class names, so the stylesheet selectors match (Natron--SpinBox, ...)
@@ -73,6 +76,7 @@ public:
     ComboBox(const QString& t, QWidget* p = 0) : QFrame(p), text(t) { setFixedHeight( px(kControlH) ); }
     QString text;
     int animation = 0;
+    QSize minimumSizeHint() const override { return sizeHint(); }
     QSize sizeHint() const override
     {
         QFontMetrics fm(font());
@@ -111,6 +115,7 @@ public:
     ScaleSliderQWidget(double mn, double mx, double v, QWidget* p = 0) : QWidget(p), mn(mn), mx(mx), v(v)
     {
         setFixedHeight( px(kSliderH) );
+        setMinimumWidth( px(kSliderMinW) );
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         f = font();
         f.setPointSizeF( std::max(6., f.pointSizeF() * 10. / 13. * 0.85) );
@@ -133,10 +138,10 @@ protected:
         for (int i = 0; i <= n; ++i) {
             const double val = mn + (mx - mn) * i / n;
             const double x = xOf(val);
-            p.setPen( QPen(QColor(0x7a, 0x7a, 0x7a), 1.2) );
+            p.setPen( QPen(QColor( QString::fromUtf8(kSliderTicks) ), 1.2) );
             p.drawLine( QPointF(x, height() - 1 - fm.height()), QPointF(x, height() - 1 - fm.height() - px(7)) );
             const QString s = QString::number(val, 'g', 3);
-            p.setPen( QColor(0x12, 0x12, 0x12) );
+            p.setPen( QColor(gTicks) );
             p.drawText( QPointF( x - fm.horizontalAdvance(s) / 2., height() - 1 - fm.descent() ), s );
         }
         const double hx = xOf(v);
@@ -274,6 +279,72 @@ numbers(Page& pg, const QString& label, const QStringList& vals)
     });
 }
 
+
+// colour knob row like KnobGuiColor: value + slider (or split r g b a fields) + swatch + colour wheel + "4" + curve
+static QPixmap
+wheelPixmap(int sz)
+{
+    QImage img(sz, sz, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter wp(&img);
+    wp.setRenderHint(QPainter::Antialiasing, true);
+    QConicalGradient cg(sz / 2., sz / 2., 0.);
+    for (int i = 0; i <= 6; ++i) {
+        cg.setColorAt( i / 6., QColor::fromHsvF( (i % 6) / 6., 0.81 * 0.7, 0.9 ) );
+    }
+    const double m = sz * 0.12;
+    wp.setPen( QPen(QColor(0x1a, 0x1a, 0x1a), sz / 18.) );
+    wp.setBrush(cg);
+    wp.drawEllipse( QRectF(m, m, sz - 2 * m, sz - 2 * m) );
+    wp.setPen(Qt::NoPen);
+    wp.setBrush( QColor(255, 255, 255, 120) );
+    const double c = sz * 0.2;
+    wp.drawEllipse( QRectF(sz / 2. - c, sz / 2. - c, 2 * c, 2 * c) );
+    wp.end();
+
+    return QPixmap::fromImage(img);
+}
+
+static void
+colorRow(Page& pg, const QString& label, const QStringList& vals, double mn, double mx, double v, const QColor& swatch)
+{
+    const bool split = vals.size() > 1;
+    addRow(pg, label, [&](QHBoxLayout* l, QWidget* c) {
+        const char* const ch[] = { "r", "g", "b", "" };
+        for (int i = 0; i < vals.size(); ++i) {
+            SpinBox* s = new SpinBox(c);
+            s->setText(vals[i]);
+            s->setFixedHeight( px(kControlH) );
+            s->setMinimumWidth( px(kNumberMinW) );
+            s->setMaximumWidth( split ? QWIDGETSIZE_MAX : px(60) );
+            if (split && ch[i][0]) {
+                s->setProperty("channel", QString::fromUtf8(ch[i]));
+            }
+            l->addWidget(s, split ? 1 : 0);
+        }
+        if (!split) {
+            l->addWidget(new ScaleSliderQWidget(mn, mx, v, c), 1);
+        }
+        QLabel* sw = new QLabel(c);
+        sw->setFixedSize( px(kIconButton - 4), px(kIconButton - 4) );
+        sw->setStyleSheet( QString::fromUtf8("background: %1; border: 1px solid #141414; border-radius: 2px;").arg( swatch.name() ) );
+        l->addWidget(sw);
+        QToolButton* wb = new QToolButton(c);
+        wb->setIcon( QIcon( wheelPixmap( px(36) ) ) );
+        wb->setProperty("solvfxIconButton", true);
+        wb->setFixedSize( px(kIconButton), px(kIconButton) );
+        wb->setIconSize( QSize( px(kIconButton - 4), px(kIconButton - 4) ) );
+        l->addWidget(wb);
+        QPushButton* d = new QPushButton(QString::fromUtf8("4"), c);
+        d->setProperty("solvfxSmallTextButton", true);
+        d->setCheckable(true);
+        d->setChecked(split);
+        d->setFixedSize( px(kIconButton), px(kIconButton) );
+        l->addWidget(d);
+        l->addWidget( animButton(c) );
+    }, false);
+}
+
 static void
 menu(Page& pg, const QString& label, const QString& val, std::function<void(QHBoxLayout*, QWidget*)> more = nullptr)
 {
@@ -320,7 +391,9 @@ checks(Page& pg, const QList<QPair<QString, bool> >& items, const QList<QColor>&
         for (int i = 0; i < items.size(); ++i) {
             l->addWidget( new AnimatedCheckBox( items[i].second, i < tints.size() ? tints[i] : QColor(), c ) );
             l->addSpacing( px(2) - px(kWidgetGap) + px(2) );
-            l->addWidget( new KnobClickableLabel(items[i].first, c) );
+            KnobClickableLabel* lb = new KnobClickableLabel(items[i].first, c);
+            lb->setMinimumWidth( lb->sizeHint().width() );
+            l->addWidget(lb);
             l->addSpacing( px(6) );
         }
     });
@@ -364,11 +437,13 @@ section(Page& pg, const QString& title)
 }
 
 // ---- a properties panel: header + tabs + one page
+static int gWidth = 430;
+
 static QWidget*
 panel(const QString& name, std::function<void(Page&)> build)
 {
     DockablePanel* dp = new DockablePanel;
-    dp->setFixedWidth( px(430) );
+    dp->setFixedWidth( px(gWidth) );
     QVBoxLayout* v = new QVBoxLayout(dp);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
@@ -382,6 +457,20 @@ panel(const QString& name, std::function<void(Page&)> build)
     n->setText(name);
     n->setFixedHeight( px(kControlH) );
     hl->addWidget(n, 1);
+    // header buttons like the app: colour swatch, help, revert, float, close
+    {
+        QFrame* sw = new QFrame(header);
+        sw->setFixedSize( px(16), px(16) );
+        sw->setStyleSheet( QString::fromUtf8("background: #c8c8c8; border: 1px solid #141414; border-radius: 2px;") );
+        hl->addWidget(sw);
+        const char* const glyph[] = { "?", "\u21b6", "\u29c9", "\u2715" };
+        for (int i = 0; i < 4; ++i) {
+            QPushButton* b = new QPushButton(QString::fromUtf8(glyph[i]), header);
+            b->setProperty("solvfxIconButton", true);
+            b->setFixedSize( px(kIconButton), px(kIconButton) );
+            hl->addWidget(b);
+        }
+    }
     v->addWidget(header);
 
     QTabWidget* tabs = new QTabWidget(dp);
@@ -395,7 +484,12 @@ panel(const QString& name, std::function<void(Page&)> build)
     Page pg{grid, page};
     build(pg);
     grid->setRowStretch(pg.row, 1);
-    tabs->addTab( page, QString::fromUtf8("Controls") );
+    // like the app: the page sits in a scroll area (a row wider than the panel scrolls instead of clipping)
+    QScrollArea* sa = new QScrollArea;
+    sa->setWidgetResizable(true);
+    page->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    sa->setWidget(page);
+    tabs->addTab( sa, QString::fromUtf8("Controls") );
     tabs->addTab( new QWidget, QString::fromUtf8("Node") );
     tabs->addTab( new QWidget, QString::fromUtf8("Info") );
     v->addWidget(tabs, 1);
@@ -421,8 +515,18 @@ main(int argc, char** argv)
     if (argc < 3) {
         return 1;
     }
-    if (argc > 3) {
-        gScale = atof(argv[3]);
+    int fontPt = 13;
+    QString align = QString::fromUtf8(kNumberAlign);
+    QStringList which = { QString::fromUtf8("write"), QString::fromUtf8("read"), QString::fromUtf8("grade"), QString::fromUtf8("merge") };
+    for (int i = 3; i < argc; ++i) {
+        const QString a = QString::fromLocal8Bit(argv[i]);
+        const QString k = a.section(QLatin1Char('='), 0, 0), v = a.section(QLatin1Char('='), 1);
+        if ( k == QString::fromUtf8("scale") ) { gScale = v.toDouble(); }
+        else if ( k == QString::fromUtf8("font") ) { fontPt = v.toInt(); }
+        else if ( k == QString::fromUtf8("ticks") ) { gTicks = v; }
+        else if ( k == QString::fromUtf8("align") ) { align = v; }
+        else if ( k == QString::fromUtf8("width") ) { gWidth = v.toInt(); }
+        else if ( k == QString::fromUtf8("panels") ) { which = v.split(QLatin1Char(',')); }
     }
     if (gScale != 1.) {
         qputenv( "QT_SCALE_FACTOR", QByteArray::number(gScale) );
@@ -436,7 +540,7 @@ main(int argc, char** argv)
     QFontDatabase::addApplicationFont( root + QString::fromUtf8("/Gui/Resources/Fonts/SourceSans3-Bold.ttf") );
     QFontDatabase::addApplicationFont( root + QString::fromUtf8("/Gui/Resources/Fonts/SourceSans3-Semibold.ttf") );
     auto c = [](double r, double g, double b) { return QColor( (int)(r * 255.999), (int)(g * 255.999), (int)(b * 255.999) ).name(); };
-    QString qss = QString::fromUtf8("QWidget { font-family: \"%1\"; font-size: %2pt; }\n").arg( QString::fromUtf8("Source Sans 3") ).arg(13);
+    QString qss = QString::fromUtf8("QWidget { font-family: \"%1\"; font-size: %2pt; }\n").arg( QString::fromUtf8("Source Sans 3") ).arg(fontPt);
     qss += readFile( root + QString::fromUtf8("/Gui/Resources/Stylesheets/mainstyle.qss") );
     qss = qss.arg( c(0.95, 0.54, 0.) ).arg( c(0.19, 0.19, 0.19) ).arg( c(0.28, 0.28, 0.28) ).arg( c(0.12, 0.12, 0.12) )
              .arg( c(0.78, 0.78, 0.78) ).arg( c(0.34, 0.46, 0.6) ).arg( c(0.08, 0.38, 0.97) ).arg( c(0., 0., 0.) )
@@ -444,10 +548,12 @@ main(int argc, char** argv)
     QString modern = readFile( root + QString::fromUtf8("/Gui/Resources/Stylesheets/solvfx_modern_panels.qss") );
     int n = 0;
     const Token* t = tokens(&n);
+    modern.replace( QString::fromUtf8("@number-align@"), align );
     for (int i = 0; i < n; ++i) {
         modern.replace( QLatin1Char('@') + QString::fromUtf8(t[i].name) + QLatin1Char('@'),
                         t[i].px >= 0 ? QString::number(t[i].px) + QString::fromUtf8("px") : QString::fromUtf8(t[i].text) );
     }
+    modern += QString::fromUtf8("\nNatron--DockablePanel QTabBar::tab { font-size: %1pt; }\n").arg(kTabFontPt - (13 - fontPt));
     app.setStyleSheet(qss + modern);
 
     const QColor red(0xd3, 0x3a, 0x3a), green(0x2f, 0xa8, 0x4f), blue(0x55, 0x77, 0xff), alpha(0xc8, 0xc8, 0xc8);
@@ -525,14 +631,22 @@ main(int argc, char** argv)
     });
 
     QWidget* grade = panel(QString::fromUtf8("Grade1"), [&](Page& pg) {
-        menu(pg, QString::fromUtf8("channels"), QString::fromUtf8("rgba"));
-        number(pg, QString::fromUtf8("blackpoint"), QString::fromUtf8("0"), true, -1, 1, 0);
-        number(pg, QString::fromUtf8("whitepoint"), QString::fromUtf8("1"), true, 0, 4, 1);
-        number(pg, QString::fromUtf8("lift"), QString::fromUtf8("0"), true, -1, 1, 0);
-        number(pg, QString::fromUtf8("gain"), QString::fromUtf8("1"), true, 0, 4, 1);
-        numbers(pg, QString::fromUtf8("multiply"), { QString::fromUtf8("1.2"), QString::fromUtf8("1"), QString::fromUtf8("0.95"), QString::fromUtf8("1") });
-        number(pg, QString::fromUtf8("offset"), QString::fromUtf8("0"), true, -1, 1, 0);
-        number(pg, QString::fromUtf8("gamma"), QString::fromUtf8("1"), true, 0.2, 5, 1);
+        addRow(pg, QString::fromUtf8("channels"), [&](QHBoxLayout* l, QWidget* c) {
+            l->addWidget( new ComboBox(QString::fromUtf8("rgb"), c) );
+            const QList<QColor> ts = { red, green, blue, alpha };
+            const char* const nm[] = { "red", "green", "blue", "alpha" };
+            for (int i = 0; i < 4; ++i) {
+                l->addWidget( new AnimatedCheckBox(i < 3, ts[i], c) );
+                l->addWidget( new KnobClickableLabel(QString::fromUtf8(nm[i]), c) );
+            }
+        });
+        colorRow(pg, QString::fromUtf8("blackpoint"), { QString::fromUtf8("0") }, -1, 1, 0, Qt::black);
+        colorRow(pg, QString::fromUtf8("whitepoint"), { QString::fromUtf8("1") }, 0, 4, 1, Qt::white);
+        colorRow(pg, QString::fromUtf8("lift"), { QString::fromUtf8("0") }, -1, 1, 0, Qt::black);
+        colorRow(pg, QString::fromUtf8("gain"), { QString::fromUtf8("1.0"), QString::fromUtf8("1.0"), QString::fromUtf8("1.0"), QString::fromUtf8("1.0") }, 0, 4, 1, Qt::white);
+        colorRow(pg, QString::fromUtf8("multiply"), { QString::fromUtf8("1") }, 0, 4, 1, Qt::white);
+        colorRow(pg, QString::fromUtf8("offset"), { QString::fromUtf8("0") }, -1, 1, 0, Qt::black);
+        colorRow(pg, QString::fromUtf8("gamma"), { QString::fromUtf8("1") }, 0.2, 5, 1, Qt::white);
         checks(pg, { {QString::fromUtf8("reverse"), false}, {QString::fromUtf8("black clamp"), true}, {QString::fromUtf8("white clamp"), false} });
         section(pg, QString());
         addRow(pg, QString::fromUtf8("mask"), [](QHBoxLayout* l, QWidget* c) {
@@ -581,9 +695,15 @@ main(int argc, char** argv)
     QHBoxLayout* bl = new QHBoxLayout(&board);
     bl->setContentsMargins(16, 16, 16, 16);
     bl->setSpacing(16);
-    for (QWidget* w : { write, read, grade, merge }) {
-        w->setParent(&board);
-        bl->addWidget(w, 0, Qt::AlignTop);
+    const QList<QPair<QString, QWidget*> > all = { {QString::fromUtf8("write"), write}, {QString::fromUtf8("read"), read},
+                                                   {QString::fromUtf8("grade"), grade}, {QString::fromUtf8("merge"), merge} };
+    for (const auto& w : all) {
+        if ( which.contains(w.first) ) {
+            w.second->setParent(&board);
+            bl->addWidget(w.second, 0, Qt::AlignTop);
+        } else {
+            delete w.second;
+        }
     }
     board.adjustSize();
     board.resize( board.sizeHint() );

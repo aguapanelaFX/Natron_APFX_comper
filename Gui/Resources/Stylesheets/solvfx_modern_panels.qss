@@ -43,6 +43,11 @@ Natron--DockablePanel Natron--SpinBox[animation="4"], Natron--DockablePanel Natr
     background-color: @link-bg@; color: @link-fg@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px @field-pad-x@;
 }
 
+/* number fields: text alignment from the tokens */
+Natron--DockablePanel Natron--SpinBox {
+    qproperty-alignment: 'AlignVCenter | @number-align@';
+}
+
 /* ---- text buttons ("Render", "File Info...", "OCIO config help...") */
 Natron--DockablePanel QPushButton {
     background-color: @button-bg@;
@@ -78,6 +83,35 @@ Natron--DockablePanel QPushButton[solvfxIconButton="true"]:hover {
     background-color: @button-hover@;
     border: 1px solid @field-border@;
 }
+
+/* colour wheel and other tool buttons in a row */
+Natron--DockablePanel QToolButton[solvfxIconButton="true"] {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: @field-radius@;
+    padding: 0px;
+}
+Natron--DockablePanel QToolButton[solvfxIconButton="true"]:hover {
+    background-color: @button-hover@;
+    border: 1px solid @field-border@;
+}
+
+/* small text buttons ("4" = split the values into fields) */
+Natron--DockablePanel QPushButton[solvfxSmallTextButton="true"] {
+    background-color: @button-bg@;
+    border: 1px solid @field-border@;
+    border-radius: @field-radius@;
+    padding: 0px;
+}
+Natron--DockablePanel QPushButton[solvfxSmallTextButton="true"]:checked {
+    background-color: @accent@;
+    color: @key-fg@;
+}
+
+/* split colour values: a coloured line under the r / g / b fields */
+Natron--DockablePanel Natron--SpinBox[channel="r"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="r"] { border-bottom: 2px solid @ch-r@; }
+Natron--DockablePanel Natron--SpinBox[channel="g"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="g"] { border-bottom: 2px solid @ch-g@; }
+Natron--DockablePanel Natron--SpinBox[channel="b"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="b"] { border-bottom: 2px solid @ch-b@; }
 
 /* ---- page tabs (Controls / Node / Info) */
 Natron--DockablePanel QTabWidget::pane {

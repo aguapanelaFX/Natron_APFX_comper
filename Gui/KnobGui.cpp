@@ -52,6 +52,7 @@
 #include "Gui/AnimatedCheckBox.h"
 #include "Gui/ScaleSliderQWidget.h"
 #include <QStyle>
+#include <QToolButton>
 #include <QPixmap>
 #include <QFile>
 #include <QFileDialog>
@@ -378,18 +379,29 @@ solvfxApplyModernRowMetrics(QWidget* fieldContainer)
                 b->setFixedSize(iconB, iconB);
                 b->setIconSize( QSize( iconB - TO_DPIX(6), iconB - TO_DPIY(6) ) );
                 b->setProperty("solvfxIconButton", true);
+            } else if ( b->text().size() <= 2 ) {
+                // short text buttons ("4" = split the values) stay small squares
+                b->setStyleSheet( QString() );
+                b->setFixedSize(iconB, iconB);
+                b->setProperty("solvfxSmallTextButton", true);
             } else {
                 b->setStyleSheet( QString() ); // padding comes from the modern stylesheet
                 b->setFixedHeight(controlH);
             }
+        } else if ( QToolButton* tb = qobject_cast<QToolButton*>(w) ) {
+            // colour wheel and other tool buttons in a row
+            tb->setFixedSize(iconB, iconB);
+            tb->setIconSize( QSize( iconB - TO_DPIX(4), iconB - TO_DPIY(4) ) );
+            tb->setProperty("solvfxIconButton", true);
         } else if ( qobject_cast<ScaleSliderQWidget*>(w) ) {
             w->setFixedHeight(sliderH);
+            w->setMinimumWidth( TO_DPIX(SolvfxTokens::kSliderMinW) );
         } else if ( qobject_cast<QLineEdit*>(w) || qobject_cast<ComboBox*>(w) ) {
             w->setFixedHeight(controlH);
         } else if ( ( w->minimumWidth() == w->maximumWidth() ) && ( w->minimumHeight() == w->maximumHeight() ) &&
                     (w->minimumHeight() > 0) && (w->minimumHeight() <= TO_DPIY(30)) && qobject_cast<QFrame*>(w) ) {
-            // fixed square swatches (colour) -> icon button size
-            w->setFixedSize(iconB, iconB);
+            // fixed square swatches (colour) -> a bit smaller than the buttons, centred on the row
+            w->setFixedSize( iconB - TO_DPIX(4), iconB - TO_DPIY(4) );
         }
     }
 }

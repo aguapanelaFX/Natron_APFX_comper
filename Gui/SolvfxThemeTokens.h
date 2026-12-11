@@ -39,6 +39,8 @@ const int kNumberMinW = 44;        // a number field never gets narrower than th
 const int kMenuMinW = 70;          // a drop-down never gets narrower than this
 const int kTabPadX = 12;           // page tabs (Controls / Node / Info)
 const int kTabH = 24;
+const int kSliderMinW = 100;       // a slider never gets narrower than this
+const int kTabFontPt = 12;         // page tab text (pt, like the app font)
 
 // ---- colours (from the SOLVFX UI guidelines)
 const char* const kText = "#c8c8c8";
@@ -61,6 +63,12 @@ const char* const kTabActiveBg = "#2f2f2f";
 const char* const kTabText = "#8c8c8c";
 const char* const kTabActiveText = "#dcdcdc";
 const char* const kAccent = "#e0743a";
+const char* const kSliderNumbers = "#121212";   // slider tick numbers (dark, barely above the panel)
+const char* const kSliderTicks = "#7a7a7a";
+const char* const kChR = "#b03636";   // split colour fields underline (muted channel colours)
+const char* const kChG = "#2f8f48";
+const char* const kChB = "#4a66d9";
+const char* const kNumberAlign = "AlignLeft";   // text alignment inside number fields (AlignLeft / AlignRight)
 
 // field states (animated / keyframe / expression / linked)
 const char* const kAnimBg = "#6b4a2a";
@@ -88,6 +96,8 @@ tokens(int* count)
         {"checkbox", kCheckBox, 0}, {"row-gap", kRowGap, 0}, {"widget-gap", kWidgetGap, 0},
         {"field-radius", kFieldRadius, 0}, {"button-radius", kButtonRadius, 0}, {"button-pad-x", kButtonPadX, 0},
         {"field-pad-x", kFieldPadX, 0}, {"tab-pad-x", kTabPadX, 0}, {"tab-h", kTabH, 0},
+        {"number-align", -1, kNumberAlign},
+        {"ch-r", -1, kChR}, {"ch-g", -1, kChG}, {"ch-b", -1, kChB},
         {"text", -1, kText}, {"label-text", -1, kLabelText}, {"text-dim", -1, kTextDim}, {"section-text", -1, kSectionText},
         {"panel-bg", -1, kPanelBg}, {"field-bg", -1, kFieldBg}, {"field-border", -1, kFieldBorder},
         {"field-border-hover", -1, kFieldBorderHover}, {"focus", -1, kFocus}, {"button-bg", -1, kButtonBg},

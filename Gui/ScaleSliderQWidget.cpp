@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "ScaleSliderQWidget.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <vector>
 #include <cmath> // for std::pow()
@@ -528,8 +529,10 @@ ScaleSliderQWidget::paintEvent(QPaintEvent* /*e*/)
 
     QFontMetrics fontM(_imp->font, 0);
     // SOLVFX: tick numbers in a dark grey, barely above the panel (Nuke-like)
-    const QColor solvfxNumberColor = _imp->altered ? textColor.darker(300) : QColor(0x12, 0x12, 0x12); // SOLVFX: black numbers
-    const QColor solvfxTickColor(0x7a, 0x7a, 0x7a); // SOLVFX: gray ticks
+    const bool solvfxModern = SolvfxTheme::modernPanels();
+    const QColor solvfxNumberColor = _imp->altered ? textColor.darker(300) :
+                                     ( solvfxModern ? QColor( QString::fromUtf8(SolvfxTokens::kSliderNumbers) ) : QColor(0x12, 0x12, 0x12) ); // SOLVFX: black numbers
+    const QColor solvfxTickColor = solvfxModern ? QColor( QString::fromUtf8(SolvfxTokens::kSliderTicks) ) : QColor(0x7a, 0x7a, 0x7a); // SOLVFX: gray ticks
 
     if (!_imp->useLineColor) {
         p.setPen( QColor(0x12, 0x12, 0x12) ); // SOLVFX: thin black track

@@ -60,7 +60,8 @@ modernPanelsStyleSheet()
     }
     QTextStream in(&f);
 
-    return applyTokens( in.readAll() );
+    return applyTokens( in.readAll() ) +
+           QString::fromUtf8("\nNatron--DockablePanel QTabBar::tab { font-size: %1pt; }\n").arg(SolvfxTokens::kTabFontPt);
 }
 } // namespace SolvfxTheme
 
