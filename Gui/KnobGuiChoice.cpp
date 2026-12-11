@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "KnobGuiChoice.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <cfloat>
 #include <algorithm> // min, max
@@ -334,6 +335,21 @@ KnobGuiChoice::createWidget(QHBoxLayout* layout)
     }
 
     layout->addWidget(_comboBox);
+    // SOLVFX modern: channel / layer menus one fixed width, mask and (un)premult menus fill their row
+    if ( SolvfxTheme::modernPanels() ) {
+        const std::string& n = knob->getName();
+        const bool isMaskMenu = (n.compare(0, 11, "maskChannel") == 0) || (n == "premultChannel");
+        const bool isLayerMenu = (n == "channels") || (n == "outputChannels") ||
+                                 ( (n.size() > 9) && (n.compare(n.size() - 9, 9, "_channels") == 0) );
+        if (isMaskMenu) {
+            _comboBox->setMinimumWidth( TO_DPIX(SolvfxTokens::kMaskMenuMinW) );
+            _comboBox->setMaximumWidth(QWIDGETSIZE_MAX);
+            _comboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            layout->setStretchFactor(_comboBox, 1);
+        } else if (isLayerMenu) {
+            _comboBox->setFixedWidth( TO_DPIX(SolvfxTokens::kLayerMenuW) );
+        }
+    }
     if ( _comboBox->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding ) {
         layout->setStretchFactor(_comboBox, 10); // SOLVFX: mask / (un)premult menus stretch with the panel
     }

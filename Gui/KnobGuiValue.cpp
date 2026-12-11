@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "KnobGuiValue.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <cmath>
 
@@ -677,8 +678,13 @@ KnobGuiValue::foldAllDimensions()
     _imp->slider->show();
     for (std::size_t i = 0; i < _imp->spinBoxes.size(); ++i) {
         SpinBox* sb = _imp->spinBoxes[i].first;
-        sb->setMinimumWidth( TO_DPIX(35) );
-        sb->setMaximumWidth( TO_DPIX(50) );
+        if ( SolvfxTheme::modernPanels() ) {
+            sb->setMinimumWidth( TO_DPIX(SolvfxTokens::kNumberMinW) );
+            sb->setMaximumWidth( TO_DPIX(SolvfxTokens::kNumberMaxW) );
+        } else {
+            sb->setMinimumWidth( TO_DPIX(35) );
+            sb->setMaximumWidth( TO_DPIX(50) );
+        }
         sb->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         if ( sb->parentWidget() ) {
             sb->parentWidget()->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);

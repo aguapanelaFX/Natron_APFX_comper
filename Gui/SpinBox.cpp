@@ -24,6 +24,8 @@
 // ***** END PYTHON BLOCK *****
 
 #include "SpinBox.h"
+#include "Gui/SolvfxTheme.h"
+#include <cstdlib>
 
 #include <cmath>
 #include <algorithm> // min, max
@@ -165,8 +167,8 @@ SpinBox::SpinBox(QWidget* parent,
     QObject::connect( this, SIGNAL(returnPressed()), this, SLOT(interpretReturn()) );
 
     setValue(0);
-    setMaximumWidth( TO_DPIX(SPINBOX_MAX_WIDTH) );
-    setMinimumWidth( TO_DPIX(SPINBOX_MIN_WIDTH) );
+    setMaximumWidth( SolvfxTheme::modernPanels() ? TO_DPIX(SolvfxTokens::kNumberMaxW) : TO_DPIX(SPINBOX_MAX_WIDTH) );
+    setMinimumWidth( SolvfxTheme::modernPanels() ? TO_DPIX(SolvfxTokens::kNumberMinW) : TO_DPIX(SPINBOX_MIN_WIDTH) );
     setFocusPolicy(Qt::WheelFocus); // mouse wheel gives focus too - see also SpinBox::focusInEvent()
     decimals(_imp->decimals);
 
@@ -1027,6 +1029,8 @@ SpinBox::setUseLineColor(bool use,
             ch = QString::fromUtf8("g");
         } else if ( (b > r + 40) && (b > g + 40) ) {
             ch = QString::fromUtf8("b");
+        } else if ( SolvfxTheme::modernPanels() && (std::abs(r - g) < 20) && (std::abs(g - b) < 20) && (r > 150) ) {
+            ch = QString::fromUtf8("a"); // SOLVFX modern: the alpha field gets a light line too
         }
     }
     if ( property("channel").toString() != ch ) {

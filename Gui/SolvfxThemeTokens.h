@@ -15,12 +15,13 @@
 namespace SolvfxTokens {
 
 // ---- metrics
-const int kControlH = 22;          // number / text fields, menus, buttons
-const int kIconButton = 22;        // square icon buttons in a row (file browse, reload, colour picker)
-const int kSmallIconButton = 18;   // the animation (curve) button at the end of a row
-const int kCheckBox = 18;          // checkbox widget (the box is 2 px smaller)
-const int kSliderH = 22;           // slider with its tick numbers
-const int kRowGap = 4;             // vertical gap between two rows
+const int kControlH = 19;          // number / text fields, menus, buttons
+const int kIconButton = 19;        // square icon buttons in a row (file browse, reload, colour picker)
+const int kSmallIconButton = 18;
+const int kFontPt = 10;            // panel text size (pt); the app font size preference default   // the animation (curve) button at the end of a row
+const int kCheckBox = 16;          // checkbox widget (the box is 2 px smaller)
+const int kSliderH = 19;           // slider with its tick numbers
+const int kRowGap = 3;             // vertical gap between two rows
 const int kWidgetGap = 6;          // gap between widgets on a row
 const int kLabelGap = 10;          // gap between the label column and the fields
 const int kLabelColMin = 110;      // label column, min / max width (longer labels are elided with a tooltip)
@@ -35,12 +36,15 @@ const int kFieldRadius = 3;
 const int kButtonRadius = 4;
 const int kButtonPadX = 10;        // text button side padding
 const int kFieldPadX = 5;          // text inside fields
-const int kNumberMinW = 44;        // a number field never gets narrower than this
-const int kMenuMinW = 70;          // a drop-down never gets narrower than this
+const int kNumberMinW = 44;
+const int kNumberMaxW = 72;        // a single number field next to a slider        // a number field never gets narrower than this
+const int kMenuMinW = 70;
+const int kLayerMenuW = 165;       // channel / layer menus ("channels  rgb", "A channels")
+const int kMaskMenuMinW = 150;     // mask / (un)premult menus fill the rest of their row          // a drop-down never gets narrower than this
 const int kTabPadX = 12;           // page tabs (Controls / Node / Info)
 const int kTabH = 24;
 const int kSliderMinW = 100;       // a slider never gets narrower than this
-const int kTabFontPt = 12;         // page tab text (pt, like the app font)
+const int kTabFontPt = 10;         // page tab text (pt, like the app font)
 
 // ---- colours (from the SOLVFX UI guidelines)
 const char* const kText = "#c8c8c8";
@@ -63,11 +67,20 @@ const char* const kTabActiveBg = "#2f2f2f";
 const char* const kTabText = "#8c8c8c";
 const char* const kTabActiveText = "#dcdcdc";
 const char* const kAccent = "#e0743a";
-const char* const kSliderNumbers = "#121212";   // slider tick numbers (dark, barely above the panel)
+// panel header and tabs: a soft top-to-bottom shade for depth
+const char* const kHeaderTop = "#4c4c4c";
+const char* const kHeaderBottom = "#333333";
+const char* const kHeaderLine = "#1a1a1a";
+const char* const kTabTop = "#3a3a3a";
+const char* const kTabBottom = "#2c2c2c";
+const char* const kTabActiveTop = "#474747";
+const char* const kTabActiveBottom = "#2f2f2f";
+const char* const kSliderNumbers = "#6b6b6b";   // slider tick numbers (dark, barely above the panel)
 const char* const kSliderTicks = "#7a7a7a";
 const char* const kChR = "#b03636";   // split colour fields underline (muted channel colours)
 const char* const kChG = "#2f8f48";
 const char* const kChB = "#4a66d9";
+const char* const kChA = "#c8c8c8";
 const char* const kNumberAlign = "AlignLeft";   // text alignment inside number fields (AlignLeft / AlignRight)
 
 // field states (animated / keyframe / expression / linked)
@@ -97,7 +110,10 @@ tokens(int* count)
         {"field-radius", kFieldRadius, 0}, {"button-radius", kButtonRadius, 0}, {"button-pad-x", kButtonPadX, 0},
         {"field-pad-x", kFieldPadX, 0}, {"tab-pad-x", kTabPadX, 0}, {"tab-h", kTabH, 0},
         {"number-align", -1, kNumberAlign},
-        {"ch-r", -1, kChR}, {"ch-g", -1, kChG}, {"ch-b", -1, kChB},
+        {"header-top", -1, kHeaderTop}, {"header-bottom", -1, kHeaderBottom}, {"header-line", -1, kHeaderLine},
+        {"tab-top", -1, kTabTop}, {"tab-bottom", -1, kTabBottom}, {"tab-active-top", -1, kTabActiveTop},
+        {"tab-active-bottom", -1, kTabActiveBottom},
+        {"ch-r", -1, kChR}, {"ch-g", -1, kChG}, {"ch-b", -1, kChB}, {"ch-a", -1, kChA},
         {"text", -1, kText}, {"label-text", -1, kLabelText}, {"text-dim", -1, kTextDim}, {"section-text", -1, kSectionText},
         {"panel-bg", -1, kPanelBg}, {"field-bg", -1, kFieldBg}, {"field-border", -1, kFieldBorder},
         {"field-border-hover", -1, kFieldBorderHover}, {"focus", -1, kFocus}, {"button-bg", -1, kButtonBg},

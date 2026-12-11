@@ -112,6 +112,7 @@ Natron--DockablePanel QPushButton[solvfxSmallTextButton="true"]:checked {
 Natron--DockablePanel Natron--SpinBox[channel="r"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="r"] { border-bottom: 2px solid @ch-r@; }
 Natron--DockablePanel Natron--SpinBox[channel="g"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="g"] { border-bottom: 2px solid @ch-g@; }
 Natron--DockablePanel Natron--SpinBox[channel="b"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="b"] { border-bottom: 2px solid @ch-b@; }
+Natron--DockablePanel Natron--SpinBox[channel="a"], Natron--DockablePanel Natron--SpinBox[animation="0"][channel="a"] { border-bottom: 2px solid @ch-a@; }
 
 /* ---- page tabs (Controls / Node / Info) */
 Natron--DockablePanel QTabWidget::pane {
@@ -120,7 +121,7 @@ Natron--DockablePanel QTabWidget::pane {
     background-color: @panel-bg@;
 }
 Natron--DockablePanel QTabBar::tab {
-    background: @tab-bg@;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @tab-top@, stop:1 @tab-bottom@);
     color: @tab-text@;
     min-height: @tab-h@;
     padding: 0px @tab-pad-x@;
@@ -134,7 +135,7 @@ Natron--DockablePanel QTabBar::tab:hover {
     color: @text@;
 }
 Natron--DockablePanel QTabBar::tab:selected {
-    background: @tab-active-bg@;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @tab-active-top@, stop:1 @tab-active-bottom@);
     color: @tab-active-text@;
 }
 
@@ -142,4 +143,10 @@ Natron--DockablePanel QTabBar::tab:selected {
 Natron--DockablePanel QScrollArea {
     border: none;
     background-color: @panel-bg@;
+}
+
+/* ---- panel header (name, colour, help, revert, float, close): soft shade for depth */
+Natron--DockablePanel QWidget#SolvfxPanelHeader {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @header-top@, stop:1 @header-bottom@);
+    border-bottom: 1px solid @header-line@;
 }
