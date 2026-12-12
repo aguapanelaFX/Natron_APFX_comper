@@ -96,6 +96,10 @@ private:
     QScrollArea* _scrollArea;
     QVBoxLayout* _layout;
     Gui* _gui;
+    // SOLVFX modern (Windows): Properties windows draw their own title bar with the name centred; the system
+    // frame is kept for resizing and snapping (see nativeEvent)
+    QWidget* _solvfxTitleBar = 0;
+    bool _solvfxCustomFrame = false;
 };
 
 NATRON_NAMESPACE_EXIT

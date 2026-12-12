@@ -50,6 +50,12 @@
 #include "Gui/GuiAppInstance.h"
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
+#include "Gui/SolvfxTheme.h"
+#include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiDefines.h"
+
+#include <QLabel>
+#include <QPushButton>
 
 NATRON_NAMESPACE_ENTER
 
@@ -147,6 +153,38 @@ FloatingWidget::setWidget(QWidget* w)
                 FreeLibrary(dwm);
             }
         }
+        // SOLVFX modern: our own title bar ("Properties" centred, close button); nativeEvent removes the
+        // system caption but keeps the resizable frame
+        if ( SolvfxTheme::modernPanels() && !_solvfxTitleBar ) {
+            _solvfxTitleBar = new QWidget(this);
+            _solvfxTitleBar->setObjectName( QString::fromUtf8("SolvfxFloatTitle") );
+            _solvfxTitleBar->setAttribute(Qt::WA_StyledBackground, true);
+            _solvfxTitleBar->setFixedHeight( TO_DPIY(26) );
+            _solvfxTitleBar->setStyleSheet( SolvfxTheme::applyTokens( QString::fromUtf8(
+                "QWidget#SolvfxFloatTitle { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @header-top@, stop:1 @header-bottom@);"
+                "  border-bottom: 1px solid @header-line@; }"
+                "QWidget#SolvfxFloatTitle QLabel { color: @section-text@; font-weight: bold; background: transparent; }"
+                "QWidget#SolvfxFloatTitle QPushButton { background: transparent; border: none; color: @label-text@; padding: 0px; }"
+                "QWidget#SolvfxFloatTitle QPushButton:hover { color: #ffffff; }" ) ) );
+            QHBoxLayout* tl = new QHBoxLayout(_solvfxTitleBar);
+            tl->setContentsMargins( TO_DPIX(8), 0, TO_DPIX(6), 0 );
+            tl->setSpacing(0);
+            tl->addSpacing( TO_DPIX(20) ); // balances the close button: the name is truly centred
+            QLabel* title = new QLabel( windowTitle(), _solvfxTitleBar );
+            title->setAlignment(Qt::AlignCenter);
+            title->setAttribute(Qt::WA_TransparentForMouseEvents, true); // the bar drags the window
+            tl->addWidget(title, 1);
+            QPushButton* x = new QPushButton(QString::fromUtf8("\u2715"), _solvfxTitleBar);
+            x->setObjectName( QString::fromUtf8("SolvfxFloatClose") );
+            x->setFixedSize( TO_DPIX(20), TO_DPIY(20) );
+            x->setFocusPolicy(Qt::NoFocus);
+            QObject::connect( x, &QPushButton::clicked, this, &QWidget::close );
+            tl->addWidget(x);
+            _layout->insertWidget(0, _solvfxTitleBar);
+            _solvfxCustomFrame = true;
+            // apply the frame change (WM_NCCALCSIZE below)
+            SetWindowPos( (HWND)winId(), 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
+        }
 #endif
     }
     _scrollArea->setWidget(w);
@@ -227,6 +265,50 @@ FloatingWidget::nativeEvent(const QByteArray& eventType,
                             long* result)
 {
     MSG* msg = static_cast<MSG*>(message);
+    if ( msg && _solvfxCustomFrame ) {
+        // SOLVFX modern: no system caption (our title bar replaces it), resizable from every edge
+        if ( (msg->message == WM_NCCALCSIZE) && msg->wParam ) {
+            *result = 0; // the client area covers the whole window
+
+            return true;
+        }
+        if (msg->message == WM_NCHITTEST) {
+            RECT r;
+            GetWindowRect(msg->hwnd, &r);
+            const int x = GET_X_LPARAM(msg->lParam), y = GET_Y_LPARAM(msg->lParam);
+            const qreal dpr = devicePixelRatioF();
+            const int edge = (int)(6 * dpr), corner = (int)(16 * dpr);
+            const bool left = x < r.left + edge, right = x >= r.right - edge;
+            const bool top = y < r.top + edge, bottom = y >= r.bottom - edge;
+            const bool cl = x < r.left + corner, cr = x >= r.right - corner;
+            const bool ct = y < r.top + corner, cb = y >= r.bottom - corner;
+            if ( !isMaximized() ) {
+                if ( (top && cl) || (left && ct) ) { *result = HTTOPLEFT; return true; }
+                if ( (top && cr) || (right && ct) ) { *result = HTTOPRIGHT; return true; }
+                if ( (bottom && cl) || (left && cb) ) { *result = HTBOTTOMLEFT; return true; }
+                if ( (bottom && cr) || (right && cb) ) { *result = HTBOTTOMRIGHT; return true; }
+                if (left) { *result = HTLEFT; return true; }
+                if (right) { *result = HTRIGHT; return true; }
+                if (top) { *result = HTTOP; return true; }
+                if (bottom) { *result = HTBOTTOM; return true; }
+            }
+            // the title bar moves the window (except over its close button)
+            if (_solvfxTitleBar) {
+                const QPoint local = _solvfxTitleBar->mapFromGlobal( QPoint( (int)(x / dpr), (int)(y / dpr) ) );
+                if ( _solvfxTitleBar->rect().contains(local) ) {
+                    QWidget* child = _solvfxTitleBar->childAt(local);
+                    if ( !child || !qobject_cast<QPushButton*>(child) ) {
+                        *result = HTCAPTION;
+
+                        return true;
+                    }
+                }
+            }
+            *result = HTCLIENT;
+
+            return true;
+        }
+    }
     if ( msg && (msg->message == WM_NCHITTEST) && !isMaximized() ) {
         // let Windows answer first (title bar, its own thin borders)
         const LRESULT def = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, msg->lParam);
