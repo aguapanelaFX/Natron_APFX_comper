@@ -499,8 +499,21 @@ Gui::openPanelFloating(DockablePanel* panel)
             QSize hint = panel->sizeHint().expandedTo( panel->minimumSizeHint() );
             const int minW = SolvfxTheme::modernPanels() ? TO_DPIX(SolvfxTokens::kPanelW) : TO_DPIX(530); // SOLVFX: roomy, Nuke-like
             int w = std::max( hint.width() + TO_DPIX(30), minW );
-            int h = std::max( hint.height() + TO_DPIY(30), TO_DPIY(200) );
             w = std::min( w, (int)(avail.width() * 0.6) );
+            int h;
+            if ( SolvfxTheme::modernPanels() ) {
+                // SOLVFX: measure the height at the final width (rows that wrap at a narrow width made the
+                // first estimate too tall, leaving empty space at the bottom)
+                panel->resize( w, panel->height() );
+                if ( panel->layout() ) {
+                    panel->layout()->activate();
+                }
+                const int hfw = panel->hasHeightForWidth() ? panel->heightForWidth(w) : -1;
+                const int contentH = (hfw > 0) ? hfw : panel->sizeHint().height();
+                h = std::max( contentH + TO_DPIY(6), TO_DPIY(200) );
+            } else {
+                h = std::max( hint.height() + TO_DPIY(30), TO_DPIY(200) );
+            }
             h = std::min( h, (int)(avail.height() * 0.85) );
             window->resize(w, h);
 
