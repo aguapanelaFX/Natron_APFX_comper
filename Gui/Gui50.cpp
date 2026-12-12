@@ -74,6 +74,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/TimeLine.h"
 #include "Engine/ViewerInstance.h"
 
+#include "Gui/SolvfxTheme.h"
 #include "Gui/ActionShortcuts.h"
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveWidget.h"
@@ -107,6 +108,13 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <wingdi.h>
 #endif
 
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 NATRON_NAMESPACE_ENTER
 
@@ -332,6 +340,52 @@ Gui::event(QEvent* e)
 }
 
 #endif
+#ifdef Q_OS_WIN
+// SOLVFX: the main window holds OpenGL widgets (viewer, timeline, curve editor), so Qt draws the whole window
+// through OpenGL and re-sends it on every step of a move: the drag stutters. While the window is only being
+// moved, redraws are paused (Windows keeps showing the last picture) and resumed once on release. A resize
+// keeps drawing so the layout is visible while it changes. Behind the "modern" switch.
+bool
+Gui::nativeEvent(const QByteArray& eventType,
+                 void* message,
+                 long* result)
+{
+    MSG* msg = static_cast<MSG*>(message);
+    if ( msg && SolvfxTheme::modernPanels() ) {
+        switch (msg->message) {
+        case WM_ENTERSIZEMOVE:
+            _solvfxInMoveLoop = true;
+            break;
+        case WM_MOVING:
+            if (_solvfxInMoveLoop && !_solvfxRedrawFrozen) {
+                _solvfxRedrawFrozen = true;
+                setUpdatesEnabled(false);
+            }
+            break;
+        case WM_SIZING:
+            if (_solvfxRedrawFrozen) {
+                _solvfxRedrawFrozen = false;
+                setUpdatesEnabled(true);
+            }
+            _solvfxInMoveLoop = false; // a resize: keep drawing
+            break;
+        case WM_EXITSIZEMOVE:
+            _solvfxInMoveLoop = false;
+            if (_solvfxRedrawFrozen) {
+                _solvfxRedrawFrozen = false;
+                setUpdatesEnabled(true);
+                update();
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    return QMainWindow::nativeEvent(eventType, message, result);
+}
+#endif
+
 void
 Gui::resizeEvent(QResizeEvent* e)
 {

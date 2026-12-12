@@ -710,6 +710,12 @@ private:
     void createMenuActions();
 
     virtual void moveEvent(QMoveEvent* e) OVERRIDE FINAL;
+#ifdef Q_OS_WIN
+    // SOLVFX: no redraw while the main window is being moved (smooth drag, like other OpenGL apps)
+    virtual bool nativeEvent(const QByteArray& eventType, void* message, long* result) OVERRIDE FINAL;
+    bool _solvfxInMoveLoop = false;
+    bool _solvfxRedrawFrozen = false;
+#endif
     //virtual bool event(QEvent* e) OVERRIDE FINAL;
     virtual void resizeEvent(QResizeEvent* e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
