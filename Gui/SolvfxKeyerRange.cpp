@@ -5,6 +5,8 @@
 
 #include <Python.h>
 #include "SolvfxKeyerRange.h"
+#include <QPainterPath>
+#include "Gui/SolvfxTheme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -152,7 +154,18 @@ SolvfxKeyerRange::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.fillRect( rect(), QColor(0x26, 0x26, 0x26) );
+    if ( SolvfxTheme::modernPanels() ) {
+        // SOLVFX modern: framed like a field (flat, 1px dark border, small corners)
+        QPainterPath frame;
+        const double rad = TO_DPIX(SolvfxTokens::kFieldRadius);
+        frame.addRoundedRect( QRectF( rect() ).adjusted(0.5, 0.5, -0.5, -0.5), rad, rad );
+        p.fillPath( frame, QColor( QString::fromUtf8(SolvfxTokens::kFieldBg) ) );
+        p.setPen( QPen( QColor( QString::fromUtf8(SolvfxTokens::kFieldBorder) ), 1 ) );
+        p.drawPath(frame);
+        p.setClipPath(frame);
+    } else {
+        p.fillRect( rect(), QColor(0x26, 0x26, 0x26) );
+    }
     double lo, hi;
     if (_drag >= 0) {
         lo = _dragLo; hi = _dragHi;

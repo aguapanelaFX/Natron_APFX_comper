@@ -11,6 +11,7 @@
 #include <Python.h>
 
 #include "SolvfxShuffleWidget.h"
+#include "Gui/SolvfxTheme.h"
 #include "Gui/KnobGui.h"
 #include <QPointer>
 #include <QUndoCommand>
@@ -614,7 +615,9 @@ SolvfxShuffleWidget::paintEvent(QPaintEvent* /*e*/)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     QFont f = font();
-    f.setPointSizeF( std::max( 6., f.pointSizeF() * 0.92 ) );
+    if ( !SolvfxTheme::modernPanels() ) { // SOLVFX modern: panel text is already compact (10pt)
+        f.setPointSizeF( std::max( 6., f.pointSizeF() * 0.92 ) );
+    }
     p.setFont(f);
     const double hh = D(kHeaderH), rh = D(kRowH), dotR = D(4);
     const QColor blockBg(0x2a, 0x2a, 0x2a), border(0x14, 0x14, 0x14), sep(0x3c, 0x3c, 0x3c), text(0xc8, 0xc8, 0xc8), tag(0xe2, 0xc7, 0x9a);
