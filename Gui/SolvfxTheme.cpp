@@ -13,6 +13,9 @@
 #include <QApplication>
 #include <QEvent>
 #include <QPushButton>
+#include <QLineEdit>
+#include <QTextEdit>
+#include <QPlainTextEdit>
 
 #include "Gui/ComboBox.h"
 #include "Gui/GuiApplicationManager.h"
@@ -91,6 +94,14 @@ protected:
     bool eventFilter(QObject* o, QEvent* e) override
     {
         if (e->type() == QEvent::Polish) {
+            // text you can type in shows the text cursor (I-beam); everything else keeps the SOLVFX arrow
+            if ( QLineEdit* le = qobject_cast<QLineEdit*>(o) ) {
+                le->setCursor( le->isReadOnly() ? QCursor(Qt::ArrowCursor) : QCursor(Qt::IBeamCursor) );
+            } else if ( QTextEdit* te = qobject_cast<QTextEdit*>(o) ) {
+                te->viewport()->setCursor( te->isReadOnly() ? QCursor(Qt::ArrowCursor) : QCursor(Qt::IBeamCursor) );
+            } else if ( QPlainTextEdit* pe = qobject_cast<QPlainTextEdit*>(o) ) {
+                pe->viewport()->setCursor( pe->isReadOnly() ? QCursor(Qt::ArrowCursor) : QCursor(Qt::IBeamCursor) );
+            }
             if ( QPushButton* b = qobject_cast<QPushButton*>(o) ) {
                 // text buttons only (icon buttons keep their size); short texts ("4", "=") stay small
                 if ( (b->text().size() > 2) && b->icon().isNull() && (b->minimumWidth() != b->maximumWidth()) ) {

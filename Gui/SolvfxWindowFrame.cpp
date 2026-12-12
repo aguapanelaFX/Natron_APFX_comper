@@ -20,6 +20,7 @@
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiDefines.h"
 #include "Gui/SolvfxTheme.h"
+#include "Gui/SolvfxCursor.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -73,7 +74,9 @@ SolvfxWindowFrame::SolvfxWindowFrame(QWidget* window,
     QPushButton* x = new QPushButton(QString::fromUtf8("✕"), _bar);
     x->setFixedSize( TO_DPIX(20), TO_DPIY(20) );
     x->setFocusPolicy(Qt::NoFocus);
+    x->setCursor( SolvfxCursor::arrow() ); // buttons: the arrow
     QObject::connect( x, &QPushButton::clicked, window, &QWidget::close );
+    _bar->setCursor(Qt::OpenHandCursor); // the title bar moves the window: a hand
     tl->addWidget(x);
     layout->insertWidget(0, _bar);
 
@@ -128,7 +131,7 @@ SolvfxWindowFrame::updateCursor(const QPoint& p)
         _window->setCursor(shape);
         _cursorSet = true;
     } else if (_cursorSet) {
-        _window->unsetCursor();
+        _window->setCursor( SolvfxCursor::arrow() ); // back to the SOLVFX arrow
         _cursorSet = false;
     }
 }
@@ -159,7 +162,7 @@ SolvfxWindowFrame::eventFilter(QObject* o,
         case QEvent::WindowActivate:
         case QEvent::Leave:
             if (_cursorSet) {
-                _window->unsetCursor();
+                _window->setCursor( SolvfxCursor::arrow() ); // back to the SOLVFX arrow
                 _cursorSet = false;
             }
             break;
@@ -169,7 +172,7 @@ SolvfxWindowFrame::eventFilter(QObject* o,
             if ( (me->button() == Qt::LeftButton) && edges && _window->windowHandle() ) {
                 _window->windowHandle()->startSystemResize(edges);
                 // the system shows its own cursor while resizing; do not keep ours afterwards
-                _window->unsetCursor();
+                _window->setCursor( SolvfxCursor::arrow() ); // back to the SOLVFX arrow
                 _cursorSet = false;
 
                 return true;
