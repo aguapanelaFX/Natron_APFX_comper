@@ -319,6 +319,7 @@ Gui::loadStyleSheet()
                              .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
                              .arg( qcolor_to_qstring(lightSelCol) ) // %11 = mouse over selection color
                              + SolvfxTheme::modernPanelsStyleSheet() ); // SOLVFX: modern parameter panels (after the %N fill)
+        SolvfxTheme::installGlobalShapeFilter(); // SOLVFX: wide, compact text buttons and drop-downs everywhere
     } else {
         Dialogs::errorDialog( tr("Stylesheet").toStdString(), tr("Failure to load stylesheet file ").toStdString() + qss.fileName().toStdString() );
     }

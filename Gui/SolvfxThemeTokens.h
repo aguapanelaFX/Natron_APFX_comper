@@ -40,6 +40,7 @@ const int kSectionTop = 12;        // room above / below a section divider
 const int kSectionBottom = 4;
 const int kFieldRadius = 3;
 const int kButtonRadius = 4;
+const int kTextButtonMinW = 72;    // any text button: wide and compact, never a square block
 const int kButtonPadX = 10;        // text button side padding
 const int kFieldPadX = 5;          // text inside fields
 const int kNumberMinW = 44;        // a number field never gets narrower than this

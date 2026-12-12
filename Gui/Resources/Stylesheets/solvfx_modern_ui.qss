@@ -90,7 +90,8 @@ QScrollBar::up-arrow, QScrollBar::down-arrow, QScrollBar::left-arrow, QScrollBar
     height: 0px;
 }
 
-/* ---- text buttons outside the panels (dialogs, Progress, toolbars with text): soft shade */
+/* ---- text buttons outside the panels (dialogs, Progress, toolbars with text): soft shade
+ * (their width comes from SolvfxTheme::installGlobalShapeFilter: wide and compact, never square blocks) */
 QDialog QPushButton {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @button-top@, stop:1 @button-bottom@);
     border: 1px solid @field-border@;

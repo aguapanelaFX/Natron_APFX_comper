@@ -28,6 +28,10 @@ QString applyTokens(const QString& qss);
 
 // the modern panel stylesheet with its tokens filled, or an empty string in classic mode
 QString modernPanelsStyleSheet();
+
+// modern mode: an application-wide filter that gives every text button and drop-down a wide, compact shape
+// (text buttons at least kTextButtonMinW wide, drop-downs at least kMenuMinW), wherever they are created
+void installGlobalShapeFilter();
 }
 
 NATRON_NAMESPACE_EXIT

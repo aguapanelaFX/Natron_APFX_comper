@@ -10,6 +10,13 @@
 
 #include <QFile>
 #include <QTextStream>
+#include <QApplication>
+#include <QEvent>
+#include <QPushButton>
+
+#include "Gui/ComboBox.h"
+#include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiDefines.h"
 
 #include "Engine/AppManager.h"
 #include "Engine/Settings.h"
@@ -72,6 +79,45 @@ modernPanelsStyleSheet()
     return applyTokens(all) +
            QString::fromUtf8("\nNatron--DockablePanel QWidget { font-size: %1pt; }\n"
                              "Natron--DockablePanel QTabBar::tab { font-size: %2pt; }\n").arg(SolvfxTokens::kFontPt).arg(SolvfxTokens::kTabFontPt);
+}
+namespace {
+class SolvfxShapeFilter
+    : public QObject
+{
+public:
+    explicit SolvfxShapeFilter(QObject* parent) : QObject(parent) {}
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        if (e->type() == QEvent::Polish) {
+            if ( QPushButton* b = qobject_cast<QPushButton*>(o) ) {
+                // text buttons only (icon buttons keep their size); short texts ("4", "=") stay small
+                if ( (b->text().size() > 2) && b->icon().isNull() && (b->minimumWidth() != b->maximumWidth()) ) {
+                    const int w = b->fontMetrics().horizontalAdvance( b->text() ) + 2 * TO_DPIX(SolvfxTokens::kButtonPadX) + TO_DPIX(6);
+                    b->setMinimumWidth( std::max( b->minimumWidth(), std::max( (int)TO_DPIX(SolvfxTokens::kTextButtonMinW), w ) ) );
+                }
+            } else if ( ComboBox* c = qobject_cast<ComboBox*>(o) ) {
+                if ( (c->minimumWidth() != c->maximumWidth()) && ( c->minimumWidth() < TO_DPIX(SolvfxTokens::kMenuMinW) ) ) {
+                    c->setMinimumWidth( std::min( c->maximumWidth(), (int)TO_DPIX(SolvfxTokens::kMenuMinW) ) );
+                }
+            }
+        }
+
+        return QObject::eventFilter(o, e);
+    }
+};
+}
+
+void
+installGlobalShapeFilter()
+{
+    static bool installed = false;
+    if ( installed || !modernPanels() || !qApp ) {
+        return;
+    }
+    installed = true;
+    qApp->installEventFilter( new SolvfxShapeFilter(qApp) );
 }
 } // namespace SolvfxTheme
 
