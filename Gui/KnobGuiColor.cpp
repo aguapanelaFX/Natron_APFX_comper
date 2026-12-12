@@ -411,8 +411,11 @@ KnobGuiColor::onColorSelectorButtonClicked()
         _colorWindow = window;
         window->installEventFilter(this); // commit the color when the window closes
 
-        // open next to the mouse, inside the screen
+        // open next to the mouse, inside the screen (at the size it had last time, if any)
         window->adjustSize();
+        if ( window->property("solvfxRestoredSize").isValid() ) {
+            window->resize( window->property("solvfxRestoredSize").toSize().expandedTo( window->minimumSize() ) );
+        }
         QPoint pos = QCursor::pos() + QPoint(16, 16);
         QScreen* screen = QGuiApplication::screenAt( QCursor::pos() );
         if (screen) {

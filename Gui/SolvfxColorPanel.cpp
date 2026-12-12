@@ -62,6 +62,7 @@ namespace OCIO = OCIO_NAMESPACE;
 #include "Engine/AppManager.h" // TO_DPIX
 #include "Gui/SpinBox.h"
 #include "Gui/SolvfxTheme.h"
+#include "Gui/SolvfxWindowFrame.h"
 #include <QPushButton>
 
 #define SOLVFX_COLORPANEL_SETTINGS "SOLVFX/ColorPanel"
@@ -1028,9 +1029,19 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
 
     // --- wheel
     _wheel = new SolvfxColorWheel(this);
-    _wheel->setFixedSize( TO_DPIX(270), TO_DPIY(270) );
+    if ( SolvfxTheme::modernPanels() ) {
+        // SOLVFX modern: the wheel follows the window size (stays round, see wheelRect)
+        _wheel->setMinimumSize( TO_DPIX(160), TO_DPIY(160) );
+        _wheel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    } else {
+        _wheel->setFixedSize( TO_DPIX(270), TO_DPIY(270) );
+    }
     QObject::connect( _wheel, SIGNAL(hueSatDragged(double,double)), this, SLOT(onWheelDragged(double,double)) );
-    mainLayout->addWidget(_wheel, 0, Qt::AlignTop);
+    if ( SolvfxTheme::modernPanels() ) {
+        mainLayout->addWidget(_wheel, 1);
+    } else {
+        mainLayout->addWidget(_wheel, 0, Qt::AlignTop);
+    }
 
     settings.endGroup();
 
@@ -1434,75 +1445,32 @@ SolvfxColorWindow::SolvfxColorWindow(QWidget* parent)
     QVBoxLayout* l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
     if ( SolvfxTheme::modernPanels() ) {
-        // SOLVFX modern: frameless with our own title bar (name centred, close button, drag to move)
-        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint);
+        // SOLVFX modern: our own title bar (name centred, close button), resizable from every edge
         setObjectName( QString::fromUtf8("SolvfxColorWindow") );
-        setAttribute(Qt::WA_StyledBackground, true);
-        setStyleSheet( SolvfxTheme::applyTokens( QString::fromUtf8(
-            "QWidget#SolvfxColorWindow { border: 1px solid #101010; }"
-            "QWidget#SolvfxColorTitle { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @header-top@, stop:1 @header-bottom@);"
-            "  border-bottom: 1px solid @header-line@; }"
-            "QWidget#SolvfxColorTitle QLabel { color: @section-text@; font-weight: bold; background: transparent; }"
-            "QWidget#SolvfxColorTitle QPushButton { background: transparent; border: none; color: @label-text@; padding: 0px; }"
-            "QWidget#SolvfxColorTitle QPushButton:hover { color: #ffffff; }" ) ) );
-        l->setContentsMargins(1, 1, 1, 1);
-        _titleBar = new QWidget(this);
-        _titleBar->setObjectName( QString::fromUtf8("SolvfxColorTitle") );
-        _titleBar->setAttribute(Qt::WA_StyledBackground, true);
-        _titleBar->setFixedHeight( TO_DPIY(24) );
-        QHBoxLayout* tl = new QHBoxLayout(_titleBar);
-        tl->setContentsMargins( TO_DPIX(8), 0, TO_DPIX(6), 0 );
-        tl->setSpacing(0);
-        tl->addSpacing( TO_DPIX(18) ); // balances the close button so the name is truly centred
-        _titleLabel = new QLabel(_titleBar);
-        _titleLabel->setAlignment(Qt::AlignCenter);
-        tl->addWidget(_titleLabel, 1);
-        QPushButton* x = new QPushButton(QString::fromUtf8("\u2715"), _titleBar);
-        x->setFixedSize( TO_DPIX(18), TO_DPIY(18) );
-        x->setFocusPolicy(Qt::NoFocus);
-        x->setToolTip( tr("Close (keeps the color)") );
-        QObject::connect( x, &QPushButton::clicked, this, &QWidget::close );
-        tl->addWidget(x);
-        _titleBar->installEventFilter(this);
-        _titleLabel->installEventFilter(this);
-        l->addWidget(_titleBar);
+        SolvfxWindowFrame* frame = SolvfxWindowFrame::install(this, l);
+        _titleBar = frame ? frame->titleBar() : 0;
+        setMinimumSize( TO_DPIX(420), TO_DPIY(260) );
+        // reopen at the last size / place
+        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        const QByteArray g = settings.value( QString::fromUtf8("SolvfxColorWindow/geometry") ).toByteArray();
+        if ( !g.isEmpty() ) {
+            restoreGeometry(g);
+            _restored = true;
+            setProperty("solvfxRestoredSize", size());
+        }
     }
 }
 
 void
-SolvfxColorWindow::changeEvent(QEvent* e)
+SolvfxColorWindow::hideEvent(QHideEvent* e)
 {
-    if ( (e->type() == QEvent::WindowTitleChange) && _titleLabel ) {
-        _titleLabel->setText( windowTitle() );
+    if (_titleBar) {
+        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        settings.setValue( QString::fromUtf8("SolvfxColorWindow/geometry"), saveGeometry() );
     }
-    QWidget::changeEvent(e);
+    QWidget::hideEvent(e);
 }
 
-bool
-SolvfxColorWindow::eventFilter(QObject* o,
-                               QEvent* e)
-{
-    // drag the frameless window by its title bar
-    if ( _titleBar && ( (o == _titleBar) || (o == _titleLabel) ) ) {
-        if (e->type() == QEvent::MouseButtonPress) {
-            QMouseEvent* me = static_cast<QMouseEvent*>(e);
-            if (me->button() == Qt::LeftButton) {
-                _dragging = true;
-                _dragOffset = me->globalPos() - frameGeometry().topLeft();
-
-                return true;
-            }
-        } else if ( (e->type() == QEvent::MouseMove) && _dragging ) {
-            move( static_cast<QMouseEvent*>(e)->globalPos() - _dragOffset );
-
-            return true;
-        } else if (e->type() == QEvent::MouseButtonRelease) {
-            _dragging = false;
-        }
-    }
-
-    return QWidget::eventFilter(o, e);
-}
 
 void
 SolvfxColorPanel::setDisplayMode(bool display)

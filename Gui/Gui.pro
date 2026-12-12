@@ -173,6 +173,7 @@ SOURCES += \
     NodeGraph35.cpp \
     NodeGraph40.cpp \
     SolvfxTheme.cpp \
+    SolvfxWindowFrame.cpp \
     NodeGraph45.cpp \
     NodeGraphPrivate.cpp \
     NodeGraphPrivate10.cpp \
@@ -234,6 +235,7 @@ SOURCES += \
 
 HEADERS += \
     SolvfxTheme.h \
+    SolvfxWindowFrame.h \
     SolvfxThemeTokens.h \
     SolvfxPaint.h \
     SolvfxWrapRowLayout.h \
