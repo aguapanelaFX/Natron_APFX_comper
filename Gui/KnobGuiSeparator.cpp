@@ -95,7 +95,9 @@ KnobGuiSeparator::KnobGuiSeparator(KnobIPtr knob,
 void
 KnobGuiSeparator::createWidget(QHBoxLayout* layout)
 {
-    layout->parentWidget()->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    // SOLVFX: a divider row never grows vertically (Expanding made it swallow the free space of a short page:
+    // a big empty area above the line, e.g. Tracker > Transform)
+    layout->parentWidget()->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     _line = new QFrame( layout->parentWidget() );
     // SOLVFX: Nuke-like divider, a thin line lighter than the panel (the stylesheet's
     // black QFrame colour made the sunken line invisible on the dark panel)
