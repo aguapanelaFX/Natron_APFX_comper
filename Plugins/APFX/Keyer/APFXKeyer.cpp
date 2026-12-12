@@ -181,6 +181,7 @@ APFXKeyerFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
         p->appendOption("bluescreen");
         p->setDefault(eOpLum);
         page->addChild(*p);
+        APFXOfx::divider(p); // SOLVFX: operation, then the range block
     }
     rangeParam(desc, page, "rangeA", "range  A", 0., false);
     rangeParam(desc, page, "rangeB", "B", 1., false);

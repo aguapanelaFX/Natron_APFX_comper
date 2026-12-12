@@ -183,3 +183,69 @@ Natron--DockablePanel Natron--AnimatingTextEdit:focus {
     border: 1px solid @focus@;
     padding: 3px @field-pad-x@;
 }
+
+/* ---- tables and trees in panels (Roto / Tracker tables, 3D scene tree) */
+Natron--DockablePanel QTreeView,
+Natron--DockablePanel QTableView,
+Natron--DockablePanel QListView {
+    background-color: @field-bg@;
+    alternate-background-color: #2a2a2a;
+    color: @text@;
+    border: 1px solid @field-border@;
+    border-radius: @field-radius@;
+    selection-background-color: #5a4a2a;
+    selection-color: #f0f0f0;
+    outline: 0;
+}
+Natron--DockablePanel QTreeView::item,
+Natron--DockablePanel QListView::item {
+    min-height: @control-h@;
+    padding: 0px 2px;
+}
+Natron--DockablePanel QTreeView::item:hover,
+Natron--DockablePanel QListView::item:hover {
+    background-color: #333333;
+}
+Natron--DockablePanel QTreeView::item:selected,
+Natron--DockablePanel QListView::item:selected {
+    background-color: #5a4a2a;
+    color: #f0f0f0;
+}
+Natron--DockablePanel QHeaderView::section {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @tab-active-top@, stop:1 @tab-active-bottom@);
+    color: @label-text@;
+    border: none;
+    border-right: 1px solid @field-border@;
+    border-bottom: 1px solid @field-border@;
+    padding: 2px 6px;
+    min-height: @control-h@;
+}
+
+/* ---- thin scrollbars inside panels */
+Natron--DockablePanel QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 0px;
+}
+Natron--DockablePanel QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 0px;
+}
+Natron--DockablePanel QScrollBar::handle:vertical,
+Natron--DockablePanel QScrollBar::handle:horizontal {
+    background: #4a4a4a;
+    border-radius: 4px;
+    min-height: 24px;
+    min-width: 24px;
+    margin: 2px;
+}
+Natron--DockablePanel QScrollBar::handle:hover {
+    background: #5a5a5a;
+}
+Natron--DockablePanel QScrollBar::add-line, Natron--DockablePanel QScrollBar::sub-line,
+Natron--DockablePanel QScrollBar::add-page, Natron--DockablePanel QScrollBar::sub-page {
+    background: none;
+    width: 0px;
+    height: 0px;
+}
