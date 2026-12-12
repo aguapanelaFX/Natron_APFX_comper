@@ -8,6 +8,7 @@
 
 #include "SolvfxWindowFrame.h"
 
+#include <QApplication>
 #include <QBoxLayout>
 #include <QEvent>
 #include <QLabel>
@@ -78,6 +79,9 @@ SolvfxWindowFrame::SolvfxWindowFrame(QWidget* window,
 
     window->installEventFilter(this);
     _bar->installEventFilter(this);
+    // mouse moves over the contents too: the edge cursor must go away as soon as the mouse leaves the border
+    // (moving from the border into a child sends no Leave to the window)
+    qApp->installEventFilter(this);
     if (visible) {
         window->show();
     }
@@ -133,6 +137,14 @@ bool
 SolvfxWindowFrame::eventFilter(QObject* o,
                                QEvent* e)
 {
+    if ( (o != _window) && (e->type() == QEvent::MouseMove) && _cursorSet ) {
+        QWidget* w = qobject_cast<QWidget*>(o);
+        if ( w && (w->window() == _window) ) {
+            updateCursor( _window->mapFromGlobal( static_cast<QMouseEvent*>(e)->globalPos() ) );
+        }
+
+        return false;
+    }
     if (o == _window) {
         switch ( e->type() ) {
         case QEvent::WindowTitleChange:
@@ -143,6 +155,8 @@ SolvfxWindowFrame::eventFilter(QObject* o,
         case QEvent::MouseMove:
             updateCursor( static_cast<QMouseEvent*>(e)->pos() );
             break;
+        case QEvent::Resize:
+        case QEvent::WindowActivate:
         case QEvent::Leave:
             if (_cursorSet) {
                 _window->unsetCursor();
@@ -154,6 +168,9 @@ SolvfxWindowFrame::eventFilter(QObject* o,
             const Qt::Edges edges = edgesAt( me->pos() );
             if ( (me->button() == Qt::LeftButton) && edges && _window->windowHandle() ) {
                 _window->windowHandle()->startSystemResize(edges);
+                // the system shows its own cursor while resizing; do not keep ours afterwards
+                _window->unsetCursor();
+                _cursorSet = false;
 
                 return true;
             }
