@@ -24,6 +24,11 @@
 // ***** END PYTHON BLOCK *****
 
 #include "GroupBoxLabel.h"
+#include <QPainter>
+#include "Gui/SolvfxTheme.h"
+#include "Gui/SolvfxPaint.h"
+#include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiDefines.h"
 
 #include <cfloat>
 #include <algorithm> // min, max
@@ -104,6 +109,18 @@ GroupBoxLabel::setChecked(bool b)
         appPTR->getIcon(NATRON_PIXMAP_GROUPBOX_FOLDED, NATRON_SMALL_BUTTON_ICON_SIZE, &pix);
     }
     setPixmap(pix);
+}
+
+void
+GroupBoxLabel::paintEvent(QPaintEvent* e)
+{
+    if ( !SolvfxTheme::modernPanels() ) {
+        Label::paintEvent(e);
+
+        return;
+    }
+    QPainter p(this);
+    SolvfxPaint::paintDisclosure( p, QRectF( rect() ), _checked, (double)TO_DPIX(100) / 100. );
 }
 
 NATRON_NAMESPACE_EXIT

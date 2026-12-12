@@ -13,6 +13,7 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QRectF>
 #include <QString>
 
@@ -174,6 +175,29 @@ paintCheckBox(QPainter& p,
     }
     p.restore();
 }
+// group header arrow: a small filled triangle, right (folded) or down (unfolded)
+inline void
+paintDisclosure(QPainter& p,
+                const QRectF& r,
+                bool open,
+                double dpi)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush( QColor( QString::fromUtf8(SolvfxTokens::kText) ) );
+    const double s = 4.5 * dpi;
+    const QPointF c = r.center();
+    QPolygonF t;
+    if (open) {
+        t << QPointF(c.x() - s, c.y() - s * 0.55) << QPointF(c.x() + s, c.y() - s * 0.55) << QPointF(c.x(), c.y() + s * 0.65);
+    } else {
+        t << QPointF(c.x() - s * 0.55, c.y() - s) << QPointF(c.x() - s * 0.55, c.y() + s) << QPointF(c.x() + s * 0.65, c.y());
+    }
+    p.drawPolygon(t);
+    p.restore();
+}
 } // namespace SolvfxPaint
+
 
 #endif // SOLVFX_PAINT_H

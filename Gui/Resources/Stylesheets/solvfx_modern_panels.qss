@@ -168,3 +168,18 @@ Natron--DockablePanel QWidget#solvfxBottomBar QPushButton:hover {
 Natron--DockablePanel QWidget#solvfxBottomBar QPushButton:pressed {
     background: @button-pressed@;
 }
+
+/* ---- multi-line text (node label, Text node, notes) */
+Natron--DockablePanel QTextEdit,
+Natron--DockablePanel Natron--AnimatingTextEdit[animation="0"] {
+    background-color: @field-bg@;
+    color: @text@;
+    border: 1px solid @field-border@;
+    border-radius: @field-radius@;
+    padding: 3px @field-pad-x@;
+}
+Natron--DockablePanel QTextEdit:focus,
+Natron--DockablePanel Natron--AnimatingTextEdit:focus {
+    border: 1px solid @focus@;
+    padding: 3px @field-pad-x@;
+}

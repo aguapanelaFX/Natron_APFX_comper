@@ -54,6 +54,9 @@ public:
         return _checked;
     }
 
+protected:
+    virtual void paintEvent(QPaintEvent* e) OVERRIDE; // SOLVFX modern: drawn arrow
+
 public Q_SLOTS:
 
     void setChecked(bool);
