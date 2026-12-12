@@ -39,6 +39,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QImage>
 #include <QWidget>
 #include <QApplication>
+#include <QLineEdit>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -177,11 +178,29 @@ KnobWidgetDnD::keyPress(QKeyEvent* e)
     }
 }
 
+// SOLVFX: the cursor a knob widget goes back to after Ctrl / Ctrl+Shift link cursors: text you can type in
+// keeps its I-beam (unsetCursor() fell back to the window arrow on every mouse move)
+static void
+solvfxRestoreCursor(QWidget* w)
+{
+    if (!w) {
+        return;
+    }
+    QLineEdit* le = qobject_cast<QLineEdit*>(w);
+    if ( le && !le->isReadOnly() ) {
+        if ( w->cursor().shape() != Qt::IBeamCursor ) {
+            w->setCursor(Qt::IBeamCursor);
+        }
+    } else {
+        w->unsetCursor();
+    }
+}
+
 void
 KnobWidgetDnD::keyRelease(QKeyEvent* e)
 {
     if ( (e->key() == Qt::Key_Control) || (e->key() == Qt::Key_Shift) ) {
-        _imp->widget->unsetCursor();
+        solvfxRestoreCursor(_imp->widget);
     }
 }
 
@@ -193,7 +212,7 @@ KnobWidgetDnD::mouseMove(QMouseEvent* e)
     } else if ( modCASIsControlShift(e) ) {
         _imp->widget->setCursor( appPTR->getLinkToMultCursor() );
     } else {
-        _imp->widget->unsetCursor();
+        solvfxRestoreCursor(_imp->widget);
     }
     if (_imp->dragging) {
         // If the left button isn't pressed anymore then return
@@ -215,7 +234,7 @@ void
 KnobWidgetDnD::mouseRelease(QMouseEvent* /*e*/)
 {
     _imp->dragging = false;
-    _imp->widget->unsetCursor();
+    solvfxRestoreCursor(_imp->widget);
 }
 
 void

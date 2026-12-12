@@ -76,7 +76,7 @@ SolvfxWindowFrame::SolvfxWindowFrame(QWidget* window,
     x->setFocusPolicy(Qt::NoFocus);
     x->setCursor( SolvfxCursor::arrow() ); // buttons: the arrow
     QObject::connect( x, &QPushButton::clicked, window, &QWidget::close );
-    _bar->setCursor(Qt::OpenHandCursor); // the title bar moves the window: a hand
+    _bar->setCursor( SolvfxCursor::hand() ); // the title bar moves the window: a hand (SOLVFX style, smaller)
     tl->addWidget(x);
     layout->insertWidget(0, _bar);
 

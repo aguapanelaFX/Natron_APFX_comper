@@ -109,6 +109,51 @@ arrow()
     return *c;
 }
 
+// open hand for title bars (move the window): drawn like the arrow (dark fill, white outline), ~20% smaller
+// than the system hand
+inline QCursor
+hand()
+{
+    static QCursor* c = 0;
+    if (!c) {
+        const qreal dpr = qApp ? qApp->devicePixelRatio() : 1.;
+        const qreal s = 0.8;
+        const int w = (int)( 22 * s ) + 2, h = (int)( 24 * s ) + 2;
+        QPixmap pm( (int)(w * dpr), (int)(h * dpr) );
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.scale(s, s);
+        p.translate(1., 1.);
+        // four fingers (rounded bars) + palm + thumb, merged into one outline
+        QPainterPath path;
+        const QRectF parts[] = { QRectF(4.5, 2.5, 3.2, 11), QRectF(7.9, 0.8, 3.2, 12.5), QRectF(11.3, 1.6, 3.2, 11.5),
+                                 QRectF(14.7, 3.6, 3.0, 10), QRectF(4.5, 9.5, 13.2, 11.5) };
+        for (int i = 0; i < 5; ++i) {
+            QPainterPath r;
+            r.addRoundedRect(parts[i], i == 4 ? 4.5 : 1.6, i == 4 ? 4.5 : 1.6);
+            path = path.united(r);
+        }
+        QPainterPath thumb;
+        thumb.moveTo(5.5, 14.5);
+        thumb.lineTo(1.6, 10.8);
+        thumb.cubicTo(0.4, 9.7, 1.9, 7.9, 3.2, 9.0);
+        thumb.lineTo(6.5, 11.8);
+        thumb.closeSubpath();
+        path = path.united(thumb).simplified();
+        QPen pen(QColor(255, 255, 255), 0.9 / s);
+        pen.setJoinStyle(Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush( QColor(0x1b, 0x1b, 0x1b) );
+        p.drawPath(path);
+        p.end();
+        c = new QCursor( pm, (int)(11 * s), (int)(10 * s) );
+    }
+
+    return *c;
+}
+
 // Gives every window the SOLVFX arrow (children inherit it unless they set their own)
 class WindowFilter
     : public QObject
