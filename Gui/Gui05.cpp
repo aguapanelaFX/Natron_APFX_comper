@@ -36,6 +36,7 @@
 #include <QGraphicsScene>
 #include <QUndoGroup>
 #include <QStatusBar>
+#include "Gui/SolvfxTheme.h"
 #include "Gui/SolvfxStatusBar.h"
 
 #ifdef DEBUG
@@ -120,6 +121,12 @@ Gui::setupUi()
     _imp->_toolBox->setToolButtonStyle(Qt::ToolButtonIconOnly);
     _imp->_toolBox->setOrientation(Qt::Vertical);
     _imp->_toolBox->setMaximumWidth( TO_DPIX(NATRON_TOOL_BUTTON_SIZE) );
+    if ( SolvfxTheme::modernPanels() ) {
+        // SOLVFX modern: even padding around the node menu icons, hover highlight (stylesheet)
+        _imp->_toolBox->setObjectName( QString::fromUtf8("SolvfxToolBox") );
+        _imp->_toolBox->setMaximumWidth( TO_DPIX(NATRON_TOOL_BUTTON_SIZE + 8) );
+        _imp->_toolBox->setIconSize( QSize( TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE - 2), TO_DPIY(NATRON_TOOL_BUTTON_ICON_SIZE - 2) ) );
+    }
 
     if (_imp->leftToolBarDisplayedOnHoverOnly) {
         _imp->refreshLeftToolBarVisibility( mapFromGlobal( QCursor::pos() ) );

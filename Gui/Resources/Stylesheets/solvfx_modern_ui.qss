@@ -111,3 +111,38 @@ QToolTip {
     border: 1px solid @field-border@;
     padding: 4px 6px;
 }
+
+/* ---- viewer toolbar rows and transport row: soft shade (controls keep their own styles) */
+QWidget#SolvfxViewerBar {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @bar-top@, stop:1 @bar-bottom@);
+}
+QWidget#SolvfxViewerBar2 {
+    background: @bar-bottom@;
+    border-bottom: 1px solid @header-line@;
+}
+QWidget#SolvfxPlayerBar {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @bar-top@, stop:1 @bar-bottom@);
+    border-top: 1px solid @header-line@;
+}
+
+/* ---- left node toolbar: even padding, soft hover */
+QToolBar#SolvfxToolBox {
+    background: @bar-bottom@;
+    border: none;
+    border-right: 1px solid @header-line@;
+    padding: 4px 3px;
+    spacing: 3px;
+}
+QToolBar#SolvfxToolBox QToolButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px;
+}
+QToolBar#SolvfxToolBox QToolButton:hover {
+    background: @button-hover@;
+    border: 1px solid @field-border@;
+}
+QToolBar#SolvfxToolBox QToolButton:pressed {
+    background: @button-pressed@;
+}

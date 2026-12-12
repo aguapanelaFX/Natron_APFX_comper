@@ -53,6 +53,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/SolvRotoTrack.h"
 #include "Engine/ViewerInstance.h"
 
+#include "Gui/SolvfxTheme.h"
 #include "Gui/SolvfxConsole.h"
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveWidget.h"
@@ -384,7 +385,12 @@ TimeLineGui::paintGL()
         double screenPixelRatio = _imp->viewerTab->getViewer()->getScreenPixelRatio();
         if (screenPixelRatio != _imp->_screenPixelRatio) {
             _imp->_screenPixelRatio = screenPixelRatio;
-            _imp->_textFont.reset(new QFont(appFont, appFontSize * screenPixelRatio, QFont::Bold));
+            // SOLVFX modern: regular weight numbers, a bit smaller than the UI text (calmer, like other compositors)
+            if ( SolvfxTheme::modernPanels() ) {
+                _imp->_textFont.reset( new QFont(appFont, std::max(7, appFontSize - 1) * screenPixelRatio, QFont::Normal) );
+            } else {
+                _imp->_textFont.reset(new QFont(appFont, appFontSize * screenPixelRatio, QFont::Bold));
+            }
         }
     }
     assert(_imp->_textFont);

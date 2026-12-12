@@ -52,6 +52,7 @@
 
 #include "Gui/ActionShortcuts.h"
 #include "Gui/Button.h"
+#include "Gui/SolvfxTheme.h"
 #include "Gui/ChannelsComboBox.h"
 #include "Gui/ClickableLabel.h"
 #include "Gui/Gui.h"
@@ -144,6 +145,13 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     _imp->firstSettingsRow->setLayout(_imp->firstRowLayout);
     _imp->firstRowLayout->setContentsMargins(0, 0, 0, 0);
     _imp->firstRowLayout->setSpacing(0);
+    if ( SolvfxTheme::modernPanels() ) {
+        // SOLVFX modern: the viewer toolbar breathes (gaps between controls, margins) and has a soft shade
+        _imp->firstRowLayout->setContentsMargins( TO_DPIX(6), TO_DPIY(3), TO_DPIX(6), TO_DPIY(2) );
+        _imp->firstRowLayout->setSpacing( TO_DPIX(4) );
+        _imp->firstSettingsRow->setObjectName( QString::fromUtf8("SolvfxViewerBar") );
+        _imp->firstSettingsRow->setAttribute(Qt::WA_StyledBackground, true);
+    }
     _imp->mainLayout->addWidget(_imp->firstSettingsRow);
 
     _imp->layerChoice = new ComboBox(_imp->firstSettingsRow);
@@ -419,6 +427,12 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     _imp->secondSettingsRow->setLayout(_imp->secondRowLayout);
     _imp->secondRowLayout->setSpacing(0);
     _imp->secondRowLayout->setContentsMargins( 0, TO_DPIY(4), 0, TO_DPIY(1) ); // SOLVFX: air between the colorspace row and the exposure / gamma / saturation row
+    if ( SolvfxTheme::modernPanels() ) {
+        _imp->secondRowLayout->setContentsMargins( TO_DPIX(6), TO_DPIY(2), TO_DPIX(6), TO_DPIY(3) );
+        _imp->secondRowLayout->setSpacing( TO_DPIX(4) );
+        _imp->secondSettingsRow->setObjectName( QString::fromUtf8("SolvfxViewerBar2") );
+        _imp->secondSettingsRow->setAttribute(Qt::WA_StyledBackground, true);
+    }
     _imp->mainLayout->addWidget(_imp->secondSettingsRow);
 
     QPixmap gainEnabled, gainDisabled;
@@ -849,6 +863,13 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     _imp->playerLayout = new QHBoxLayout(_imp->playerButtonsContainer);
     _imp->playerLayout->setSpacing(0);
     _imp->playerLayout->setContentsMargins(0, 0, 0, 0);
+    if ( SolvfxTheme::modernPanels() ) {
+        // SOLVFX modern: the transport row breathes and has the same soft shade as the toolbar
+        _imp->playerLayout->setContentsMargins( TO_DPIX(6), TO_DPIY(3), TO_DPIX(6), TO_DPIY(3) );
+        _imp->playerLayout->setSpacing( TO_DPIX(4) );
+        _imp->playerButtonsContainer->setObjectName( QString::fromUtf8("SolvfxPlayerBar") );
+        _imp->playerButtonsContainer->setAttribute(Qt::WA_StyledBackground, true);
+    }
     _imp->playerButtonsContainer->setLayout(_imp->playerLayout);
 
     _imp->currentFrameBox = new SpinBox(_imp->playerButtonsContainer, SpinBox::eSpinBoxTypeInt);
