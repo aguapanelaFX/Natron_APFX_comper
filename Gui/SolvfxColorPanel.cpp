@@ -62,6 +62,7 @@ namespace OCIO = OCIO_NAMESPACE;
 #include "Engine/AppManager.h" // TO_DPIX
 #include "Gui/SpinBox.h"
 #include "Gui/SolvfxTheme.h"
+#include <QPushButton>
 
 #define SOLVFX_COLORPANEL_SETTINGS "SOLVFX/ColorPanel"
 #define SOLVFX_PALETTE_SIZE 12
@@ -533,7 +534,9 @@ SolvfxGradientSlider::paintEvent(QPaintEvent* /*e*/)
                 }
             }
         }
-        QColor ink = (bg.lightnessF() > 0.55) ? QColor(20, 20, 20) : QColor(225, 225, 225);
+        // SOLVFX modern: one dark ink for every tick and number (mixed white / black was distracting)
+        QColor ink = SolvfxTheme::modernPanels() ? QColor(20, 20, 20) :
+                     ( (bg.lightnessF() > 0.55) ? QColor(20, 20, 20) : QColor(225, 225, 225) );
         p.setPen(ink);
         p.drawLine( QPointF(x, r.top() + 2), QPointF(x, r.top() + r.height() * 0.38) );
         const QString& label = ticks[i].second;
@@ -847,12 +850,12 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
         setObjectName( QString::fromUtf8("SolvfxColorPanel") );
         setStyleSheet( SolvfxTheme::applyTokens( QString::fromUtf8(
             "QWidget#SolvfxColorPanel QToolButton[solvfxToggle=\"true\"] {"
-            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @button-top@, stop:1 @button-bottom@);"
-            "  color: @label-text@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px 7px; }"
+            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3c3c3c, stop:1 #303030);"
+            "  color: #8a8a8a; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px 7px; }"
             "QWidget#SolvfxColorPanel QToolButton[solvfxToggle=\"true\"]:hover {"
             "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5a5a5a, stop:1 #444444); }"
             "QWidget#SolvfxColorPanel QToolButton[solvfxToggle=\"true\"]:checked {"
-            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5e5e5e, stop:1 #4a4a4a); color: @pane-tab-active-text@; }"
+            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #606060, stop:1 #4c4c4c); color: #ececec; }"
             "QWidget#SolvfxColorPanel QToolButton[solvfxRowButton=\"true\"] {"
             "  background: transparent; color: @label-text@; border: 1px solid transparent; border-radius: @field-radius@; padding: 0px; }"
             "QWidget#SolvfxColorPanel QToolButton[solvfxRowButton=\"true\"]:hover { background: @button-hover@; border: 1px solid @field-border@; }"
@@ -981,7 +984,7 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
         grid->addWidget(row.spin, gr, 1);
         grid->addWidget(row.slider, gr, 2);
         if ( modern && ( (i == 3) || (i == 6) || (i == 9) ) ) {
-            grid->setRowMinimumHeight( gr - 1, TO_DPIY(4) );
+            grid->setRowMinimumHeight( gr - 1, TO_DPIY(14) ); // clear gap between TMI / HSV / RGB / A
         }
     }
     grid->setColumnStretch(2, 1);
@@ -1430,6 +1433,75 @@ SolvfxColorWindow::SolvfxColorWindow(QWidget* parent)
 {
     QVBoxLayout* l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
+    if ( SolvfxTheme::modernPanels() ) {
+        // SOLVFX modern: frameless with our own title bar (name centred, close button, drag to move)
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint);
+        setObjectName( QString::fromUtf8("SolvfxColorWindow") );
+        setAttribute(Qt::WA_StyledBackground, true);
+        setStyleSheet( SolvfxTheme::applyTokens( QString::fromUtf8(
+            "QWidget#SolvfxColorWindow { border: 1px solid #101010; }"
+            "QWidget#SolvfxColorTitle { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @header-top@, stop:1 @header-bottom@);"
+            "  border-bottom: 1px solid @header-line@; }"
+            "QWidget#SolvfxColorTitle QLabel { color: @section-text@; font-weight: bold; background: transparent; }"
+            "QWidget#SolvfxColorTitle QPushButton { background: transparent; border: none; color: @label-text@; padding: 0px; }"
+            "QWidget#SolvfxColorTitle QPushButton:hover { color: #ffffff; }" ) ) );
+        l->setContentsMargins(1, 1, 1, 1);
+        _titleBar = new QWidget(this);
+        _titleBar->setObjectName( QString::fromUtf8("SolvfxColorTitle") );
+        _titleBar->setAttribute(Qt::WA_StyledBackground, true);
+        _titleBar->setFixedHeight( TO_DPIY(24) );
+        QHBoxLayout* tl = new QHBoxLayout(_titleBar);
+        tl->setContentsMargins( TO_DPIX(8), 0, TO_DPIX(6), 0 );
+        tl->setSpacing(0);
+        tl->addSpacing( TO_DPIX(18) ); // balances the close button so the name is truly centred
+        _titleLabel = new QLabel(_titleBar);
+        _titleLabel->setAlignment(Qt::AlignCenter);
+        tl->addWidget(_titleLabel, 1);
+        QPushButton* x = new QPushButton(QString::fromUtf8("\u2715"), _titleBar);
+        x->setFixedSize( TO_DPIX(18), TO_DPIY(18) );
+        x->setFocusPolicy(Qt::NoFocus);
+        x->setToolTip( tr("Close (keeps the color)") );
+        QObject::connect( x, &QPushButton::clicked, this, &QWidget::close );
+        tl->addWidget(x);
+        _titleBar->installEventFilter(this);
+        _titleLabel->installEventFilter(this);
+        l->addWidget(_titleBar);
+    }
+}
+
+void
+SolvfxColorWindow::changeEvent(QEvent* e)
+{
+    if ( (e->type() == QEvent::WindowTitleChange) && _titleLabel ) {
+        _titleLabel->setText( windowTitle() );
+    }
+    QWidget::changeEvent(e);
+}
+
+bool
+SolvfxColorWindow::eventFilter(QObject* o,
+                               QEvent* e)
+{
+    // drag the frameless window by its title bar
+    if ( _titleBar && ( (o == _titleBar) || (o == _titleLabel) ) ) {
+        if (e->type() == QEvent::MouseButtonPress) {
+            QMouseEvent* me = static_cast<QMouseEvent*>(e);
+            if (me->button() == Qt::LeftButton) {
+                _dragging = true;
+                _dragOffset = me->globalPos() - frameGeometry().topLeft();
+
+                return true;
+            }
+        } else if ( (e->type() == QEvent::MouseMove) && _dragging ) {
+            move( static_cast<QMouseEvent*>(e)->globalPos() - _dragOffset );
+
+            return true;
+        } else if (e->type() == QEvent::MouseButtonRelease) {
+            _dragging = false;
+        }
+    }
+
+    return QWidget::eventFilter(o, e);
 }
 
 void

@@ -37,6 +37,7 @@
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QWidget>
+#include <QLabel>
 #include <QDialog>
 #include <QGradientStops>
 #include <QImage>
@@ -154,6 +155,14 @@ public:
 
 private:
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
+    virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
+    virtual bool eventFilter(QObject* o, QEvent* e) OVERRIDE FINAL;
+
+    // SOLVFX modern: own title bar with the name centred (the system one aligns it left)
+    QWidget* _titleBar = 0;
+    QLabel* _titleLabel = 0;
+    QPoint _dragOffset;
+    bool _dragging = false;
 };
 
 // SOLVFX: modal color dialog with the SOLVFX color panel (node / overlay colors).
