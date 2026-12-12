@@ -111,6 +111,7 @@ struct EdgePrivate
     bool useRenderingColor;
     bool useHighlight;
     bool useSelected;
+    bool solvfxDragging = false; // SOLVFX: being dragged by the user (draw the pipe and label live)
     bool paintWithDash;
     bool optional;
     bool paintBendPoint;
@@ -556,6 +557,7 @@ makeEdges(const QRectF & bbox,
 void
 Edge::initLine()
 {
+    _imp->solvfxDragging = false;
     NodeGuiPtr source = _imp->source.lock();
     NodeGuiPtr dest = _imp->dest.lock();
 
@@ -838,6 +840,7 @@ Edge::contains(const QPointF &point) const
 void
 Edge::dragSource(const QPointF & src)
 {
+    _imp->solvfxDragging = true;
     setLine( QLineF(line().p1(), src) );
 
     double a = std::acos( line().dx() / std::max( EDGE_LENGTH_MIN, line().length() ) );
@@ -858,12 +861,17 @@ Edge::dragSource(const QPointF & src)
         QPointF pos( ( ( line().p1().x() + src.x() ) / 2. ) - 5, ( ( line().p1().y() + src.y() ) / 2. ) - 5 );
         //qDebug() << pos;
         _imp->label->setPos(pos);
+        // SOLVFX: show the input name (A, B, mask, ...) while dragging
+        if ( !_imp->isOutputEdge && !_imp->label->text().isEmpty() ) {
+            _imp->label->setVisible(true);
+        }
     }
 }
 
 void
 Edge::dragDest(const QPointF & dst)
 {
+    _imp->solvfxDragging = true;
     setLine( QLineF( dst, line().p2() ) );
 
     double a = std::acos( line().dx() / std::max( EDGE_LENGTH_MIN, line().length() ) );
@@ -983,9 +991,10 @@ Edge::paint(QPainter *painter,
             const QPointF baseMid = (_imp->arrowHead[1] + _imp->arrowHead[2]) / 2.;
             l.setP1(baseMid);
         }
-        const bool sideOrOutput = ( !_imp->source.lock() && dst && ( _imp->isMask || ( std::abs(_imp->angle - M_PI) < 1e-3 ) ) ) ||
-                                  ( _imp->source.lock() && !dst );
-        if (!sideOrOutput) {
+        const bool sideOrOutput = !_imp->solvfxDragging &&
+                                  ( ( !_imp->source.lock() && dst && ( _imp->isMask || ( std::abs(_imp->angle - M_PI) < 1e-3 ) ) ) ||
+                                    ( _imp->source.lock() && !dst ) );
+        if ( !sideOrOutput || _imp->solvfxDragging ) {
             if ( !_imp->source.lock() && (_imp->arrowHead.size() == 3) ) {
                 l.setP1( (_imp->arrowHead[1] + _imp->arrowHead[2]) / 2. );
             }
