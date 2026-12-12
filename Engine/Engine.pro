@@ -220,6 +220,7 @@ SOURCES += \
     $${ENGINE_WRAPPER_DIR}/natronengine_module_wrapper.cpp \
 
 HEADERS += \
+    SolvfxKnobOrder.h \
     AbortableRenderInfo.h \
     AfterQuitProcessingI.h \
     AppInstance.h \

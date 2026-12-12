@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "ReadNode.h"
+#include "Engine/SolvfxKnobOrder.h"
 
 #include <sstream> // stringstream
 
@@ -397,6 +398,45 @@ ReadNodePrivate::placeReadNodeKnobsInPage()
             
         } else {
             separatorKnob.lock()->setSecret(true);
+        }
+    }
+
+    // SOLVFX: Read grouped in sections: file / frames, Color (colourspaces, premult, components), frame rate,
+    // File Info / Reload, OCIO (config, context, help), then the decoder and its options
+    {
+        static const char* const order[] = {
+            "solvfxAbsPath", kParamFilename, kParamProxy, kParamProxyThreshold, kParamOriginalProxyScale, kParamCustomProxyScale,
+            kParamFirstFrame, kParamBefore, kParamLastFrame, kParamAfter, kParamOnMissingFrame, kParamFrameMode,
+            kParamStartingTime, kParamTimeOffset, kParamOriginalFrameRange, kParamTimeDomainUserEdited,
+            "solvfxSepReadColor",
+            kOCIOParamInputSpaceChoice, kOCIOParamInputSpace, kOCIOParamOutputSpaceChoice, kOCIOParamOutputSpace, kParamInputSpaceSet,
+            kParamFilePremult, kParamOutputPremult, kParamOutputComponents,
+            kParamFrameRate, kParamCustomFps,
+            "fileInfo", "solvfxReload",
+            "solvfxSepReadOCIO",
+            kOCIOParamConfigFile, kOCIOParamContext, kOCIOHelpButton, kOCIOHelpLooksButton, kOCIOHelpDisplaysButton,
+            kNatronReadNodeParamDecodingPluginChoice, "decoderOptionsSeparator",
+        };
+        solvfxOrderKnobsInPage( isPage, order, (int)( sizeof(order) / sizeof(order[0]) ) );
+
+        // the "Decoder Options" title only when the decoder has options of its own
+        KnobIPtr sep = separatorKnob.lock();
+        if (sep) {
+            KnobsVec ch = isPage->getChildren();
+            bool any = false;
+            bool after = false;
+            for (std::size_t i = 0; i < ch.size(); ++i) {
+                if (ch[i] == sep) {
+                    after = true;
+                    continue;
+                }
+                if ( after && !ch[i]->getIsSecret() && !dynamic_cast<KnobSeparator*>( ch[i].get() ) &&
+                     (ch[i]->getName() != kNatronReadNodeParamDecodingPluginID) ) {
+                    any = true;
+                    break;
+                }
+            }
+            sep->setSecret(!any);
         }
     }
 }
@@ -1190,6 +1230,17 @@ ReadNode::initializeKnobs()
     controlpage->addKnob(pluginSelector);
 
     _imp->readNodeKnobs.push_back(pluginSelector);
+
+    // SOLVFX: section dividers (placed by placeReadNodeKnobsInPage)
+    {
+        const char* const seps[][2] = { {"solvfxSepReadColor", "Color"}, {"solvfxSepReadOCIO", "OCIO"} };
+        for (int i = 0; i < 2; ++i) {
+            KnobSeparatorPtr sp = AppManager::createKnob<KnobSeparator>( this, std::string(seps[i][1]) );
+            sp->setName(seps[i][0]);
+            controlpage->addKnob(sp);
+            _imp->readNodeKnobs.push_back(sp);
+        }
+    }
 
     KnobSeparatorPtr separator = AppManager::createKnob<KnobSeparator>( this, tr("Decoder Options") );
     separator->setName("decoderOptionsSeparator");
