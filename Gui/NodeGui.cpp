@@ -89,6 +89,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Menu.h"
 #include "Gui/NodeClipBoard.h"
 #include "Gui/NodeGraph.h"
+#include "Gui/SolvfxTheme.h"
 #include "Gui/NodeGraphUndoRedo.h"
 #include "Gui/NodeGuiSerialization.h"
 #include "Gui/NodeGraphTextItem.h"
@@ -3359,6 +3360,9 @@ NodeGui::setNameItemHtml(const QString & nameIn,
         finalText.remove(startFontTag, endFontTag - startFontTag);
     } else {
         f = QApplication::font();
+        if ( SolvfxTheme::modernPanels() ) {
+            f.setPointSize(SolvfxTokens::kNodeFontPt); // SOLVFX: node names keep their size whatever the UI text size
+        }
     }
     bool antialias = appPTR->getCurrentSettings()->isNodeGraphAntiAliasingEnabled();
     if (!antialias) {

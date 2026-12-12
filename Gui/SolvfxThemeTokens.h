@@ -21,6 +21,9 @@ const int kSmallIconButton = 18;
 const int kPanelW = 620;           // floating properties window width when it opens
 const int kBottomButtonH = 22;      // Revert / Cancel / Close at the bottom of floating panels
 const int kBottomButtonW = 76;
+const int kUiFontPt = 10;          // whole UI text size (pt): the font size preference default
+const int kNodeFontPt = 11;        // node names in the graph (pt), independent of the UI text
+const int kPaneTabH = 22;          // pane tabs (Viewer / Node Graph / Properties ...)
 const int kFontPt = 10;            // panel text size (pt); the app font size preference default   // the animation (curve) button at the end of a row
 const int kCheckBox = 16;          // checkbox widget (the box is 2 px smaller)
 const int kSliderH = 19;           // slider with its tick numbers
@@ -78,6 +81,9 @@ const char* const kHeaderBottom = "#333333";
 const char* const kHeaderLine = "#1a1a1a";
 const char* const kButtonTop = "#505050";      // bottom bar buttons: soft shade like the header
 const char* const kButtonBottom = "#3c3c3c";
+const char* const kBarTop = "#3a3a3a";         // menu bar, toolbars, timeline bar: soft shade
+const char* const kBarBottom = "#2c2c2c";
+const char* const kPaneTabActiveText = "#f0a050"; // active pane tab name (warm orange)
 const char* const kTabTop = "#3a3a3a";
 const char* const kTabBottom = "#2c2c2c";
 const char* const kTabActiveTop = "#474747";
@@ -119,6 +125,8 @@ tokens(int* count)
         {"number-align", -1, kNumberAlign},
         {"header-top", -1, kHeaderTop}, {"header-bottom", -1, kHeaderBottom}, {"header-line", -1, kHeaderLine},
         {"button-top", -1, kButtonTop}, {"button-bottom", -1, kButtonBottom},
+        {"bar-top", -1, kBarTop}, {"bar-bottom", -1, kBarBottom}, {"pane-tab-active-text", -1, kPaneTabActiveText},
+        {"pane-tab-h", kPaneTabH, 0},
         {"tab-top", -1, kTabTop}, {"tab-bottom", -1, kTabBottom}, {"tab-active-top", -1, kTabActiveTop},
         {"tab-active-bottom", -1, kTabActiveBottom},
         {"ch-r", -1, kChR}, {"ch-g", -1, kChG}, {"ch-b", -1, kChB}, {"ch-a", -1, kChA},

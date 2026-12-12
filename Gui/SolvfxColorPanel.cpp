@@ -61,6 +61,7 @@ namespace OCIO = OCIO_NAMESPACE;
 
 #include "Engine/AppManager.h" // TO_DPIX
 #include "Gui/SpinBox.h"
+#include "Gui/SolvfxTheme.h"
 
 #define SOLVFX_COLORPANEL_SETTINGS "SOLVFX/ColorPanel"
 #define SOLVFX_PALETTE_SIZE 12
@@ -403,13 +404,13 @@ SolvfxGradientSlider::SolvfxGradientSlider(ScaleEnum scale,
 QSize
 SolvfxGradientSlider::sizeHint() const
 {
-    return QSize( TO_DPIX(340), TO_DPIY(20) );
+    return QSize( TO_DPIX(340), SolvfxTheme::modernPanels() ? TO_DPIY(SolvfxTokens::kControlH) : TO_DPIY(20) );
 }
 
 QSize
 SolvfxGradientSlider::minimumSizeHint() const
 {
-    return QSize( TO_DPIX(160), TO_DPIY(20) );
+    return QSize( TO_DPIX(160), SolvfxTheme::modernPanels() ? TO_DPIY(SolvfxTokens::kControlH) : TO_DPIY(20) );
 }
 
 void
@@ -489,7 +490,11 @@ SolvfxGradientSlider::paintEvent(QPaintEvent* /*e*/)
 
     // ticks and labels, drawn on the bar like Nuke
     QFont f = font();
-    f.setPointSizeF(f.pointSizeF() * 0.68);
+    if ( SolvfxTheme::modernPanels() ) {
+        f.setPointSizeF(7.); // SOLVFX modern: small tick numbers whatever the UI size
+    } else {
+        f.setPointSizeF(f.pointSizeF() * 0.68);
+    }
     p.setFont(f);
     QFontMetrics fm(f);
     std::vector<std::pair<double, QString> > ticks;
@@ -790,7 +795,12 @@ makeToggle(const QString& text,
     b->setChecked(checked);
     b->setFocusPolicy(Qt::NoFocus);
     b->setAutoRaise(false);
-    b->setMinimumHeight( TO_DPIY(20) );
+    if ( SolvfxTheme::modernPanels() ) {
+        b->setFixedHeight( TO_DPIY(SolvfxTokens::kControlH) );
+        b->setProperty("solvfxToggle", true);
+    } else {
+        b->setMinimumHeight( TO_DPIY(20) );
+    }
 
     return b;
 }
@@ -827,14 +837,35 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
     QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
     settings.beginGroup( QString::fromUtf8(SOLVFX_COLORPANEL_SETTINGS) );
 
+    const bool modern = SolvfxTheme::modernPanels();
+    const int ctlH = modern ? TO_DPIY(SolvfxTokens::kControlH) : TO_DPIY(20);
     QHBoxLayout* mainLayout = new QHBoxLayout(this);
-    mainLayout->setContentsMargins( TO_DPIX(6), TO_DPIY(6), TO_DPIX(6), TO_DPIY(6) );
-    mainLayout->setSpacing( TO_DPIX(10) );
+    mainLayout->setContentsMargins( TO_DPIX(modern ? 10 : 6), TO_DPIY(modern ? 8 : 6), TO_DPIX(modern ? 10 : 6), TO_DPIY(6) );
+    mainLayout->setSpacing( TO_DPIX(modern ? 14 : 10) );
+    if (modern) {
+        // SOLVFX modern: compact, shaded toggles; flat row buttons; fields like the panels
+        setObjectName( QString::fromUtf8("SolvfxColorPanel") );
+        setStyleSheet( SolvfxTheme::applyTokens( QString::fromUtf8(
+            "QWidget#SolvfxColorPanel QToolButton[solvfxToggle=\"true\"] {"
+            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @button-top@, stop:1 @button-bottom@);"
+            "  color: @label-text@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px 7px; }"
+            "QWidget#SolvfxColorPanel QToolButton[solvfxToggle=\"true\"]:hover {"
+            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5a5a5a, stop:1 #444444); }"
+            "QWidget#SolvfxColorPanel QToolButton[solvfxToggle=\"true\"]:checked {"
+            "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5e5e5e, stop:1 #4a4a4a); color: @pane-tab-active-text@; }"
+            "QWidget#SolvfxColorPanel QToolButton[solvfxRowButton=\"true\"] {"
+            "  background: transparent; color: @label-text@; border: 1px solid transparent; border-radius: @field-radius@; padding: 0px; }"
+            "QWidget#SolvfxColorPanel QToolButton[solvfxRowButton=\"true\"]:hover { background: @button-hover@; border: 1px solid @field-border@; }"
+            "QWidget#SolvfxColorPanel QToolButton[solvfxRowButton=\"true\"]::menu-indicator { image: none; width: 0px; }"
+            "QWidget#SolvfxColorPanel QLineEdit {"
+            "  background-color: @field-bg@; color: @text@; border: 1px solid @field-border@; border-radius: @field-radius@; padding: 0px @field-pad-x@; }"
+            "QWidget#SolvfxColorPanel QLineEdit:focus { border: 1px solid @focus@; }" ) ) );
+    }
 
     QWidget* left = new QWidget(this);
     QVBoxLayout* leftLayout = new QVBoxLayout(left);
     leftLayout->setContentsMargins(0, 0, 0, 0);
-    leftLayout->setSpacing( TO_DPIY(4) );
+    leftLayout->setSpacing( TO_DPIY(modern ? 8 : 4) );
 
     // --- top bar: swatches, hex, TMI/HSV/RGB, wheel/palette/Dyn
     QWidget* top = new QWidget(left);
@@ -843,11 +874,11 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
     topLayout->setSpacing( TO_DPIX(3) );
 
     _currentSwatch = new QToolButton(top);
-    _currentSwatch->setFixedSize( TO_DPIX(24), TO_DPIY(20) );
+    _currentSwatch->setFixedSize( TO_DPIX(24), ctlH );
     _currentSwatch->setFocusPolicy(Qt::NoFocus);
     _currentSwatch->setToolTip( tr("Current color") );
     _originalSwatch = new QToolButton(top);
-    _originalSwatch->setFixedSize( TO_DPIX(24), TO_DPIY(20) );
+    _originalSwatch->setFixedSize( TO_DPIX(24), ctlH );
     _originalSwatch->setFocusPolicy(Qt::NoFocus);
     _originalSwatch->setToolTip( tr("Color when the panel was opened. Click to go back to it.") );
     QObject::connect( _originalSwatch, SIGNAL(clicked()), this, SLOT(onOriginalSwatchClicked()) );
@@ -857,6 +888,9 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
 
     _hexEdit = new QLineEdit(top);
     _hexEdit->setFixedWidth( TO_DPIX(84) );
+    if (modern) {
+        _hexEdit->setFixedHeight(ctlH);
+    }
     _hexEdit->setToolTip( tr("Hex color (sRGB, like a brand or web color). It is converted to the working "
                              "linear colorspace with your OCIO config. HDR values above 1 are clipped here.") );
     QObject::connect( _hexEdit, SIGNAL(editingFinished()), this, SLOT(onHexEdited()) );
@@ -899,8 +933,8 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
     QWidget* rowsWidget = new QWidget(left);
     QGridLayout* grid = new QGridLayout(rowsWidget);
     grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing( TO_DPIX(4) );
-    grid->setVerticalSpacing( TO_DPIY(3) );
+    grid->setHorizontalSpacing( TO_DPIX(modern ? 6 : 4) );
+    grid->setVerticalSpacing( TO_DPIY(modern ? 4 : 3) );
     const char* names[eRowCount] = { "T", "M", "I", "H", "S", "V", "R", "G", "B", "A" };
     const char* tips[eRowCount] = {
         "Temperature: orange (negative) to blue (positive)",
@@ -918,7 +952,10 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
         row.label->setToolTip( tr(tips[i]) );
         row.label->setFocusPolicy(Qt::NoFocus);
         row.label->setPopupMode(QToolButton::InstantPopup);
-        row.label->setFixedSize( TO_DPIX(30), TO_DPIY(20) );
+        row.label->setFixedSize( TO_DPIX(modern ? 24 : 30), ctlH );
+        if (modern) {
+            row.label->setProperty("solvfxRowButton", true);
+        }
         {
             QMenu* menu = new QMenu(row.label);
             QAction* zero = menu->addAction( tr("Set to 0") );
@@ -930,7 +967,7 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
             row.label->setMenu(menu);
         }
         row.spin = new SpinBox(rowsWidget, SpinBox::eSpinBoxTypeDouble);
-        row.spin->setFixedWidth( TO_DPIX(60) );
+        row.spin->setFixedWidth( TO_DPIX(modern ? 56 : 60) );
         row.spin->setIncrement(0.01);
         row.spin->setProperty("solvfxRow", i);
         QObject::connect( row.spin, SIGNAL(valueChanged(double)), this, SLOT(onRowSpinChanged(double)) );
@@ -938,9 +975,14 @@ SolvfxColorPanel::SolvfxColorPanel(bool withAlpha,
         row.slider->setProperty("solvfxRow", i);
         row.slider->setToolTip( tr(tips[i]) );
         QObject::connect( row.slider, SIGNAL(valueDragged(double)), this, SLOT(onRowSliderDragged(double)) );
-        grid->addWidget(row.label, i, 0);
-        grid->addWidget(row.spin, i, 1);
-        grid->addWidget(row.slider, i, 2);
+        // SOLVFX modern: a small gap between the TMI / HSV / RGB / A groups, like other compositors
+        const int gr = modern ? ( i + (i >= 3 ? 1 : 0) + (i >= 6 ? 1 : 0) + (i >= 9 ? 1 : 0) ) : i;
+        grid->addWidget(row.label, gr, 0);
+        grid->addWidget(row.spin, gr, 1);
+        grid->addWidget(row.slider, gr, 2);
+        if ( modern && ( (i == 3) || (i == 6) || (i == 9) ) ) {
+            grid->setRowMinimumHeight( gr - 1, TO_DPIY(4) );
+        }
     }
     grid->setColumnStretch(2, 1);
     leftLayout->addWidget(rowsWidget);

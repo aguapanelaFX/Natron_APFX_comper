@@ -59,8 +59,17 @@ modernPanelsStyleSheet()
         return QString();
     }
     QTextStream in(&f);
+    QString all = in.readAll();
+    // the rest of the UI (menus, pane tabs, splitters, scrollbars, tables, dialogs)
+    {
+        QFile u( QString::fromUtf8(":/Resources/Stylesheets/solvfx_modern_ui.qss") );
+        if ( u.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+            QTextStream uin(&u);
+            all = uin.readAll() + QLatin1Char('\n') + all;  // panel rules after, so they win inside panels
+        }
+    }
 
-    return applyTokens( in.readAll() ) +
+    return applyTokens(all) +
            QString::fromUtf8("\nNatron--DockablePanel QWidget { font-size: %1pt; }\n"
                              "Natron--DockablePanel QTabBar::tab { font-size: %2pt; }\n").arg(SolvfxTokens::kFontPt).arg(SolvfxTokens::kTabFontPt);
 }

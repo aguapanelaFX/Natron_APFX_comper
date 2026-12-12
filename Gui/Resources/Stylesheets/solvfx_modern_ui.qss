@@ -1,0 +1,112 @@
+/* SOLVFX "modern" UI (everything outside the properties panels).
+ * Appended after mainstyle.qss when Preferences > Appearance > "modern parameter panels" is on.
+ * Same @token@ placeholders as solvfx_modern_panels.qss (Gui/SolvfxThemeTokens.h). Colours stay the SOLVFX ones;
+ * this only balances sizes and adds soft shading for depth. */
+
+/* ---- menu bar and menus */
+QMenuBar {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @bar-top@, stop:1 @bar-bottom@);
+    border-bottom: 1px solid @header-line@;
+    padding: 1px 2px;
+}
+QMenuBar::item {
+    background: transparent;
+    padding: 3px 9px;
+    border-radius: 3px;
+}
+QMenuBar::item:selected {
+    background: @button-hover@;
+}
+QMenu {
+    border: 1px solid @field-border@;
+    padding: 4px 0px;
+}
+QMenu::item {
+    padding: 3px 22px 3px 22px;
+    min-height: 16px;
+}
+QMenu::separator {
+    height: 1px;
+    background: @divider@;
+    margin: 4px 8px;
+}
+
+/* ---- pane tabs (Viewer1, Node Graph, Properties, Progress, ...) */
+Natron--TabBar::tab {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @tab-top@, stop:1 @tab-bottom@);
+    border: 1px solid @field-border@;
+    border-bottom: none;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    min-height: @pane-tab-h@;
+    padding: 0px 10px 0px 12px;
+    margin-right: 2px;
+}
+Natron--TabBar::tab:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #444444, stop:1 #333333);
+}
+Natron--TabBar::tab:selected {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @tab-active-top@, stop:1 @tab-active-bottom@);
+    color: @pane-tab-active-text@;
+}
+
+/* ---- tables, headers, lists everywhere (Progress, Curve Editor list, file browser) */
+QHeaderView::section {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @tab-active-top@, stop:1 @tab-active-bottom@);
+    color: @label-text@;
+    border: none;
+    border-right: 1px solid @field-border@;
+    border-bottom: 1px solid @field-border@;
+    padding: 2px 6px;
+    min-height: @control-h@;
+}
+
+/* ---- splitters between panes: thin, light up on hover */
+QSplitter::handle {
+    background: #1e1e1e;
+}
+QSplitter::handle:hover {
+    background: #555555;
+}
+QSplitter::handle:horizontal { width: 3px; }
+QSplitter::handle:vertical { height: 3px; }
+
+/* ---- thin rounded scrollbars everywhere */
+QScrollBar:vertical { background: transparent; width: 10px; margin: 0px; border: none; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 0px; border: none; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+    background: #4a4a4a;
+    border-radius: 4px;
+    min-height: 24px;
+    min-width: 24px;
+    margin: 2px;
+}
+QScrollBar::handle:hover { background: #5a5a5a; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page,
+QScrollBar::up-arrow, QScrollBar::down-arrow, QScrollBar::left-arrow, QScrollBar::right-arrow {
+    background: none;
+    border: none;
+    width: 0px;
+    height: 0px;
+}
+
+/* ---- text buttons outside the panels (dialogs, Progress, toolbars with text): soft shade */
+QDialog QPushButton {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @button-top@, stop:1 @button-bottom@);
+    border: 1px solid @field-border@;
+    border-radius: @button-radius@;
+    padding: 2px @button-pad-x@;
+    min-height: @control-h@;
+}
+QDialog QPushButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5a5a5a, stop:1 #444444);
+}
+QDialog QPushButton:pressed { background: @button-pressed@; }
+
+/* ---- tooltips */
+QToolTip {
+    background-color: #1b1b1b;
+    color: @text@;
+    border: 1px solid @field-border@;
+    padding: 4px 6px;
+}

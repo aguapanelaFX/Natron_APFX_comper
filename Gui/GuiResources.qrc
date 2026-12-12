@@ -298,6 +298,7 @@
         <file>Resources/Images/zebra_on.png</file>
         <file>Resources/Stylesheets/mainstyle.qss</file>
         <file>Resources/Stylesheets/solvfx_modern_panels.qss</file>
+        <file>Resources/Stylesheets/solvfx_modern_ui.qss</file>
         <file>Resources/Images/rotoNodeIcon.png</file>
         <file>Resources/Images/interp_constant.png</file>
         <file>Resources/Images/interp_linear.png</file>

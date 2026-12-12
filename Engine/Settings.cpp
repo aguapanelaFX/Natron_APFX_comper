@@ -728,7 +728,7 @@ Settings::initializeKnobsAppearance()
     _appearanceTab->addKnob(_systemFontChoice);
 
     _fontSize = AppManager::createKnob<KnobInt>( this, tr("Font size") );
-    _fontSize->setName("solvfxFontSize"); // SOLVFX: new name so the 13 px default reaches existing installs
+    _fontSize->setName("solvfxFontSize2"); // SOLVFX: new name so the 10 pt default (balanced UI) reaches existing installs
     _appearanceTab->addKnob(_fontSize);
 
     _solvfxModernPanels = AppManager::createKnob<KnobBool>( this, tr("Modern parameter panels") );
@@ -1715,7 +1715,7 @@ Settings::setDefaultValues()
 
     // Appearance
     _systemFontChoice->setDefaultValue(0);
-    _fontSize->setDefaultValue(NATRON_FONT_SIZE_13); // SOLVFX: larger panel text
+    _fontSize->setDefaultValue(NATRON_FONT_SIZE_10); // SOLVFX: balanced UI text (controls are 19px)
     //_qssFile
     //_defaultAppearanceVersion
 

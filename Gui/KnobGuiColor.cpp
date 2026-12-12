@@ -24,6 +24,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "KnobGuiColor.h"
+#include "Gui/SolvfxTheme.h"
 
 #include <QConicalGradient>
 
@@ -390,6 +391,15 @@ KnobGuiColor::onColorSelectorButtonClicked()
             bl->addStretch();
             QPushButton* accept = new QPushButton( tr("Accept && close"), bar );
             accept->setFocusPolicy(Qt::NoFocus);
+            if ( SolvfxTheme::modernPanels() ) {
+                bl->setContentsMargins( TO_DPIX(10), TO_DPIY(4), TO_DPIX(10), TO_DPIY(8) );
+                accept->setFixedHeight( TO_DPIY(SolvfxTokens::kBottomButtonH) );
+                accept->setMinimumWidth( TO_DPIX(SolvfxTokens::kBottomButtonW + 30) );
+                accept->setStyleSheet( SolvfxTheme::applyTokens( QString::fromUtf8(
+                    "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @button-top@, stop:1 @button-bottom@);"
+                    " border: 1px solid @field-border@; border-radius: @button-radius@; padding: 0px @button-pad-x@; }"
+                    "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5a5a5a, stop:1 #444444); }" ) ) );
+            }
             QObject::connect( accept, &QPushButton::clicked, window, &QWidget::close );
             bl->addWidget(accept);
             window->layout()->addWidget(bar);
