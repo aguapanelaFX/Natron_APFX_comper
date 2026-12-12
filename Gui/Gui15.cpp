@@ -510,7 +510,10 @@ Gui::openPanelFloating(DockablePanel* panel)
                 }
                 const int hfw = panel->hasHeightForWidth() ? panel->heightForWidth(w) : -1;
                 const int contentH = (hfw > 0) ? hfw : panel->sizeHint().height();
-                h = std::max( contentH + TO_DPIY(6), TO_DPIY(200) );
+                // + the window frame (title bar, border) and the Revert / Cancel / Close bar shown below
+                int extra = TO_DPIY(24) + 2 * TO_DPIY(5) + TO_DPIY(2);                       // SolvfxWindowFrame
+                extra += TO_DPIY(SolvfxTokens::kBottomButtonH) + TO_DPIY(14) + TO_DPIY(1);   // bottom bar
+                h = std::max( contentH + extra + TO_DPIY(6), TO_DPIY(200) );
             } else {
                 h = std::max( hint.height() + TO_DPIY(30), TO_DPIY(200) );
             }
