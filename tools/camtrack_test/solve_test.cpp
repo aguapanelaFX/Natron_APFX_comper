@@ -99,11 +99,15 @@ int main(int argc, char** argv)
         if (p.z() < 1) {
             return false;
         }
-        double qx = fs[t] * p.x() / p.z(), qy = fs[t] * p.y() / p.z();
-        double rn2 = (qx * qx + qy * qy) / (hw * hw);
-        double d = 1 + k1 * rn2;
-        *u = W * 0.5 + qx * d;
-        *v = H * 0.5 + qy * d;
+        // division model: undistorted = distorted / (1 + k1 r_d^2), solved for the distorted point
+        double xu = fs[t] * p.x() / p.z() / hw, yu = fs[t] * p.y() / p.z() / hw, xd = xu, yd = yu;
+        for (int i = 0; i < 50; ++i) {
+            double d = 1 + k1 * (xd * xd + yd * yd);
+            xd = xu * d;
+            yd = yu * d;
+        }
+        *u = W * 0.5 + xd * hw;
+        *v = H * 0.5 + yd * hw;
 
         return *u > 10 && *v > 10 && *u < W - 10 && *v < H - 10;
     };
@@ -224,7 +228,8 @@ int main(int argc, char** argv)
             for (const Track& t : set.tracks) {
                 if (!t.solved) continue;
                 double u, v;
-                if (!projectPoint(kv.second, 0, 0, W, H, t.X, t.Y, t.Z, &u, &v)) continue;
+                SolveResult r0 = r; r0.k1 = r0.k2 = r0.lensCx = r0.lensCy = 0;
+                if (!projectPoint(r0, kv.second, t.X, t.Y, t.Z, &u, &v)) continue;
                 double hp[3];
                 hostPoint(t.X, t.Y, t.Z, hp);
                 V3 pc = Rw.transpose() * (V3(hp[0], hp[1], hp[2]) - V3(pos[0], pos[1], pos[2]));

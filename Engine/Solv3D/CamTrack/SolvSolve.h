@@ -22,8 +22,10 @@
 //  Unknown focal: several focal guesses are tried on the keyframe section, the best
 //  (lowest error) is used for the whole shot.
 //
-// Camera model: x_cam = R (X - C), x right, y down, z forward (image y down);
-// pixel = centre + d(r) * f * (x/z, y/z), d(r) = 1 + k1 r^2 + k2 r^4, r = radius / (width / 2).
+// Camera model: x_cam = R (X - C), x right, y down, z forward (image y down); pinhole at the plate
+// centre. Lens: division model of the lens distortion node (exports 1:1):
+//   undistorted = (distorted - c) / (1 + k1 r^2 + k2 r^4) + c, r = |distorted - c| in units of half the
+//   largest plate side, c = distortion centre offset from the plate centre.
 
 #ifndef SOLVFX_SOLVSOLVE_H
 #define SOLVFX_SOLVSOLVE_H
@@ -64,6 +66,8 @@ struct SolveSettings
     MotionMode motion = eMotionFree;
     LensMode lens = eLensNone;
     double k1 = 0, k2 = 0;      // known lens
+    double lensCx = 0, lensCy = 0; // known lens: distortion centre offset (units of half the largest side, y down)
+    bool solveCenter = false;   // solve the distortion centre too
     double outlierPx = 3;       // markers further than this from their solved point are not used
     double focalSmooth = 1;     // varying focal: smoothness weight
     int minTrackLength = 4;     // shorter tracks are not used by the solver
@@ -83,7 +87,8 @@ struct SolveResult
     bool ok = false;
     std::string message;
     std::map<int, SolvedCamera> cams;   // frame -> camera
-    double k1 = 0, k2 = 0;
+    double k1 = 0, k2 = 0;               // lens (division model, see below)
+    double lensCx = 0, lensCy = 0;       // distortion centre offset (half largest side units, y down)
     double rms = 0;                      // whole solve (pixels)
     int keyA = 0, keyB = 0;
     bool tripod = false;
@@ -104,9 +109,23 @@ bool refineSolve(TrackSet& set, const SolveSettings& s, SolveResult* io, const P
 // errors of every track / frame from the current solve
 void computeErrors(TrackSet& set, SolveResult* r);
 
-// project a world point with a solved camera; false when behind the camera
-bool projectPoint(const SolvedCamera& c, double k1, double k2, int width, int height,
-                  double X, double Y, double Z, double* u, double* v);
+// project a world point with a solved camera (lens applied); false when behind the camera
+bool projectPoint(const SolveResult& r, const SolvedCamera& c, double X, double Y, double Z, double* u, double* v);
+// remove the solved lens from a plate position
+void undistortPoint(const SolveResult& r, double u, double v, double* uu, double* vu);
+
+// lens from straight lines (plumb line, Devernay & Faugeras 2001): every line drawn along a straight
+// edge of the scene must be straight once undistorted. lines: plate points (y down), 3+ per line.
+// k2 is used with 4+ lines, the centre only when asked (6+ lines). Returns false when there is not enough.
+struct LensLinesResult
+{
+    double k1 = 0, k2 = 0, cx = 0, cy = 0;
+    double rmsPx = 0;       // distance of the points to their straight line after undistortion
+    double rmsBefore = 0;   // same with no lens correction
+    std::string message;
+};
+bool lensFromLines(const std::vector<std::vector<std::pair<double, double> > >& lines, int width, int height,
+                   bool useK2, bool solveCenter, LensLinesResult* out);
 
 // host convention: world Y up; camera x right, y up, looking down -Z.
 // position + rotation XYZ in degrees (R = Rz * Ry * Rx)

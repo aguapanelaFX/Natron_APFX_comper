@@ -170,6 +170,7 @@ Solv3DCameraTracker::Solv3DCameraTracker(NodePtr n)
     , _ctrl(false)
     , _alt(false)
     , _saving(false)
+    , _lineOpen(false)
 {
 }
 
@@ -263,6 +264,14 @@ Solv3DCameraTracker::initializeKnobs()
         _k1 = makeParam(this, pg, "lens_k1", "k1", 0., -0.5, 0.5, "Known lens: radial distortion (radius = 1 at the plate edge).");
         _k1.lock()->setAddNewLine(false);
         _k2 = makeParam(this, pg, "lens_k2", "k2", 0., -0.5, 0.5, "Known lens: radial distortion 4th order.");
+        _k2.lock()->setAddNewLine(false);
+        _lensCenter = makeDouble(this, pg, "lens_center", "centre", 2, 0., -0.15, 0.15,
+                                 "Known lens: offset of the distortion centre from the plate centre (units of half the plate width).");
+        _lensCenter.lock()->setAnimationEnabled(false);
+        _lensCenter.lock()->setEvaluateOnChange(false);
+        _solveCenter = makeBool(this, pg, "solve_lens_center", "solve centre", false,
+                                "Lens solve: also find the distortion centre (decentred lenses). Needs many good tracks near the edges.");
+        _solveCenter.lock()->setEvaluateOnChange(false);
     }
     _solveBtn = makeButton(this, pg, "solve", "solve", "Solves the camera (path, focal length, lens) and a 3D point for each track.", false);
     _refineBtn = makeButton(this, pg, "refine_solve", "refine", "Solves again starting from the current solve: use it after deleting "
@@ -314,6 +323,29 @@ Solv3DCameraTracker::initializeKnobs()
     _minLength = makeInt(this, sp, "min_length", "min length", d.minLength, 2, 200,
                          "Automatic tracks shorter than this (frames) are deleted after tracking.");
 
+    // ---------------------------------------------------------------- lens page (straight lines)
+    KnobPagePtr lp = makePage(this, "Lens");
+    {
+        KnobStringPtr hint = makeLabel(this, lp, "lens_lines_hint", "");
+        hint->setDefaultValue("Lens from straight lines: turn on 'draw lines', click points along an edge that is straight in the "
+                              "real world (3 or more per line, far apart, near the plate edges), 'new line' for the next one. "
+                              "2 lines minimum, 6+ is better. Then 'calculate lens'.");
+        _drawLensLines = makeBool(this, lp, "draw_lens_lines", "draw lines", false,
+                                  "On: a click on the plate adds a point to the current line (the tracks are not selected).", false);
+        _drawLensLines.lock()->setEvaluateOnChange(false);
+        _newLensLine = makeButton(this, lp, "new_lens_line", "new line", "Starts the next line.", false);
+        _clearLensLines = makeButton(this, lp, "clear_lens_lines", "clear lines", "Deletes all lines.");
+        _calcLens = makeButton(this, lp, "calculate_lens", "calculate lens", "Finds k1 (k2 with 4+ lines, centre with 6+ lines and "
+                               "'solve centre') so the lines become straight, and sets 'lens distortion' to known with these values.");
+        KnobStringPtr ld = AppManager::createKnob<KnobString>( this, std::string("lens lines") );
+        ld->setName("lens_lines_data");
+        ld->setSecretByDefault(true);
+        ld->setEvaluateOnChange(false);
+        ld->setAnimationEnabled(false);
+        lp->addKnob(ld);
+        _lensLinesData = ld;
+    }
+
     // ---------------------------------------------------------------- refine page
     KnobPagePtr rp = makePage(this, "Refine");
     _solveError = makeParam(this, rp, "solve_error", "solve error", 0., 0., 5., "Average distance (pixels) between the tracks and their "
@@ -352,18 +384,22 @@ Solv3DCameraTracker::initializeKnobs()
     _oVAperture = makeDouble(this, op, "out_vaperture", "vert aperture", 1, 24., 1., 70., "mm");
     _oK1 = makeDouble(this, op, "out_k1", "lens k1", 1, 0., -0.5, 0.5);
     _oK2 = makeDouble(this, op, "out_k2", "lens k2", 1, 0., -0.5, 0.5);
+    _oCenter = makeDouble(this, op, "out_lens_center", "lens centre", 2, 0., -0.15, 0.15);
     {
-        KnobDoublePtr ok[7] = { _oTranslate.lock(), _oRotate.lock(), _oFocal.lock(), _oHAperture.lock(), _oVAperture.lock(), _oK1.lock(), _oK2.lock() };
-        for (int i = 0; i < 7; ++i) {
+        KnobDoublePtr ok[8] = { _oTranslate.lock(), _oRotate.lock(), _oFocal.lock(), _oHAperture.lock(), _oVAperture.lock(), _oK1.lock(), _oK2.lock(),
+                                _oCenter.lock() };
+        for (int i = 0; i < 8; ++i) {
             ok[i]->setEvaluateOnChange(false);
             ok[i]->setAllDimensionsEnabled(false);
         }
     }
     makeDivider(this, op, "export_divider");
     {
-        const char* em[2] = { "camera (linked)", "camera (baked)" };
-        _exportMode = makeChoice(this, op, "export_mode", "export", std::vector<std::string>(em, em + 2), 0,
-                                 "linked: the Camera follows this node (refining updates it). baked: a copy of the animation.", false);
+        const char* em[4] = { "camera (linked)", "camera (baked)", "lens undistort", "lens redistort" };
+        _exportMode = makeChoice(this, op, "export_mode", "export", std::vector<std::string>(em, em + 4), 0,
+                                 "camera linked: the Camera follows this node (refining updates it). baked: a copy of the animation. "
+                                 "lens undistort / redistort: a LensDistortion node with the solved lens (linked), to remove it "
+                                 "from the plate or put it back on renders (its output mode can also make an STMap).", false);
         _exportMode.lock()->setEvaluateOnChange(false);
     }
     _createBtn = makeButton(this, op, "export_create", "create", "Creates the solved Camera next to this node.");
@@ -432,6 +468,7 @@ Solv3DCameraTracker::onKnobsLoaded()
 {
     loadData();
     loadSolve();
+    loadLensLines();
 }
 
 void
@@ -908,6 +945,9 @@ Solv3DCameraTracker::solveSettings() const
     }
     ss.k1 = _k1.lock()->getValue();
     ss.k2 = _k2.lock()->getValue();
+    ss.lensCx = _lensCenter.lock()->getValue(0);
+    ss.lensCy = -_lensCenter.lock()->getValue(1);   // host y up -> solver y down
+    ss.solveCenter = _solveCenter.lock()->getValue();
 
     return ss;
 }
@@ -990,6 +1030,8 @@ Solv3DCameraTracker::writeOutputs()
     _oVAperture.lock()->setValue(fb * h / w);
     _oK1.lock()->setValue(_solve.ok ? _solve.k1 : 0.);
     _oK2.lock()->setValue(_solve.ok ? _solve.k2 : 0.);
+    _oCenter.lock()->setValue(_solve.ok ? _solve.lensCx : 0., ViewSpec::all(), 0);
+    _oCenter.lock()->setValue(_solve.ok ? -_solve.lensCy : 0., ViewSpec::all(), 1);
     if ( !_solve.ok || _solve.cams.empty() ) {
         fo->setValue(35.);
         endChanges();
@@ -1082,6 +1124,11 @@ Solv3DCameraTracker::exportCamera()
 
         return;
     }
+    if (_exportMode.lock()->getValue() >= 2) {
+        exportLens(_exportMode.lock()->getValue() == 2);
+
+        return;
+    }
     NodePtr thisNode = getNode();
     AppInstancePtr app = getApp();
     if (!thisNode || !app) {
@@ -1135,6 +1182,129 @@ Solv3DCameraTracker::exportCamera()
     setStatus(linked ? "camera created (linked: refining updates it)" : "camera created (baked)");
 }
 
+// ---------------------------------------------------------------------------- lens
+
+void
+Solv3DCameraTracker::exportLens(bool undistort)
+{
+    NodePtr thisNode = getNode();
+    AppInstancePtr app = getApp();
+    if (!thisNode || !app) {
+        return;
+    }
+    CreateNodeArgs args( "net.sf.openfx.LensDistortion", thisNode->getGroup() );
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    NodePtr ld = app->createNode(args);
+    if (!ld) {
+        setStatus("could not create a LensDistortion node");
+
+        return;
+    }
+    double pos[2], size[2];
+    thisNode->getPosition(&pos[0], &pos[1]);
+    thisNode->getSize(&size[0], &size[1]);
+    ld->setPosition(pos[0], pos[1] + size[1] * 2.);
+    KnobChoicePtr model = std::dynamic_pointer_cast<KnobChoice>( ld->getKnobByName("model") );
+    if (model) {
+        model->setValue(0);     // the division model the solve uses
+    }
+    KnobChoicePtr dir = std::dynamic_pointer_cast<KnobChoice>( ld->getKnobByName("direction") );
+    if (dir) {
+        dir->setValue(undistort ? 1 : 0);
+    }
+    struct Pair { const char* name; KnobDoublePtr src; int dims; };
+    const Pair pairs[3] = { { "k1", _oK1.lock(), 1 }, { "k2", _oK2.lock(), 1 }, { "center", _oCenter.lock(), 2 } };
+    for (int i = 0; i < 3; ++i) {
+        KnobDoublePtr dst = std::dynamic_pointer_cast<KnobDouble>( ld->getKnobByName(pairs[i].name) );
+        if (!dst) {
+            continue;
+        }
+        for (int d = 0; d < pairs[i].dims; ++d) {
+            dst->slaveTo(d, pairs[i].src, d);
+        }
+    }
+    if ( EffectInstancePtr src = getInput(0) ) {
+        if (undistort) {
+            ld->connectInput(src->getNode(), 0);
+        }
+    }
+    setStatus(undistort ? "LensDistortion (undistort) created" : "LensDistortion (redistort) created");
+}
+
+void
+Solv3DCameraTracker::loadLensLines()
+{
+    _lensLines.clear();
+    std::istringstream in( _lensLinesData.lock()->getValue() );
+    int n = 0;
+    if ( !(in >> n) ) {
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        LensLine l;
+        int np = 0;
+        in >> l.frame >> np;
+        for (int j = 0; j < np; ++j) {
+            double x, y;
+            in >> x >> y;
+            l.pts.push_back( std::make_pair(x, y) );
+        }
+        if (!in) {
+            break;
+        }
+        _lensLines.push_back(l);
+    }
+    _lineOpen = false;
+}
+
+void
+Solv3DCameraTracker::saveLensLines()
+{
+    std::ostringstream o;
+    o.precision(10);
+    o << _lensLines.size() << "\n";
+    for (const LensLine& l : _lensLines) {
+        o << l.frame << " " << l.pts.size();
+        for (const auto& p : l.pts) {
+            o << " " << p.first << " " << p.second;
+        }
+        o << "\n";
+    }
+    _saving = true;
+    _lensLinesData.lock()->setValue( o.str() );
+    _saving = false;
+}
+
+void
+Solv3DCameraTracker::calculateLensFromLines()
+{
+    int w = _set.width, h = _set.height;
+    if ( (w <= 0) || (h <= 0) ) {
+        RectD rod;
+        plateRect(&rod);
+        const RectI roi = rod.toPixelEnclosing(0, 1.);
+        w = roi.width();
+        h = roi.height();
+    }
+    std::vector<std::vector<std::pair<double, double> > > lines;
+    for (const LensLine& l : _lensLines) {
+        lines.push_back(l.pts);
+    }
+    SolvTrack::LensLinesResult r;
+    if ( !SolvTrack::lensFromLines(lines, w, h, true, _solveCenter.lock()->getValue(), &r) ) {
+        setStatus(r.message);
+
+        return;
+    }
+    _k1.lock()->setValue(r.k1);
+    _k2.lock()->setValue(r.k2);
+    _lensCenter.lock()->setValue(r.cx, ViewSpec::all(), 0);
+    _lensCenter.lock()->setValue(-r.cy, ViewSpec::all(), 1);
+    _lensMode.lock()->setValue(2);   // known: the solve uses these values
+    setStatus(r.message + " - lens distortion set to known");
+}
+
 // ---------------------------------------------------------------------------- knobs
 
 bool
@@ -1171,6 +1341,21 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
     } else if ( k == _deleteUnsolvedBtn.lock().get() ) {
         if (!_running) {
             deleteRejected(true);
+        }
+    } else if ( k == _newLensLine.lock().get() ) {
+        _lineOpen = false;
+        setStatus("next click starts a new line");
+    } else if ( k == _clearLensLines.lock().get() ) {
+        _lensLines.clear();
+        _lineOpen = false;
+        saveLensLines();
+        redrawOverlayInteract();
+    } else if ( k == _calcLens.lock().get() ) {
+        calculateLensFromLines();
+    } else if ( k == _lensLinesData.lock().get() ) {
+        if (!_saving) {
+            loadLensLines();
+            redrawOverlayInteract();
         }
     } else if ( k == _createBtn.lock().get() ) {
         exportCamera();
@@ -1221,16 +1406,47 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
     if (display == 0) {
         return;
     }
-    std::lock_guard<std::mutex> g(_setLock);
-    if ( _set.tracks.empty() ) {
-        return;
-    }
     double psx = 1., psy = 1.;
     OverlaySupport* ov = getCurrentViewportForOverlays();
     if (ov) {
         ov->getPixelScale(psx, psy);
     }
     const int frame = (int)std::floor(time + 0.5);
+    // lens lines (cyan) on the frame they were drawn
+    if ( !_lensLines.empty() ) {
+        GLProtectAttrib la(GL_ENABLE_BIT | GL_LINE_BIT | GL_COLOR_BUFFER_BIT | GL_POINT_BIT | GL_CURRENT_BIT);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_LINE_SMOOTH);
+        glLineWidth(1.5f);
+        glPointSize(6.f);
+        for (size_t i = 0; i < _lensLines.size(); ++i) {
+            const LensLine& l = _lensLines[i];
+            if (l.frame != frame) {
+                continue;
+            }
+            const bool open = _lineOpen && (i + 1 == _lensLines.size());
+            glColor4f(0.35f, 0.9f, 0.95f, open ? 1.f : 0.8f);
+            glBegin(GL_LINE_STRIP);
+            for (const auto& p : l.pts) {
+                double x, y;
+                toCanon(p.first, p.second, &x, &y);
+                glVertex2d(x, y);
+            }
+            glEnd();
+            glBegin(GL_POINTS);
+            for (const auto& p : l.pts) {
+                double x, y;
+                toCanon(p.first, p.second, &x, &y);
+                glVertex2d(x, y);
+            }
+            glEnd();
+        }
+    }
+    std::lock_guard<std::mutex> g(_setLock);
+    if ( _set.tracks.empty() ) {
+        return;
+    }
     const int tail = _tail.lock()->getValue();
     const double s = 3.5 * psx;
     const double half = std::max(3, _patternSize.lock()->getValue() / 2);
@@ -1313,7 +1529,7 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
         }
         if (cam && showSolved && t.solved) {
             double u, v;
-            if ( SolvTrack::projectPoint(*cam, _solve.k1, _solve.k2, _solve.width, _solve.height, t.X, t.Y, t.Z, &u, &v) ) {
+            if ( SolvTrack::projectPoint(_solve, *cam, t.X, t.Y, t.Z, &u, &v) ) {
                 double px, py;
                 toCanon(u, v, &px, &py);
                 const double r = 3.5 * psx;
@@ -1340,6 +1556,36 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
         ov->getPixelScale(psx, psy);
     }
     const int frame = (int)std::floor(time + 0.5);
+    if ( _drawLensLines.lock()->getValue() ) {
+        {
+            std::lock_guard<std::mutex> g(_setLock);
+            if (_set.width == 0) {
+                RectD rod;
+                plateRect(&rod);
+                const RectI roi = rod.toPixelEnclosing(0, 1.);
+                _set.width = roi.width();
+                _set.height = roi.height();
+                _set.originX = roi.x1;
+                _set.originY = roi.y2;
+            }
+        }
+        if ( !_lineOpen || _lensLines.empty() || (_lensLines.back().frame != frame) ) {
+            LensLine l;
+            l.frame = frame;
+            _lensLines.push_back(l);
+            _lineOpen = true;
+        }
+        double x, y;
+        fromCanon(pos.x(), pos.y(), &x, &y);
+        _lensLines.back().pts.push_back( std::make_pair(x, y) );
+        saveLensLines();
+        std::stringstream ss;
+        ss << "line " << _lensLines.size() << ": " << _lensLines.back().pts.size() << " points";
+        setStatus( ss.str() );
+        redrawOverlayInteract();
+
+        return true;
+    }
     const double tol = 8. * psx;
     int best = 0;
     bool bestUser = false;

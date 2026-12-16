@@ -95,6 +95,11 @@ private:
     void deleteRejected(bool unsolvedOnly);
     void exportCamera();
     double pxPerMm() const;
+    // lens from straight lines
+    void loadLensLines();
+    void saveLensLines();
+    void calculateLensFromLines();
+    void exportLens(bool undistort);
     // canonical <-> track image coordinates
     void toCanon(double x, double y, double* cx, double* cy) const;
     void fromCanon(double cx, double cy, double* x, double* y) const;
@@ -102,6 +107,13 @@ private:
     // data
     SolvTrack::TrackSet _set;
     SolvTrack::SolveResult _solve;
+    struct LensLine
+    {
+        int frame = 0;
+        std::vector<std::pair<double, double> > pts;   // track image coordinates (y down)
+    };
+    std::vector<LensLine> _lensLines;
+    bool _lineOpen;         // the last lens line still takes points
     mutable std::mutex _setLock;
     std::thread _worker;
     std::atomic<bool> _abort;
@@ -120,7 +132,10 @@ private:
     KnobStringWPtr _status, _info, _data;
     // solve
     KnobChoiceWPtr _motion, _focalMode, _preset, _lensMode;
-    KnobDoubleWPtr _filmBack, _focalMm, _focalTol, _k1, _k2;
+    KnobDoubleWPtr _filmBack, _focalMm, _focalTol, _k1, _k2, _lensCenter;
+    KnobBoolWPtr _solveCenter, _drawLensLines;
+    KnobButtonWPtr _newLensLine, _clearLensLines, _calcLens;
+    KnobStringWPtr _lensLinesData;
     KnobButtonWPtr _solveBtn, _refineBtn, _clearSolveBtn;
     KnobStringWPtr _solveData;
     // refine
@@ -129,7 +144,7 @@ private:
     KnobButtonWPtr _deleteRejectedBtn, _deleteUnsolvedBtn;
     KnobBoolWPtr _showSolved;
     // output
-    KnobDoubleWPtr _oTranslate, _oRotate, _oFocal, _oHAperture, _oVAperture, _oK1, _oK2, _sceneScale;
+    KnobDoubleWPtr _oTranslate, _oRotate, _oFocal, _oHAperture, _oVAperture, _oK1, _oK2, _oCenter, _sceneScale;
     KnobChoiceWPtr _exportMode;
     KnobButtonWPtr _createBtn;
 };

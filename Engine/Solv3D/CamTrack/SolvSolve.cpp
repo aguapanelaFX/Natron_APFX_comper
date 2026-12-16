@@ -11,6 +11,8 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <array>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 
@@ -32,13 +34,21 @@ const bool kDebug = std::getenv("SOLV_DEBUG") != nullptr;
 
 // ---------------------------------------------------------------- cost functions
 
+// lens: division model (the "Nuke" model of the LensDistortion node), radius in units of half
+// the largest plate side, around the distortion centre (offset from the plate centre):
+//   undistorted = (distorted - c) / (1 + k1 r^2 + k2 r^4) + c,   r = |distorted - c|
+// The observation is undistorted (closed form) and compared with the pinhole projection.
 struct ReprojCost
 {
-    ReprojCost(double u, double v, double cx, double cy, double invHw2)
-        : u(u), v(v), cx(cx), cy(cy), invHw2(invHw2) {}
+    ReprojCost(double u, double v, double w, double h)
+    {
+        hwn = std::max(w, h) * 0.5;
+        xn0 = (u - w * 0.5) / hwn;
+        yn0 = (v - h * 0.5) / hwn;
+    }
 
     template <typename T>
-    bool operator()(const T* aa, const T* C, const T* f, const T* k, const T* X, T* r) const
+    bool operator()(const T* aa, const T* C, const T* f, const T* k1, const T* k2, const T* ctr, const T* X, T* r) const
     {
         T p[3] = { X[0] - C[0], X[1] - C[1], X[2] - C[2] };
         T xc[3];
@@ -47,17 +57,19 @@ struct ReprojCost
         if (z < T(1e-9)) {
             z = T(1e-9);
         }
-        T qx = f[0] * xc[0] / z;
-        T qy = f[0] * xc[1] / z;
-        T rn2 = (qx * qx + qy * qy) * T(invHw2);
-        T d = T(1) + k[0] * rn2 + k[1] * rn2 * rn2;
-        r[0] = T(cx) + qx * d - T(u);
-        r[1] = T(cy) + qy * d - T(v);
+        T x = T(xn0) - ctr[0], y = T(yn0) - ctr[1];
+        T r2 = x * x + y * y;
+        T d = T(1) + k1[0] * r2 + k2[0] * r2 * r2;
+        T qxo = (x / d + ctr[0]) * T(hwn);
+        T qyo = (y / d + ctr[1]) * T(hwn);
+        // back to plate pixels (first order): the error is weighted like on the plate
+        r[0] = (f[0] * xc[0] / z - qxo) * d;
+        r[1] = (f[0] * xc[1] / z - qyo) * d;
 
         return true;
     }
 
-    double u, v, cx, cy, invHw2;
+    double xn0, yn0, hwn;
 };
 
 // approximate focal: stay near f0 within tol
@@ -156,6 +168,41 @@ Mat3 orthonormal(const Mat3& M)
     return R;
 }
 
+// distorted pixel -> undistorted offset from the plate centre (pixels)
+void undistortPx(double u, double v, int W, int H, double k1, double k2, double ccx, double ccy, double* qx, double* qy)
+{
+    const double hwn = std::max(W, H) * 0.5;
+    const double x = (u - W * 0.5) / hwn - ccx, y = (v - H * 0.5) / hwn - ccy;
+    const double r2 = x * x + y * y;
+    double d = 1 + k1 * r2 + k2 * r2 * r2;
+    if (std::fabs(d) < 1e-6) {
+        d = 1e-6;
+    }
+    *qx = (x / d + ccx) * hwn;
+    *qy = (y / d + ccy) * hwn;
+}
+
+// undistorted offset from the plate centre -> distorted pixel (fixed point iteration)
+void distortPx(double qx, double qy, int W, int H, double k1, double k2, double ccx, double ccy, double* u, double* v)
+{
+    const double hwn = std::max(W, H) * 0.5;
+    const double xu = qx / hwn - ccx, yu = qy / hwn - ccy;
+    double xd = xu, yd = yu;
+    for (int i = 0; i < 40; ++i) {
+        const double r2 = xd * xd + yd * yd;
+        const double d = 1 + k1 * r2 + k2 * r2 * r2;
+        const double nx = xu * d, ny = yu * d;
+        const double ch = std::fabs(nx - xd) + std::fabs(ny - yd);
+        xd = nx;
+        yd = ny;
+        if (ch < 1e-12) {
+            break;
+        }
+    }
+    *u = W * 0.5 + (xd + ccx) * hwn;
+    *v = H * 0.5 + (yd + ccy) * hwn;
+}
+
 struct Obs
 {
     int track;      // index in the solver's track list
@@ -176,8 +223,10 @@ public:
         cy = h * 0.5;
         const double hw = std::max(1.0, w * 0.5);
         invHw2 = 1.0 / (hw * hw);
-        k[0] = (s.lens == eLensKnown) ? s.k1 : 0.0;
-        k[1] = (s.lens == eLensKnown) ? s.k2 : 0.0;
+        k1b[0] = (s.lens == eLensKnown) ? s.k1 : 0.0;
+        k2b[0] = (s.lens == eLensKnown) ? s.k2 : 0.0;
+        ctr[0] = (s.lens == eLensKnown) ? s.lensCx : 0.0;
+        ctr[1] = (s.lens == eLensKnown) ? s.lensCy : 0.0;
         for (size_t i = 0; i < set.tracks.size(); ++i) {
             const Track& t = set.tracks[i];
             if (!t.enabled || t.weight <= 0) {
@@ -228,7 +277,7 @@ public:
     std::vector<char> hasPt;
     std::map<int, SolvedCamera> cams;
     double fShared = 1000;
-    double k[2] = { 0, 0 };
+    double k1b[1] = { 0 }, k2b[1] = { 0 }, ctr[2] = { 0, 0 };
     bool tripod = false;
     int keyA = 0, keyB = 0;
     double keyDist = 1;
@@ -263,21 +312,10 @@ public:
     // undistorted offset from the centre (pixels)
     Vec2 undist(double u, double v) const
     {
-        Vec2 qd(u - cx, v - cy);
-        if ( (k[0] == 0) && (k[1] == 0) ) {
-            return qd;
-        }
-        Vec2 q = qd;
-        for (int i = 0; i < 12; ++i) {
-            double rn2 = q.squaredNorm() * invHw2;
-            double d = 1 + k[0] * rn2 + k[1] * rn2 * rn2;
-            if (d <= 0.05) {
-                break;
-            }
-            q = qd / d;
-        }
+        double qx, qy;
+        undistortPx(u, v, w, h, k1b[0], k2b[0], ctr[0], ctr[1], &qx, &qy);
 
-        return q;
+        return Vec2(qx, qy);
     }
 
     Vec3 ray(const Obs& o, double f) const
@@ -293,11 +331,7 @@ public:
         if (p.z() <= 1e-9) {
             return false;
         }
-        double qx = f * p.x() / p.z(), qy = f * p.y() / p.z();
-        double rn2 = (qx * qx + qy * qy) * invHw2;
-        double d = 1 + k[0] * rn2 + k[1] * rn2 * rn2;
-        *u = cx + qx * d;
-        *v = cy + qy * d;
+        distortPx(f * p.x() / p.z(), f * p.y() / p.z(), w, h, k1b[0], k2b[0], ctr[0], ctr[1], u, v);
 
         return true;
     }
@@ -580,6 +614,7 @@ public:
     {
         bool freeFocal = false;
         bool freeLens = false;
+        bool freeK2 = false;
         int iterations = 30;
         bool poseOnlyFrame = false;
         int frame = 0;
@@ -646,9 +681,9 @@ public:
             SolvedCamera& c = cams[o.frame];
             double* fb = &focalOf(o.frame);
             fBlocks.insert(fb);
-            pb.AddResidualBlock(new ceres::AutoDiffCostFunction<ReprojCost, 2, 3, 3, 1, 2, 3>(
-                                    new ReprojCost(o.u, o.v, cx, cy, invHw2) ),
-                                new ceres::CauchyLoss(1.5), c.aa, c.C, fb, k, pts[o.track].data());
+            pb.AddResidualBlock(new ceres::AutoDiffCostFunction<ReprojCost, 2, 3, 3, 1, 1, 1, 2, 3>(
+                                    new ReprojCost(o.u, o.v, w, h) ),
+                                new ceres::CauchyLoss(1.5), c.aa, c.C, fb, k1b, k2b, ctr, pts[o.track].data());
             ++nRes;
         }
         if (nRes == 0) {
@@ -669,7 +704,9 @@ public:
                     pb.SetParameterBlockConstant(fb);
                 }
             }
-            pb.SetParameterBlockConstant(k);
+            pb.SetParameterBlockConstant(k1b);
+            pb.SetParameterBlockConstant(k2b);
+            pb.SetParameterBlockConstant(ctr);
             if (tripod) {
                 pb.SetParameterBlockConstant(cams[bo.frame].C);
             }
@@ -698,13 +735,26 @@ public:
                                 cams[keyA].C, cams[keyB].C);
         }
         addFocalTerms(pb, fBlocks, bo.freeFocal);
-        if ( !bo.freeLens || (s.lens != eLensSolve) ) {
-            pb.SetParameterBlockConstant(k);
+        const bool lensFree = bo.freeLens && (s.lens == eLensSolve);
+        if (lensFree) {
+            pb.SetParameterLowerBound(k1b, 0, -0.8);
+            pb.SetParameterUpperBound(k1b, 0, 0.8);
         } else {
-            pb.SetParameterLowerBound(k, 0, -0.8);
-            pb.SetParameterUpperBound(k, 0, 0.8);
-            pb.SetParameterLowerBound(k, 1, -0.8);
-            pb.SetParameterUpperBound(k, 1, 0.8);
+            pb.SetParameterBlockConstant(k1b);
+        }
+        if (lensFree && bo.freeK2) {
+            pb.SetParameterLowerBound(k2b, 0, -0.8);
+            pb.SetParameterUpperBound(k2b, 0, 0.8);
+        } else {
+            pb.SetParameterBlockConstant(k2b);
+        }
+        if (lensFree && s.solveCenter) {
+            for (int j = 0; j < 2; ++j) {
+                pb.SetParameterLowerBound(ctr, j, -0.15);
+                pb.SetParameterUpperBound(ctr, j, 0.15);
+            }
+        } else {
+            pb.SetParameterBlockConstant(ctr);
         }
         solveProblem(pb, bo.iterations);
     }
@@ -1106,16 +1156,41 @@ public:
 
     double finish(bool full)
     {
-        for (int pass = 0; pass < (full ? 3 : 1); ++pass) {
+        auto pass = [&](bool freeLens, bool freeK2, int iters, double thr) {
             BAOptions bo;
             bo.freeFocal = cams.size() >= 6;
-            bo.freeLens = full && pass > 0;
-            bo.iterations = full ? 60 : 25;
+            bo.freeLens = freeLens;
+            bo.freeK2 = freeK2;
+            bo.iterations = iters;
             bundle(bo);
-            rejectOutliers(s.outlierPx);
+            rejectOutliers(thr);
             for (auto& kv : cams) {
                 triangulateNew(kv.first, 1.0);
             }
+        };
+        if (!full) {
+            pass(false, false, 25, s.outlierPx);
+
+            return rms();
+        }
+        pass(false, false, 60, s.outlierPx);
+        if (s.lens != eLensSolve) {
+            pass(false, false, 60, s.outlierPx);
+
+            return rms();
+        }
+        // lens: k1 first; k2 only when it really improves the fit (no overfitting)
+        pass(true, false, 60, s.outlierPx);
+        const double e1 = rms();
+        const double k1Keep = k1b[0], cKeep[2] = { ctr[0], ctr[1] };
+        pass(true, true, 60, s.outlierPx);
+        const double e2 = rms();
+        if (e2 > e1 * 0.97) {
+            k1b[0] = k1Keep;
+            k2b[0] = 0;
+            ctr[0] = cKeep[0];
+            ctr[1] = cKeep[1];
+            pass(true, false, 40, s.outlierPx);
         }
 
         return rms();
@@ -1237,8 +1312,10 @@ public:
             c.f = focalOf(kv.first);
             r->cams[kv.first] = c;
         }
-        r->k1 = k[0];
-        r->k2 = k[1];
+        r->k1 = k1b[0];
+        r->k2 = k2b[0];
+        r->lensCx = ctr[0];
+        r->lensCy = ctr[1];
         r->keyA = keyA;
         r->keyB = keyB;
         r->tripod = tripod;
@@ -1267,8 +1344,10 @@ public:
     void loadFrom(const SolveResult& r)
     {
         cams = r.cams;
-        k[0] = r.k1;
-        k[1] = r.k2;
+        k1b[0] = r.k1;
+        k2b[0] = r.k2;
+        ctr[0] = r.lensCx;
+        ctr[1] = r.lensCy;
         keyA = r.keyA;
         keyB = r.keyB;
         tripod = r.tripod;
@@ -1296,8 +1375,7 @@ public:
 // ================================================================ public
 
 bool
-projectPoint(const SolvedCamera& c, double k1, double k2, int width, int height,
-             double X, double Y, double Z, double* u, double* v)
+projectPoint(const SolveResult& r, const SolvedCamera& c, double X, double Y, double Z, double* u, double* v)
 {
     double p[3] = { X - c.C[0], Y - c.C[1], Z - c.C[2] };
     double xc[3];
@@ -1305,14 +1383,18 @@ projectPoint(const SolvedCamera& c, double k1, double k2, int width, int height,
     if (xc[2] <= 1e-9) {
         return false;
     }
-    const double hw = std::max(1.0, width * 0.5);
-    double qx = c.f * xc[0] / xc[2], qy = c.f * xc[1] / xc[2];
-    double rn2 = (qx * qx + qy * qy) / (hw * hw);
-    double d = 1 + k1 * rn2 + k2 * rn2 * rn2;
-    *u = width * 0.5 + qx * d;
-    *v = height * 0.5 + qy * d;
+    distortPx(c.f * xc[0] / xc[2], c.f * xc[1] / xc[2], r.width, r.height, r.k1, r.k2, r.lensCx, r.lensCy, u, v);
 
     return true;
+}
+
+void
+undistortPoint(const SolveResult& r, double u, double v, double* uu, double* vu)
+{
+    double qx, qy;
+    undistortPx(u, v, r.width, r.height, r.k1, r.k2, r.lensCx, r.lensCy, &qx, &qy);
+    *uu = r.width * 0.5 + qx;
+    *vu = r.height * 0.5 + qy;
 }
 
 void
@@ -1359,7 +1441,7 @@ computeErrors(TrackSet& set, SolveResult* r)
             }
             double u, v;
             double e2;
-            if ( projectPoint(it->second, r->k1, r->k2, r->width, r->height, t.X, t.Y, t.Z, &u, &v) ) {
+            if ( projectPoint(*r, it->second, t.X, t.Y, t.Z, &u, &v) ) {
                 e2 = (u - m.second.x) * (u - m.second.x) + (v - m.second.y) * (v - m.second.y);
             } else {
                 e2 = 1e4;
@@ -1534,8 +1616,10 @@ refineSolve(TrackSet& set, const SolveSettings& s, SolveResult* io, const Progre
     rc.progress = progress;
     rc.loadFrom(*io);
     if ( (s.lens == eLensKnown) ) {
-        rc.k[0] = s.k1;
-        rc.k[1] = s.k2;
+        rc.k1b[0] = s.k1;
+        rc.k2b[0] = s.k2;
+        rc.ctr[0] = s.lensCx;
+        rc.ctr[1] = s.lensCy;
     }
     if ( (s.focalMode == eFocalKnown) && (s.focalPx > 0) ) {
         rc.fShared = s.focalPx;
@@ -1565,6 +1649,155 @@ refineSolve(TrackSet& set, const SolveSettings& s, SolveResult* io, const Progre
     return true;
 }
 
+// ================================================================ lens from lines
+
+namespace {
+
+struct LineCost
+{
+    LineCost(double u, double v, double w, double h)
+    {
+        hwn = std::max(w, h) * 0.5;
+        xn0 = (u - w * 0.5) / hwn;
+        yn0 = (v - h * 0.5) / hwn;
+    }
+
+    // line: x cos(t) + y sin(t) = rho, in undistorted normalised coordinates
+    template <typename T>
+    bool operator()(const T* k1, const T* k2, const T* ctr, const T* line, T* r) const
+    {
+        T x = T(xn0) - ctr[0], y = T(yn0) - ctr[1];
+        T r2 = x * x + y * y;
+        T d = T(1) + k1[0] * r2 + k2[0] * r2 * r2;
+        T xu = x / d + ctr[0], yu = y / d + ctr[1];
+        r[0] = (xu * ceres::cos(line[0]) + yu * ceres::sin(line[0]) - line[1]) * T(hwn) * d;
+
+        return true;
+    }
+
+    double xn0, yn0, hwn;
+};
+
+} // anonymous namespace
+
+bool
+lensFromLines(const std::vector<std::vector<std::pair<double, double> > >& linesIn, int width, int height,
+              bool useK2, bool solveCenter, LensLinesResult* out)
+{
+    *out = LensLinesResult();
+    std::vector<std::vector<std::pair<double, double> > > lines;
+    int nPts = 0;
+    for (const auto& l : linesIn) {
+        if (l.size() >= 3) {
+            lines.push_back(l);
+            nPts += (int)l.size();
+        }
+    }
+    if (lines.size() < 2) {
+        out->message = "draw at least 2 lines of 3 or more points along straight edges";
+
+        return false;
+    }
+    useK2 = useK2 && lines.size() >= 4 && nPts >= 20;
+    solveCenter = solveCenter && lines.size() >= 6;
+    const double hwn = std::max(width, height) * 0.5;
+    double k1[1] = { 0 }, k2[1] = { 0 }, ctr[2] = { 0, 0 };
+    std::vector<std::array<double, 2> > lp( lines.size() );
+    // initial lines: through the first and last points
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const auto& a = lines[i].front();
+        const auto& b = lines[i].back();
+        const double ax = (a.first - width * 0.5) / hwn, ay = (a.second - height * 0.5) / hwn;
+        const double bx = (b.first - width * 0.5) / hwn, by = (b.second - height * 0.5) / hwn;
+        const double t = std::atan2(bx - ax, -(by - ay));   // normal of the segment
+        lp[i][0] = t;
+        lp[i][1] = ax * std::cos(t) + ay * std::sin(t);
+    }
+    auto measure = [&]() {
+        double se = 0;
+        int n = 0;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            for (const auto& p : lines[i]) {
+                LineCost c(p.first, p.second, width, height);
+                double r;
+                c(k1, k2, ctr, lp[i].data(), &r);
+                se += r * r;
+                ++n;
+            }
+        }
+
+        return n ? std::sqrt(se / n) : 0.0;
+    };
+    auto solveStage = [&](bool lens, bool k2Free, bool cFree) {
+        ceres::Problem pb;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            for (const auto& p : lines[i]) {
+                pb.AddResidualBlock(new ceres::AutoDiffCostFunction<LineCost, 1, 1, 1, 2, 2>( new LineCost(p.first, p.second, width, height) ),
+                                    new ceres::HuberLoss(2.0), k1, k2, ctr, lp[i].data() );
+            }
+        }
+        if (!lens) {
+            pb.SetParameterBlockConstant(k1);
+        } else {
+            pb.SetParameterLowerBound(k1, 0, -0.8);
+            pb.SetParameterUpperBound(k1, 0, 0.8);
+        }
+        if (!k2Free) {
+            pb.SetParameterBlockConstant(k2);
+        } else {
+            pb.SetParameterLowerBound(k2, 0, -0.8);
+            pb.SetParameterUpperBound(k2, 0, 0.8);
+        }
+        if (!cFree) {
+            pb.SetParameterBlockConstant(ctr);
+        } else {
+            for (int j = 0; j < 2; ++j) {
+                pb.SetParameterLowerBound(ctr, j, -0.15);
+                pb.SetParameterUpperBound(ctr, j, 0.15);
+            }
+        }
+        ceres::Solver::Options o;
+        o.max_num_iterations = 100;
+        o.linear_solver_type = ceres::DENSE_QR;
+        o.logging_type = ceres::SILENT;
+        ceres::Solver::Summary sum;
+        ceres::Solve(o, &pb, &sum);
+    };
+    solveStage(false, false, false);     // best straight lines with no correction
+    out->rmsBefore = measure();
+    solveStage(true, false, false);
+    if (useK2) {
+        // k2 only when it clearly straightens the lines more (no overfitting)
+        const double e1 = measure(), k1Keep = k1[0];
+        solveStage(true, true, false);
+        if (measure() > e1 * 0.95) {
+            k1[0] = k1Keep;
+            k2[0] = 0;
+            useK2 = false;
+            solveStage(true, false, false);
+        }
+    }
+    if (solveCenter) {
+        solveStage(true, useK2, true);
+    }
+    out->k1 = k1[0];
+    out->k2 = k2[0];
+    out->cx = ctr[0];
+    out->cy = ctr[1];
+    out->rmsPx = measure();
+    std::ostringstream ss;
+    ss.precision(4);
+    ss << std::fixed << "lens from " << lines.size() << " lines: k1 " << out->k1;
+    if (useK2) {
+        ss << ", k2 " << out->k2;
+    }
+    ss.precision(2);
+    ss << ", straightness " << out->rmsBefore << " -> " << out->rmsPx << " px";
+    out->message = ss.str();
+
+    return true;
+}
+
 // ================================================================ result text
 
 std::string
@@ -1572,7 +1805,7 @@ SolveResult::serialize() const
 {
     std::ostringstream o;
     o.precision(12);
-    o << "SOLVSOLVE 1 " << (ok ? 1 : 0) << " " << width << " " << height << " " << k1 << " " << k2 << " " << rms << " "
+    o << "SOLVSOLVE 2 " << (ok ? 1 : 0) << " " << width << " " << height << " " << k1 << " " << k2 << " " << lensCx << " " << lensCy << " " << rms << " "
       << keyA << " " << keyB << " " << (tripod ? 1 : 0) << " " << nPoints << " " << cams.size() << "\n";
     for (const auto& kv : cams) {
         const SolvedCamera& c = kv.second;
@@ -1594,8 +1827,12 @@ SolveResult::deserialize(const std::string& s)
     std::string magic;
     int ver = 0, okI = 0, tri = 0;
     size_t n = 0;
-    in >> magic >> ver >> okI >> width >> height >> k1 >> k2 >> rms >> keyA >> keyB >> tri >> nPoints >> n;
-    if ( !in || (magic != "SOLVSOLVE") || (ver != 1) ) {
+    in >> magic >> ver >> okI >> width >> height >> k1 >> k2;
+    if (ver >= 2) {
+        in >> lensCx >> lensCy;
+    }
+    in >> rms >> keyA >> keyB >> tri >> nPoints >> n;
+    if ( !in || (magic != "SOLVSOLVE") || (ver < 1) || (ver > 2) ) {
         *this = SolveResult();
 
         return false;
