@@ -23,6 +23,7 @@
 
 #include "Engine/Solv3D/Solv3DNodes.h"
 #include "Engine/Solv3D/CamTrack/SolvTrack2D.h"
+#include "Engine/Solv3D/CamTrack/SolvSolve.h"
 
 #define PLUGINID_SOLV3D_CAMERATRACKER "com.aguapanelafx.solv3d.CameraTracker"
 
@@ -66,7 +67,9 @@ private:
     {
         eJobAuto = 0,
         eJobUserForward,
-        eJobUserBackward
+        eJobUserBackward,
+        eJobSolve,
+        eJobRefine
     };
 
     SolvTrack::TrackSettings readSettings() const;
@@ -82,12 +85,23 @@ private:
     void deleteSelected();
     void clearTracks();
     void addUserTrack(double canonX, double canonY, int frame);
+    // solve
+    SolvTrack::SolveSettings solveSettings() const;
+    void onSolveDone(SolvTrack::TrackSet tracks, SolvTrack::SolveResult result, QString message);
+    void loadSolve();
+    void saveSolve();
+    void clearSolve();
+    void writeOutputs();
+    void deleteRejected(bool unsolvedOnly);
+    void exportCamera();
+    double pxPerMm() const;
     // canonical <-> track image coordinates
     void toCanon(double x, double y, double* cx, double* cy) const;
     void fromCanon(double cx, double cy, double* x, double* y) const;
 
     // data
     SolvTrack::TrackSet _set;
+    SolvTrack::SolveResult _solve;
     mutable std::mutex _setLock;
     std::thread _worker;
     std::atomic<bool> _abort;
@@ -104,6 +118,20 @@ private:
     KnobDoubleWPtr _detThreshold, _minSeparation, _trackThreshold, _rekeyThreshold, _fbThreshold;
     KnobBoolWPtr _affine, _gain;
     KnobStringWPtr _status, _info, _data;
+    // solve
+    KnobChoiceWPtr _motion, _focalMode, _preset, _lensMode;
+    KnobDoubleWPtr _filmBack, _focalMm, _focalTol, _k1, _k2;
+    KnobButtonWPtr _solveBtn, _refineBtn, _clearSolveBtn;
+    KnobStringWPtr _solveData;
+    // refine
+    KnobDoubleWPtr _solveError, _maxTrackError, _errorCurve, _countCurve;
+    KnobIntWPtr _refineMinLength;
+    KnobButtonWPtr _deleteRejectedBtn, _deleteUnsolvedBtn;
+    KnobBoolWPtr _showSolved;
+    // output
+    KnobDoubleWPtr _oTranslate, _oRotate, _oFocal, _oHAperture, _oVAperture, _oK1, _oK2, _sceneScale;
+    KnobChoiceWPtr _exportMode;
+    KnobButtonWPtr _createBtn;
 };
 
 NATRON_NAMESPACE_EXIT

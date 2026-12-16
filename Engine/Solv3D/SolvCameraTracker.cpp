@@ -23,6 +23,7 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
@@ -234,6 +235,40 @@ Solv3DCameraTracker::initializeKnobs()
                            "forward from the current frame.", false);
     _deleteTrack = makeButton(this, pg, "delete_track", "delete track", "Deletes the selected track (or press Delete in the viewer).");
 
+    // ---------------------------------------------------------------- solve
+    makeDivider(this, pg, "solve_divider");
+    {
+        const char* mo[2] = { "free move", "rotation only (tripod)" };
+        _motion = makeChoice(this, pg, "camera_motion", "camera motion", std::vector<std::string>(mo, mo + 2), 0,
+                             "free move: the camera travels (dolly, crane, handheld). rotation only: the camera only pans / tilts "
+                             "on a tripod (no parallax). A free solve with almost no parallax switches to rotation only by itself.");
+        _motion.lock()->setEvaluateOnChange(false);
+        _preset = makePresetChoice(this, pg);
+        _filmBack = makeParam(this, pg, "haperture", "film back width", 36., 1., 70.,
+                              "Horizontal film back (mm) of the camera / recording mode. Only turns the focal length into mm: "
+                              "the solve itself does not need it.");
+        const char* fm[4] = { "unknown", "unknown zoom", "approximate", "known" };
+        _focalMode = makeChoice(this, pg, "focal_mode", "focal length", std::vector<std::string>(fm, fm + 4), 0,
+                                "unknown: one focal length, found by the solve (default, no camera info needed). unknown zoom: the "
+                                "focal changes during the shot. approximate: stays near 'focal' within 'tolerance'. known: locked.", false);
+        _focalMode.lock()->setEvaluateOnChange(false);
+        _focalMm = makeParam(this, pg, "focal_guess", "", 35., 5., 200., "Focal length (mm) for approximate / known.");
+        _focalMm.lock()->setAddNewLine(false);
+        _focalTol = makeParam(this, pg, "focal_tolerance", "tolerance", 5., 0.5, 50., "Approximate: how far (mm) the solve may move.");
+        const char* lm[3] = { "none", "solve", "known" };
+        _lensMode = makeChoice(this, pg, "lens_mode", "lens distortion", std::vector<std::string>(lm, lm + 3), 1,
+                               "solve (default): the radial lens distortion is found with the camera. none: a perfect lens. "
+                               "known: use k1 / k2.", false);
+        _lensMode.lock()->setEvaluateOnChange(false);
+        _k1 = makeParam(this, pg, "lens_k1", "k1", 0., -0.5, 0.5, "Known lens: radial distortion (radius = 1 at the plate edge).");
+        _k1.lock()->setAddNewLine(false);
+        _k2 = makeParam(this, pg, "lens_k2", "k2", 0., -0.5, 0.5, "Known lens: radial distortion 4th order.");
+    }
+    _solveBtn = makeButton(this, pg, "solve", "solve", "Solves the camera (path, focal length, lens) and a 3D point for each track.", false);
+    _refineBtn = makeButton(this, pg, "refine_solve", "refine", "Solves again starting from the current solve: use it after deleting "
+                            "bad tracks or adding user tracks.", false);
+    _clearSolveBtn = makeButton(this, pg, "clear_solve", "clear solve", "Forgets the solve (tracks are kept).");
+
     makeDivider(this, pg, "display_divider");
     {
         const char* dm[3] = { "off", "points", "points and tails" };
@@ -279,7 +314,70 @@ Solv3DCameraTracker::initializeKnobs()
     _minLength = makeInt(this, sp, "min_length", "min length", d.minLength, 2, 200,
                          "Automatic tracks shorter than this (frames) are deleted after tracking.");
 
+    // ---------------------------------------------------------------- refine page
+    KnobPagePtr rp = makePage(this, "Refine");
+    _solveError = makeParam(this, rp, "solve_error", "solve error", 0., 0., 5., "Average distance (pixels) between the tracks and their "
+                            "solved 3D points. Under 1 px is a good solve, under 0.5 px very good.");
+    _solveError.lock()->setAllDimensionsEnabled(false);
+    _maxTrackError = makeParam(this, rp, "max_track_error", "max track error", 2., 0.1, 10.,
+                               "Tracks with a bigger error (pixels) are rejected: red in the viewer (yellow above half of it, green "
+                               "below).");
+    addOverlaySlaveParam( _maxTrackError.lock() );
+    _refineMinLength = makeInt(this, rp, "refine_min_length", "min length", 10, 2, 200,
+                               "Automatic tracks shorter than this (frames) are rejected too.");
+    _deleteRejectedBtn = makeButton(this, rp, "delete_rejected", "delete rejected", "Deletes the automatic tracks over 'max track error' or "
+                                    "shorter than 'min length', and the ones without a 3D point. Then press refine.", false);
+    _deleteUnsolvedBtn = makeButton(this, rp, "delete_unsolved", "delete unsolved", "Deletes the automatic tracks without a 3D point.");
+    _showSolved = makeBool(this, rp, "show_solved", "show solved points", true,
+                           "Draws each solved 3D point on the plate (circle) next to its track (cross): the closer, the better.");
+    _showSolved.lock()->setEvaluateOnChange(false);
+    addOverlaySlaveParam( _showSolved.lock() );
+    makeDivider(this, rp, "curves_divider");
+    _errorCurve = makeParam(this, rp, "error_per_frame", "error per frame", 0., 0., 5.,
+                            "Solve error of every frame (pixels): open the curve editor to find the bad parts of the shot.");
+    _errorCurve.lock()->setAllDimensionsEnabled(false);
+    _countCurve = makeParam(this, rp, "tracks_per_frame", "tracks per frame", 0., 0., 300.,
+                            "Solved tracks on every frame (curve editor). Under ~20 the camera gets unstable.");
+    _countCurve.lock()->setAllDimensionsEnabled(false);
+
+    // ---------------------------------------------------------------- output page
+    KnobPagePtr op = makePage(this, "Output");
+    _sceneScale = makeParam(this, op, "scene_scale", "scene scale", 1., 0.01, 100.,
+                            "Multiplies the whole solved scene (camera path and points). The solve puts the middle of the points 5 m "
+                            "(500 units) from the camera.");
+    _oTranslate = makeDouble(this, op, "out_translate", "translate", 3, 0., -1000., 1000.);
+    _oRotate = makeDouble(this, op, "out_rotate", "rotate", 3, 0., -180., 180., "Degrees, rotation order XYZ.");
+    _oFocal = makeDouble(this, op, "out_focal", "focal length", 1, 35., 5., 200., "mm");
+    _oHAperture = makeDouble(this, op, "out_haperture", "horiz aperture", 1, 36., 1., 70., "mm");
+    _oVAperture = makeDouble(this, op, "out_vaperture", "vert aperture", 1, 24., 1., 70., "mm");
+    _oK1 = makeDouble(this, op, "out_k1", "lens k1", 1, 0., -0.5, 0.5);
+    _oK2 = makeDouble(this, op, "out_k2", "lens k2", 1, 0., -0.5, 0.5);
+    {
+        KnobDoublePtr ok[7] = { _oTranslate.lock(), _oRotate.lock(), _oFocal.lock(), _oHAperture.lock(), _oVAperture.lock(), _oK1.lock(), _oK2.lock() };
+        for (int i = 0; i < 7; ++i) {
+            ok[i]->setEvaluateOnChange(false);
+            ok[i]->setAllDimensionsEnabled(false);
+        }
+    }
+    makeDivider(this, op, "export_divider");
+    {
+        const char* em[2] = { "camera (linked)", "camera (baked)" };
+        _exportMode = makeChoice(this, op, "export_mode", "export", std::vector<std::string>(em, em + 2), 0,
+                                 "linked: the Camera follows this node (refining updates it). baked: a copy of the animation.", false);
+        _exportMode.lock()->setEvaluateOnChange(false);
+    }
+    _createBtn = makeButton(this, op, "export_create", "create", "Creates the solved Camera next to this node.");
+
     // ---------------------------------------------------------------- data (hidden)
+    {
+        KnobStringPtr sd = AppManager::createKnob<KnobString>( this, std::string("solve data") );
+        sd->setName("solve_data");
+        sd->setSecretByDefault(true);
+        sd->setEvaluateOnChange(false);
+        sd->setAnimationEnabled(false);
+        op->addKnob(sd);
+        _solveData = sd;
+    }
     KnobStringPtr data = AppManager::createKnob<KnobString>( this, std::string("track data") );
     data->setName("track_data");
     data->setSecretByDefault(true);
@@ -333,6 +431,7 @@ void
 Solv3DCameraTracker::onKnobsLoaded()
 {
     loadData();
+    loadSolve();
 }
 
 void
@@ -472,6 +571,67 @@ Solv3DCameraTracker::startJob(JobKind kind)
     if (_running) {
         return;
     }
+    if ( (kind == eJobSolve) || (kind == eJobRefine) ) {
+        if ( _worker.joinable() ) {
+            _worker.join();
+        }
+        TrackSet work;
+        {
+            std::lock_guard<std::mutex> g(_setLock);
+            work = _set;
+        }
+        if ( work.tracks.empty() ) {
+            setStatus("no tracks: press track first");
+
+            return;
+        }
+        if ( (kind == eJobRefine) && !_solve.ok ) {
+            setStatus("nothing to refine: press solve first");
+
+            return;
+        }
+        int first = 0, last = 0;
+        frameRange(&first, &last);
+        if (last < first) {
+            std::swap(first, last);
+        }
+        const SolvTrack::SolveSettings ss = solveSettings();
+        const SolvTrack::SolveResult cur = _solve;
+        _abort = false;
+        _running = true;
+        setStatus(kind == eJobSolve ? "solving..." : "refining...");
+        Solv3DCameraTracker* me = this;
+        _worker = std::thread([me, kind, work, cur, ss, first, last]() mutable {
+            int lastReported = -1;
+            SolvTrack::ProgressFn progress = [&](double p, const std::string& what) -> bool {
+                const int pct = (int)std::floor(p * 100.);
+                if (pct != lastReported) {
+                    lastReported = pct;
+                    const QString msg = QString::fromUtf8("%1... %2%").arg( QString::fromUtf8( what.c_str() ) ).arg(pct);
+                    QMetaObject::invokeMethod(me, [me, msg]() { me->setStatus( msg.toStdString() ); }, Qt::QueuedConnection);
+                }
+
+                return !me->_abort;
+            };
+            SolvTrack::SolveResult r = cur;
+            const bool ok = (kind == eJobSolve) ? SolvTrack::solveCamera(work, first, last, ss, &r, progress)
+                                                : SolvTrack::refineSolve(work, ss, &r, progress);
+            const QString msg = QString::fromUtf8( r.message.c_str() );
+            if (ok) {
+                QMetaObject::invokeMethod(me, [me, work, r, msg]() { me->onSolveDone(work, r, msg); }, Qt::QueuedConnection);
+            } else {
+                QMetaObject::invokeMethod(me, [me, msg]() {
+                    if ( me->_worker.joinable() ) {
+                        me->_worker.join();
+                    }
+                    me->_running = false;
+                    me->setStatus( "solve failed: " + msg.toStdString() );
+                }, Qt::QueuedConnection);
+            }
+        });
+
+        return;
+    }
     if ( !getInput(0) ) {
         setStatus("connect a source plate first");
 
@@ -556,6 +716,9 @@ Solv3DCameraTracker::startJob(JobKind kind)
         setStatus("the mask input is not connected (or set mask to none / source alpha)");
 
         return;
+    }
+    if ( (kind == eJobAuto) && _solve.ok ) {
+        clearSolve();   // new automatic tracks: the old solve does not fit them
     }
     _abort = false;
     _running = true;
@@ -713,6 +876,265 @@ Solv3DCameraTracker::addUserTrack(double canonX, double canonY, int frame)
     _dragTrack = t.id;
 }
 
+// ---------------------------------------------------------------------------- solve
+
+double
+Solv3DCameraTracker::pxPerMm() const
+{
+    const double fb = std::max( 0.01, _filmBack.lock()->getValue() );
+    const int w = _set.width > 0 ? _set.width : _solve.width;
+
+    return std::max(1, w) / fb;
+}
+
+SolvTrack::SolveSettings
+Solv3DCameraTracker::solveSettings() const
+{
+    SolvTrack::SolveSettings ss;
+    const double ppm = pxPerMm();
+    ss.motion = _motion.lock()->getValue() == 1 ? SolvTrack::eMotionTripod : SolvTrack::eMotionFree;
+    switch ( _focalMode.lock()->getValue() ) {
+    case 1: ss.focalMode = SolvTrack::eFocalUnknownVarying; break;
+    case 2: ss.focalMode = SolvTrack::eFocalApproximate; break;
+    case 3: ss.focalMode = SolvTrack::eFocalKnown; break;
+    default: ss.focalMode = SolvTrack::eFocalUnknownConstant; break;
+    }
+    ss.focalPx = _focalMm.lock()->getValue() * ppm;
+    ss.focalTolPx = _focalTol.lock()->getValue() * ppm;
+    switch ( _lensMode.lock()->getValue() ) {
+    case 0: ss.lens = SolvTrack::eLensNone; break;
+    case 2: ss.lens = SolvTrack::eLensKnown; break;
+    default: ss.lens = SolvTrack::eLensSolve; break;
+    }
+    ss.k1 = _k1.lock()->getValue();
+    ss.k2 = _k2.lock()->getValue();
+
+    return ss;
+}
+
+void
+Solv3DCameraTracker::onSolveDone(TrackSet tracks, SolvTrack::SolveResult result, QString message)
+{
+    if ( _worker.joinable() ) {
+        _worker.join();
+    }
+    _running = false;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        _set = tracks;
+    }
+    _solve = result;
+    saveData();
+    saveSolve();
+    writeOutputs();
+    setStatus( message.toStdString() );
+    redrawOverlayInteract();
+}
+
+void
+Solv3DCameraTracker::loadSolve()
+{
+    SolvTrack::SolveResult r;
+    if ( !r.deserialize( _solveData.lock()->getValue() ) ) {
+        r = SolvTrack::SolveResult();
+    }
+    _solve = r;
+}
+
+void
+Solv3DCameraTracker::saveSolve()
+{
+    _saving = true;
+    _solveData.lock()->setValue( _solve.serialize() );
+    _saving = false;
+}
+
+void
+Solv3DCameraTracker::clearSolve()
+{
+    _solve = SolvTrack::SolveResult();
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        for (Track& t : _set.tracks) {
+            t.solved = false;
+            t.rmsError = 0;
+        }
+    }
+    saveSolve();
+    saveData();
+    writeOutputs();
+    redrawOverlayInteract();
+}
+
+void
+Solv3DCameraTracker::writeOutputs()
+{
+    KnobDoublePtr tr = _oTranslate.lock(), ro = _oRotate.lock(), fo = _oFocal.lock();
+    KnobDoublePtr ec = _errorCurve.lock(), cc = _countCurve.lock();
+    beginChanges();
+    for (int d = 0; d < 3; ++d) {
+        tr->removeAnimation(ViewSpec::all(), d);
+        ro->removeAnimation(ViewSpec::all(), d);
+        tr->setValue(0., ViewSpec::all(), d);
+        ro->setValue(0., ViewSpec::all(), d);
+    }
+    fo->removeAnimation(ViewSpec::all(), 0);
+    ec->removeAnimation(ViewSpec::all(), 0);
+    cc->removeAnimation(ViewSpec::all(), 0);
+    ec->setValue(0.);
+    cc->setValue(0.);
+    _solveError.lock()->setValue(_solve.ok ? _solve.rms : 0.);
+    const double fb = std::max( 0.01, _filmBack.lock()->getValue() );
+    _oHAperture.lock()->setValue(fb);
+    const int w = std::max(1, _solve.width), h = std::max(1, _solve.height);
+    _oVAperture.lock()->setValue(fb * h / w);
+    _oK1.lock()->setValue(_solve.ok ? _solve.k1 : 0.);
+    _oK2.lock()->setValue(_solve.ok ? _solve.k2 : 0.);
+    if ( !_solve.ok || _solve.cams.empty() ) {
+        fo->setValue(35.);
+        endChanges();
+
+        return;
+    }
+    const double ppm = std::max(1, _solve.width) / fb;
+    const double sc = std::max( 1e-6, _sceneScale.lock()->getValue() );
+    bool zoom = false;
+    const double f0 = _solve.cams.begin()->second.f;
+    for (const auto& kv : _solve.cams) {
+        if (std::fabs(kv.second.f - f0) > 1e-6 * f0) {
+            zoom = true;
+        }
+    }
+    double prev[3] = { 0, 0, 0 };
+    bool havePrev = false;
+    for (const auto& kv : _solve.cams) {
+        const double t = kv.first;
+        double pos[3], rot[3];
+        SolvTrack::hostCamera(kv.second, pos, rot);
+        for (int d = 0; d < 3; ++d) {
+            // keep the rotation continuous (no 360 degree jumps)
+            if (havePrev) {
+                while (rot[d] - prev[d] > 180.) {
+                    rot[d] -= 360.;
+                }
+                while (rot[d] - prev[d] < -180.) {
+                    rot[d] += 360.;
+                }
+            }
+            prev[d] = rot[d];
+            tr->setValueAtTime(t, pos[d] * sc, ViewSpec::all(), d);
+            ro->setValueAtTime(t, rot[d], ViewSpec::all(), d);
+        }
+        havePrev = true;
+        if (zoom) {
+            fo->setValueAtTime(t, kv.second.f / ppm, ViewSpec::all(), 0);
+        }
+        ec->setValueAtTime(t, kv.second.rms, ViewSpec::all(), 0);
+        cc->setValueAtTime(t, (double)kv.second.n, ViewSpec::all(), 0);
+    }
+    if (!zoom) {
+        fo->setValue(f0 / ppm);
+    }
+    endChanges();
+}
+
+void
+Solv3DCameraTracker::deleteRejected(bool unsolvedOnly)
+{
+    if (!_solve.ok) {
+        setStatus("solve first: rejected tracks come from the solve");
+
+        return;
+    }
+    const double maxErr = _maxTrackError.lock()->getValue();
+    const int minLen = _refineMinLength.lock()->getValue();
+    int n = 0;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        const size_t before = _set.tracks.size();
+        _set.tracks.erase(std::remove_if(_set.tracks.begin(), _set.tracks.end(), [&](const Track& t) {
+            if (t.type != SolvTrack::eTrackAuto) {
+                return false;   // user tracks are never deleted automatically
+            }
+            if (!t.solved) {
+                return true;
+            }
+
+            return !unsolvedOnly && ( (t.rmsError > maxErr) || (t.length() < minLen) );
+        }), _set.tracks.end());
+        n = (int)(before - _set.tracks.size());
+        SolvTrack::computeErrors(_set, &_solve);
+    }
+    _selTrack = 0;
+    saveData();
+    saveSolve();
+    std::stringstream ss;
+    ss << "deleted " << n << " tracks: press refine to update the solve";
+    setStatus( ss.str() );
+    redrawOverlayInteract();
+}
+
+void
+Solv3DCameraTracker::exportCamera()
+{
+    if (!_solve.ok) {
+        setStatus("solve first");
+
+        return;
+    }
+    NodePtr thisNode = getNode();
+    AppInstancePtr app = getApp();
+    if (!thisNode || !app) {
+        return;
+    }
+    CreateNodeArgs args( PLUGINID_SOLV3D_CAMERA, thisNode->getGroup() );
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    NodePtr cam = app->createNode(args);
+    if (!cam) {
+        return;
+    }
+    double pos[2], size[2];
+    thisNode->getPosition(&pos[0], &pos[1]);
+    thisNode->getSize(&size[0], &size[1]);
+    cam->setPosition(pos[0] + size[0] * 1.6, pos[1]);
+    const bool linked = _exportMode.lock()->getValue() == 0;
+    // the solve uses rotation order XYZ and SRT
+    KnobChoicePtr rord = std::dynamic_pointer_cast<KnobChoice>( cam->getKnobByName("rot_order") );
+    if (rord) {
+        rord->setValue(0);
+    }
+    KnobChoicePtr xord = std::dynamic_pointer_cast<KnobChoice>( cam->getKnobByName("xform_order") );
+    if (xord) {
+        xord->setValue(0);
+    }
+    struct Pair { const char* camKnob; KnobDoublePtr src; int dims; };
+    const Pair pairs[5] = {
+        { "translate", _oTranslate.lock(), 3 }, { "rotate", _oRotate.lock(), 3 }, { "focal", _oFocal.lock(), 1 },
+        { "haperture", _oHAperture.lock(), 1 }, { "vaperture", _oVAperture.lock(), 1 }
+    };
+    for (int i = 0; i < 5; ++i) {
+        KnobDoublePtr dst = std::dynamic_pointer_cast<KnobDouble>( cam->getKnobByName(pairs[i].camKnob) );
+        if ( !dst || !pairs[i].src ) {
+            continue;
+        }
+        for (int d = 0; d < pairs[i].dims; ++d) {
+            if (linked) {
+                dst->slaveTo(d, pairs[i].src, d);
+                continue;
+            }
+            if (pairs[i].src->isAnimated(d, ViewSpec::current())) {
+                for (const auto& kv : _solve.cams) {
+                    dst->setValueAtTime(kv.first, pairs[i].src->getValueAtTime(kv.first, d), ViewSpec::all(), d);
+                }
+            } else {
+                dst->setValue(pairs[i].src->getValue(d), ViewSpec::all(), d);
+            }
+        }
+    }
+    setStatus(linked ? "camera created (linked: refining updates it)" : "camera created (baked)");
+}
+
 // ---------------------------------------------------------------------------- knobs
 
 bool
@@ -733,6 +1155,45 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
         startJob(eJobUserForward);
     } else if ( k == _trackBack.lock().get() ) {
         startJob(eJobUserBackward);
+    } else if ( k == _solveBtn.lock().get() ) {
+        startJob(eJobSolve);
+    } else if ( k == _refineBtn.lock().get() ) {
+        startJob(eJobRefine);
+    } else if ( k == _clearSolveBtn.lock().get() ) {
+        if (!_running) {
+            clearSolve();
+            setStatus("solve cleared");
+        }
+    } else if ( k == _deleteRejectedBtn.lock().get() ) {
+        if (!_running) {
+            deleteRejected(false);
+        }
+    } else if ( k == _deleteUnsolvedBtn.lock().get() ) {
+        if (!_running) {
+            deleteRejected(true);
+        }
+    } else if ( k == _createBtn.lock().get() ) {
+        exportCamera();
+    } else if ( (k == _preset.lock().get()) && (reason != eValueChangedReasonTimeChanged) ) {
+        const int i = _preset.lock()->getValue();
+        if ( (i > 0) && (i < Solv3D::kCameraPresetCount) ) {
+            _filmBack.lock()->setValue(Solv3D::kCameraPresets[i].width);
+            if (Solv3D::kCameraPresets[i].focal > 0.) {
+                _focalMm.lock()->setValue(Solv3D::kCameraPresets[i].focal);
+                if (_focalMode.lock()->getValue() == 0) {
+                    _focalMode.lock()->setValue(2);   // phone lens known roughly: approximate
+                }
+            }
+        }
+    } else if ( ( (k == _filmBack.lock().get()) || (k == _sceneScale.lock().get()) ) && (reason != eValueChangedReasonTimeChanged) ) {
+        if (_solve.ok) {
+            writeOutputs();
+        }
+    } else if ( k == _solveData.lock().get() ) {
+        if (!_saving) {
+            loadSolve();
+            redrawOverlayInteract();
+        }
     } else if ( k == _deleteTrack.lock().get() ) {
         if (!_running) {
             deleteSelected();
@@ -800,7 +1261,13 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
             glEnd();
         }
     }
-    // points: auto = orange cross, user = blue cross + pattern box, selected = yellow
+    // points: before a solve auto = orange, user = blue; after a solve by error (green / amber / red,
+    // grey = no 3D point); selected = yellow with its pattern box. Solved 3D point = circle.
+    const bool solved = _solve.ok;
+    const double thr = _maxTrackError.lock()->getValue();
+    const bool showSolved = _showSolved.lock()->getValue();
+    std::map<int, SolvTrack::SolvedCamera>::const_iterator camIt = _solve.cams.find(frame);
+    const SolvTrack::SolvedCamera* cam = (solved && camIt != _solve.cams.end()) ? &camIt->second : nullptr;
     glLineWidth(1.5f);
     for (const Track& t : _set.tracks) {
         const Marker* m = t.at(frame);
@@ -811,13 +1278,25 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
         const bool sel = (t.id == _selTrack);
         double x, y;
         toCanon(m->x, m->y, &x, &y);
+        float c[3];
         if (sel) {
-            glColor4f(1.f, 0.82f, 0.34f, 1.f);
+            c[0] = 1.f; c[1] = 0.82f; c[2] = 0.34f;
+        } else if (solved && t.solved) {
+            if (t.rmsError <= thr * 0.5) {
+                c[0] = 0.30f; c[1] = 0.85f; c[2] = 0.35f;
+            } else if (t.rmsError <= thr) {
+                c[0] = 1.0f; c[1] = 0.62f; c[2] = 0.10f;
+            } else {
+                c[0] = 0.95f; c[1] = 0.22f; c[2] = 0.20f;
+            }
+        } else if (solved) {
+            c[0] = 0.55f; c[1] = 0.55f; c[2] = 0.55f;
         } else if (user) {
-            glColor4f(0.40f, 0.75f, 1.0f, 1.f);
+            c[0] = 0.40f; c[1] = 0.75f; c[2] = 1.0f;
         } else {
-            glColor4f(0.95f, 0.55f, 0.15f, 1.f);
+            c[0] = 0.95f; c[1] = 0.55f; c[2] = 0.15f;
         }
+        glColor4f(c[0], c[1], c[2], 1.f);
         glBegin(GL_LINES);
         glVertex2d(x - s, y);
         glVertex2d(x + s, y);
@@ -831,6 +1310,20 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
             glVertex2d(x + half, y + half);
             glVertex2d(x - half, y + half);
             glEnd();
+        }
+        if (cam && showSolved && t.solved) {
+            double u, v;
+            if ( SolvTrack::projectPoint(*cam, _solve.k1, _solve.k2, _solve.width, _solve.height, t.X, t.Y, t.Z, &u, &v) ) {
+                double px, py;
+                toCanon(u, v, &px, &py);
+                const double r = 3.5 * psx;
+                glBegin(GL_LINE_LOOP);
+                for (int i = 0; i < 12; ++i) {
+                    const double a = i * 3.14159265358979323846 / 6.;
+                    glVertex2d(px + r * std::cos(a), py + r * std::sin(a) * psy / psx);
+                }
+                glEnd();
+            }
         }
     }
 }
@@ -871,6 +1364,26 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
     if (best) {
         _selTrack = best;
         _dragTrack = bestUser ? best : 0;
+        {
+            std::lock_guard<std::mutex> g(_setLock);
+            for (const Track& t : _set.tracks) {
+                if (t.id != best) {
+                    continue;
+                }
+                std::stringstream ss;
+                ss.precision(2);
+                ss << std::fixed << (t.type == SolvTrack::eTrackUser ? "user track " : "track ") << t.id << ": frames " << t.firstFrame()
+                   << "-" << t.lastFrame() << " (" << t.length() << ")";
+                if (_solve.ok) {
+                    if (t.solved) {
+                        ss << ", error " << t.rmsError << " px";
+                    } else {
+                        ss << ", no 3D point";
+                    }
+                }
+                setStatus( ss.str() );
+            }
+        }
         redrawOverlayInteract();
 
         return true;
