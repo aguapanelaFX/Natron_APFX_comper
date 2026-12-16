@@ -117,6 +117,7 @@
 #include "Engine/Dot.h"
 #include "Engine/SolvfxStamp.h"
 #include "Engine/Solv3D/Solv3DNodes.h"
+#include "Engine/Solv3D/SolvCameraTracker.h"
 #include "Engine/ExistenceCheckThread.h"
 #include "Engine/FileSystemModel.h"
 #include "Engine/GroupInput.h"
@@ -1583,6 +1584,7 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DCamera>(QString(), false, false);
     registerBuiltInPlugin<Solv3DAxis>(QString(), false, false);
     registerBuiltInPlugin<Solv3DVanishingCamera>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DCameraTracker>(QString(), false, false);
     registerBuiltInPlugin<Solv3DPointLight>(QString(), false, false);
     registerBuiltInPlugin<Solv3DSpotLight>(QString(), false, false);
     registerBuiltInPlugin<Solv3DDirectLight>(QString(), false, false);

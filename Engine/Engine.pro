@@ -91,6 +91,8 @@ SOURCES += \
     Solv3D/SolvUsd.cpp \
     Solv3D/SolvTexFile.cpp \
     Solv3D/Solv3DNodes.cpp \
+    Solv3D/SolvCameraTracker.cpp \
+    Solv3D/CamTrack/SolvTrack2D.cpp \
     SolvfxPathVars.cpp \
     EffectInstance.cpp \
     EffectInstancePrivate.cpp \
@@ -264,6 +266,9 @@ HEADERS += \
     Solv3D/tinyexr.h \
     Solv3D/SolvVanishingCamera.h \
     Solv3D/Solv3DNodes.h \
+    Solv3D/Solv3DKnobHelpers.h \
+    Solv3D/SolvCameraTracker.h \
+    Solv3D/CamTrack/SolvTrack2D.h \
     SolvfxPathVars.h \
     SolvfxPerf.h \
     EffectInstance.h \

@@ -44,116 +44,13 @@
 #include "Engine/Solv3D/SolvLineAlign.h"
 #include "Engine/Solv3D/SolvTexFile.h"
 #include "Engine/Solv3D/SolvUsd.h"
+#include "Engine/Solv3D/Solv3DKnobHelpers.h"
 
 NATRON_NAMESPACE_ENTER
 
 using namespace Solv3D;
 
-// ============================================================================ helpers
-// knobs go on a page or into a group (both have addKnob)
-template <class C>
-static KnobDoublePtr
-makeDouble(EffectInstance* fx, const std::shared_ptr<C>& parent, const char* name, const char* label, int dims,
-           double def, double dmin, double dmax, const char* hint = "")
-{
-    KnobDoublePtr k = AppManager::createKnob<KnobDouble>( fx, std::string(label), dims );
-    k->setName(name);
-    for (int d = 0; d < dims; ++d) {
-        k->setDefaultValue(def, d);
-        k->setDisplayMinimum(dmin, d);
-        k->setDisplayMaximum(dmax, d);
-    }
-    if (hint && *hint) {
-        k->setHintToolTip( std::string(hint) );
-    }
-    parent->addKnob(k);
-
-    return k;
-}
-
-template <class C>
-static KnobChoicePtr
-makeChoice(EffectInstance* fx, const std::shared_ptr<C>& parent, const char* name, const char* label,
-           const std::vector<std::string>& options, int def, const char* hint = "", bool newLine = true)
-{
-    KnobChoicePtr k = AppManager::createKnob<KnobChoice>( fx, std::string(label) );
-    k->setName(name);
-    std::vector<ChoiceOption> o;
-    for (const std::string& s : options) {
-        o.push_back( ChoiceOption(s, s, "") );
-    }
-    k->populateChoices(o);
-    k->setDefaultValue(def);
-    k->setAnimationEnabled(false);
-    if (hint && *hint) {
-        k->setHintToolTip( std::string(hint) );
-    }
-    k->setAddNewLine(newLine);
-    parent->addKnob(k);
-
-    return k;
-}
-
-template <class C>
-static KnobBoolPtr
-makeBool(EffectInstance* fx, const std::shared_ptr<C>& parent, const char* name, const char* label, bool def,
-         const char* hint = "", bool newLine = true)
-{
-    KnobBoolPtr k = AppManager::createKnob<KnobBool>( fx, std::string(label) );
-    k->setName(name);
-    k->setDefaultValue(def);
-    if (hint && *hint) {
-        k->setHintToolTip( std::string(hint) );
-    }
-    k->setAddNewLine(newLine);
-    parent->addKnob(k);
-
-    return k;
-}
-
-static KnobGroupPtr
-makeGroup(EffectInstance* fx, const KnobPagePtr& page, const char* name, const char* label, bool open)
-{
-    KnobGroupPtr g = AppManager::createKnob<KnobGroup>( fx, std::string(label) );
-    g->setName(name);
-    g->setDefaultValue(open);
-    page->addKnob(g);
-
-    return g;
-}
-
-// film back presets (cascading menu: maker / camera mode)
-static KnobChoicePtr
-makePresetChoice(EffectInstance* fx, const KnobPagePtr& page)
-{
-    std::vector<std::string> names;
-    for (int i = 0; i < kCameraPresetCount; ++i) {
-        names.push_back(kCameraPresets[i].name);
-    }
-    KnobChoicePtr k = makeChoice(fx, page, "film_back_preset", "film back preset", names, 0,
-                                 "Sets the film back (sensor area of the recording mode) of known cameras. Phones: 35 mm-equivalent "
-                                 "film back + the lens' equivalent focal length (video is cropped a little by stabilisation: approximate).");
-    k->setCascading(true);
-    k->setEvaluateOnChange(false);
-
-    return k;
-}
-
-static void
-makeDivider(EffectInstance* fx, const KnobPagePtr& page, const char* name)
-{
-    KnobSeparatorPtr sep = AppManager::createKnob<KnobSeparator>( fx, std::string() );
-    sep->setName(name);
-    page->addKnob(sep);
-}
-
-static KnobPagePtr
-makePage(EffectInstance* fx, const char* label)
-{
-    KnobPagePtr page = AppManager::createKnob<KnobPage>( fx, std::string(label) );
-
-    return page;
-}
+// ============================================================================ helpers (Solv3DKnobHelpers.h)
 
 static Vec3
 getV3(const KnobDoubleWPtr& w, double t)
@@ -510,7 +407,8 @@ solv3DGrouping(const std::string& id,
         sub = "Geometry";
     } else if ( (id == PLUGINID_SOLV3D_TRANSFORMGEO) || (id == PLUGINID_SOLV3D_AXIS) ) {
         sub = "Transform";
-    } else if ( (id == PLUGINID_SOLV3D_CAMERA) || (id == PLUGINID_SOLV3D_VANISHINGCAM) ) {
+    } else if ( (id == PLUGINID_SOLV3D_CAMERA) || (id == PLUGINID_SOLV3D_VANISHINGCAM) ||
+                (id == "com.aguapanelafx.solv3d.CameraTracker") ) {
         sub = "Camera";
     } else if ( (id == PLUGINID_SOLV3D_POINTLIGHT) || (id == PLUGINID_SOLV3D_SPOTLIGHT) || (id == PLUGINID_SOLV3D_DIRLIGHT) ||
                 (id == PLUGINID_SOLV3D_AMBIENTLIGHT) || (id == PLUGINID_SOLV3D_HDRILIGHT) ) {

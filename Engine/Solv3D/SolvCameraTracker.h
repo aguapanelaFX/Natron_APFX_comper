@@ -1,0 +1,111 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of SOLVFX (Natron fork) by AGUAPANELA FX.
+ * GNU General Public License v2 or later.
+ * ***** END LICENSE BLOCK ***** */
+
+// SOLVFX CameraTracker node.
+// Workflow, one step at a time (the artist stays in control):
+//   1. Track: automatic features over the range (settings on the Settings tab, mask input
+//      or source alpha to ignore moving things). Look at the tracks, change settings,
+//      track again if needed.
+//   2. User tracks (optional): Ctrl+Alt+click adds one, track it forward / backward.
+//   3. Solve, refine with the error tools, re-solve, create camera / scene (next phases).
+// The plate passes through unchanged. Track data is stored in the project.
+
+#ifndef SOLVFX_SOLVCAMERATRACKER_H
+#define SOLVFX_SOLVCAMERATRACKER_H
+
+#include "Global/Macros.h"
+
+#include <atomic>
+#include <mutex>
+#include <thread>
+
+#include "Engine/Solv3D/Solv3DNodes.h"
+#include "Engine/Solv3D/CamTrack/SolvTrack2D.h"
+
+#define PLUGINID_SOLV3D_CAMERATRACKER "com.aguapanelafx.solv3d.CameraTracker"
+
+NATRON_NAMESPACE_ENTER
+
+class Solv3DCameraTracker
+    : public Solv3DNode
+{
+public:
+    explicit Solv3DCameraTracker(NodePtr n);
+    virtual ~Solv3DCameraTracker();
+
+    static EffectInstance* BuildEffect(NodePtr n) { return new Solv3DCameraTracker(n); }
+
+    virtual bool is3D() const OVERRIDE FINAL { return false; }
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_CAMERATRACKER; }
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "CameraTracker"; }
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 2; }
+    virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN { return i == 1 ? "mask" : "src"; }
+    virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double, Solv3D::Scene*) OVERRIDE FINAL {}
+    virtual bool isIdentity(double time, const RenderScale & scale, const RectI & roi, ViewIdx view, double* inputTime, ViewIdx* inputView, int* inputNb) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual StatusEnum getRegionOfDefinition(U64 hash, double time, const RenderScale & scale, ViewIdx view, RectD* rod) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void getRegionsOfInterest(double time, const RenderScale & scale, const RectD & outputRoD, const RectD & renderWindow, ViewIdx view, RoIMap* ret) OVERRIDE FINAL;
+    virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
+    virtual void onKnobsLoaded() OVERRIDE FINAL;
+
+    virtual bool hasOverlay() const OVERRIDE FINAL { return true; }
+    virtual void drawOverlay(double time, const RenderScale & renderScale, ViewIdx view) OVERRIDE FINAL;
+    virtual bool onOverlayPenDown(double time, const RenderScale & renderScale, ViewIdx view, const QPointF & viewportPos, const QPointF & pos, double pressure, double timestamp, PenType pen) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool onOverlayPenMotion(double time, const RenderScale & renderScale, ViewIdx view, const QPointF & viewportPos, const QPointF & pos, double pressure, double timestamp) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool onOverlayPenUp(double time, const RenderScale & renderScale, ViewIdx view, const QPointF & viewportPos, const QPointF & pos, double pressure, double timestamp) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool onOverlayKeyDown(double time, const RenderScale & renderScale, ViewIdx view, Key key, KeyboardModifiers modifiers) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool onOverlayKeyUp(double time, const RenderScale & renderScale, ViewIdx view, Key key, KeyboardModifiers modifiers) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool onOverlayFocusLost(double time, const RenderScale & renderScale, ViewIdx view) OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+private:
+    enum JobKind
+    {
+        eJobAuto = 0,
+        eJobUserForward,
+        eJobUserBackward
+    };
+
+    SolvTrack::TrackSettings readSettings() const;
+    void frameRange(int* first, int* last);
+    void plateRect(RectD* r);
+    void startJob(JobKind kind);
+    void stopJob();
+    void onJobDone(SolvTrack::TrackSet result, QString message);
+    void setStatus(const std::string& s);
+    void loadData();
+    void saveData();
+    void refreshInfo();
+    void deleteSelected();
+    void clearTracks();
+    void addUserTrack(double canonX, double canonY, int frame);
+    // canonical <-> track image coordinates
+    void toCanon(double x, double y, double* cx, double* cy) const;
+    void fromCanon(double cx, double cy, double* x, double* y) const;
+
+    // data
+    SolvTrack::TrackSet _set;
+    mutable std::mutex _setLock;
+    std::thread _worker;
+    std::atomic<bool> _abort;
+    std::atomic<bool> _running;
+    int _selTrack;          // selected track id (0 = none)
+    int _dragTrack;         // user track being moved
+    bool _ctrl, _alt;
+    bool _saving;           // saveData() is writing the data knob
+
+    // knobs
+    KnobButtonWPtr _track, _stop, _clear, _trackFwd, _trackBack, _deleteTrack;
+    KnobChoiceWPtr _rangeMode, _maskMode, _userMode, _display;
+    KnobIntWPtr _first, _last, _numFeatures, _patternSize, _searchSize, _minLength, _tail, _gridCells;
+    KnobDoubleWPtr _detThreshold, _minSeparation, _trackThreshold, _rekeyThreshold, _fbThreshold;
+    KnobBoolWPtr _affine, _gain;
+    KnobStringWPtr _status, _info, _data;
+};
+
+NATRON_NAMESPACE_EXIT
+
+#endif // SOLVFX_SOLVCAMERATRACKER_H
