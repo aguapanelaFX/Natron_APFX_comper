@@ -20,12 +20,14 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <set>
 
 #include "Engine/Solv3D/Solv3DNodes.h"
 #include "Engine/Solv3D/CamTrack/SolvTrack2D.h"
 #include "Engine/Solv3D/CamTrack/SolvSolve.h"
 
 #define PLUGINID_SOLV3D_CAMERATRACKER "com.aguapanelafx.solv3d.CameraTracker"
+#define PLUGINID_SOLV3D_POINTCLOUD "com.aguapanelafx.solv3d.PointCloud"
 
 NATRON_NAMESPACE_ENTER
 
@@ -100,6 +102,14 @@ private:
     void saveLensLines();
     void calculateLensFromLines();
     void exportLens(bool undistort);
+    // scene setup
+    std::vector<int> selectedSolved(std::vector<Solv3D::Vec3>* rawPts);
+    void sceneFromSelection(int action);   // 0 ground plane, 1 origin, 2 x axis, 3 scale
+    void resetScene();
+    Solv3D::Mat4 sceneRotation() const;
+    void setSceneRotation(const Solv3D::Mat4& R);
+    NodePtr createPointCloud(bool linked);
+    NodePtr createCamera(bool linked);
     // canonical <-> track image coordinates
     void toCanon(double x, double y, double* cx, double* cy) const;
     void fromCanon(double cx, double cy, double* x, double* y) const;
@@ -118,7 +128,9 @@ private:
     std::thread _worker;
     std::atomic<bool> _abort;
     std::atomic<bool> _running;
-    int _selTrack;          // selected track id (0 = none)
+    int _selTrack;          // last clicked track id (0 = none)
+    std::set<int> _selSet;  // selected tracks (Shift+click adds)
+    bool _shift;
     int _dragTrack;         // user track being moved
     bool _ctrl, _alt;
     bool _saving;           // saveData() is writing the data knob
@@ -144,9 +156,45 @@ private:
     KnobButtonWPtr _deleteRejectedBtn, _deleteUnsolvedBtn;
     KnobBoolWPtr _showSolved;
     // output
-    KnobDoubleWPtr _oTranslate, _oRotate, _oFocal, _oHAperture, _oVAperture, _oK1, _oK2, _oCenter, _sceneScale;
+    KnobDoubleWPtr _oTranslate, _oRotate, _oFocal, _oHAperture, _oVAperture, _oK1, _oK2, _oCenter, _sceneScale;  // _sceneScale: Scene tab
     KnobChoiceWPtr _exportMode;
+    KnobBoolWPtr _exportLinked;
     KnobButtonWPtr _createBtn;
+    KnobStringWPtr _outPoints;
+    // scene
+    KnobDoubleWPtr _scTranslate, _scRotate, _scDistance;
+    KnobButtonWPtr _btnGround, _btnOrigin, _btnXAxis, _btnScale, _btnResetScene;
+};
+
+// point cloud from a camera solve: the points knob is linked to (or a copy of) the tracker's points
+class Solv3DPointCloud
+    : public Solv3DNode
+{
+public:
+    explicit Solv3DPointCloud(NodePtr n) : Solv3DNode(n) {}
+
+    static EffectInstance* BuildEffect(NodePtr n) { return new Solv3DPointCloud(n); }
+
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_POINTCLOUD; }
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "PointCloud"; }
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 0; }
+    virtual std::string getInputLabel(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return ""; }
+    virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double time, Solv3D::Scene* scene) OVERRIDE FINAL;
+
+    KnobStringPtr pointsKnob() const { return _points.lock(); }
+
+private:
+    Solv3DPrimKnobs _prim;
+    Solv3DXformKnobs _xf;
+    Solv3DGeoKnobs _geo;
+    KnobStringWPtr _points;
+    KnobDoubleWPtr _pointSize;
+    std::mutex _cacheLock;
+    std::string _cacheText;
+    std::shared_ptr<Solv3D::Mesh> _cacheMesh;
 };
 
 NATRON_NAMESPACE_EXIT

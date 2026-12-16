@@ -123,6 +123,8 @@ struct Mesh
     std::vector<Vec3> normals;   // faceVarying (one per face vertex) or empty
     std::vector<Vec2> st;        // faceVarying uvs or empty
     Vec3 displayColor = Vec3(0.18, 0.18, 0.18);
+    std::vector<Vec3> pointColors; // point cloud (no faces): colour per point, or empty = displayColor
+    double pointSize = 3.;         // point cloud: viewer point size (pixels)
     std::shared_ptr<void> texture; // opaque image handle (resolved by the renderer), null = none
     std::string textureFile;       // diffuse texture file from the source file (USD), loaded by the reader node
     Material material;

@@ -403,7 +403,7 @@ solv3DGrouping(const std::string& id,
     const char* sub = 0;
     if ( (id == PLUGINID_SOLV3D_CARD) || (id == PLUGINID_SOLV3D_CUBE) || (id == PLUGINID_SOLV3D_SPHERE) ||
          (id == PLUGINID_SOLV3D_CYLINDER) || (id == PLUGINID_SOLV3D_READGEO) || (id == PLUGINID_SOLV3D_WRITEGEO) ||
-         (id == PLUGINID_SOLV3D_NORMALS) ) {
+         (id == PLUGINID_SOLV3D_NORMALS) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
         sub = "Geometry";
     } else if ( (id == PLUGINID_SOLV3D_TRANSFORMGEO) || (id == PLUGINID_SOLV3D_AXIS) ) {
         sub = "Transform";

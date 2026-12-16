@@ -495,7 +495,26 @@ Solv3DGLWidget::drawScene(const Scene& s, const Mat4& V, bool templ)
         const bool sel = templ || ( !p.node.empty() && _selected.count(p.node) );
         const Mat4 W = s.worldMatrix(kv.first);
         loadMat(GL_MODELVIEW, V * W);
-        if ( (p.type == PrimType::Mesh) && p.mesh ) {
+        if ( (p.type == PrimType::Mesh) && p.mesh && p.mesh->faceVertexCounts.empty() ) {
+            // point cloud (camera tracker): dots, own colours
+            const Mesh& m = *p.mesh;
+            const bool pc = m.pointColors.size() == m.points.size();
+            glDisable(GL_LIGHTING);
+            glDisable(GL_TEXTURE_2D);
+            glPointSize( (float)(sel ? m.pointSize + 1. : m.pointSize) );
+            glBegin(GL_POINTS);
+            for (size_t i = 0; i < m.points.size(); ++i) {
+                const Vec3& c = pc ? m.pointColors[i] : m.displayColor;
+                if (sel) {
+                    glColor4f(1.f, 0.82f, 0.34f, 1.f);
+                } else {
+                    glColor4f( (float)c.x, (float)c.y, (float)c.z, templ ? 0.35f : 1.f );
+                }
+                glVertex3d(m.points[i].x, m.points[i].y, m.points[i].z);
+            }
+            glEnd();
+            glPointSize(1.f);
+        } else if ( (p.type == PrimType::Mesh) && p.mesh ) {
             const Mesh& m = *p.mesh;
             const bool hasN = m.normals.size() == m.faceVertexIndices.size();
             const bool hasUV = m.st.size() == m.faceVertexIndices.size();

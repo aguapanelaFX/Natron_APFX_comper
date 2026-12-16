@@ -35,6 +35,8 @@
 #include "Engine/TimeLine.h"
 #include "Engine/Solv3D/Solv3DKnobHelpers.h"
 
+#include <Eigen/Dense>
+
 NATRON_NAMESPACE_ENTER
 
 using SolvTrack::Marker;
@@ -171,6 +173,7 @@ Solv3DCameraTracker::Solv3DCameraTracker(NodePtr n)
     , _alt(false)
     , _saving(false)
     , _lineOpen(false)
+    , _shift(false)
 {
 }
 
@@ -373,10 +376,35 @@ Solv3DCameraTracker::initializeKnobs()
     _countCurve.lock()->setAllDimensionsEnabled(false);
 
     // ---------------------------------------------------------------- output page
+    // ---------------------------------------------------------------- scene page
+    KnobPagePtr scp = makePage(this, "Scene");
+    {
+        KnobStringPtr hint = makeLabel(this, scp, "scene_hint", "");
+        hint->setDefaultValue("Select solved tracks in the viewer (click, Shift+click adds), then: ground plane (3+ tracks on the floor), "
+                              "origin, X axis (1 track), scale (2 tracks + their real distance).");
+        _btnGround = makeButton(this, scp, "set_ground_plane", "ground plane", "The selected tracks (3+) lie on the floor: it becomes the "
+                                "XZ plane (Y up, the camera above it), the origin goes to their middle.", false);
+        _btnOrigin = makeButton(this, scp, "set_origin", "origin", "The middle of the selected tracks becomes the origin.", false);
+        _btnXAxis = makeButton(this, scp, "set_x_axis", "X axis", "Turns the scene around Y so the selected track lies on +X.", false);
+        _btnResetScene = makeButton(this, scp, "reset_scene", "reset", "Back to the raw solve (no translate / rotate / scale).");
+        _scDistance = makeParam(this, scp, "scale_distance", "distance", 100., 0.1, 1000.,
+                                "Real distance between the 2 selected tracks (scene units: 1 = 1 cm).");
+        _scDistance.lock()->setAddNewLine(false);
+        _btnScale = makeButton(this, scp, "set_scale", "scale", "Scales the scene so the 2 selected tracks are 'distance' apart.");
+        makeDivider(this, scp, "scene_xform_divider");
+        _scTranslate = makeDouble(this, scp, "scene_translate", "translate", 3, 0., -1000., 1000., "Moves the whole solved scene.");
+        _scRotate = makeDouble(this, scp, "scene_rotate", "rotate", 3, 0., -180., 180., "Rotates the whole solved scene (degrees, XYZ).");
+        _sceneScale = makeParam(this, scp, "scene_scale", "scale", 1., 0.01, 100.,
+                                "Scales the whole solved scene (camera path and points). The solve puts the middle of the points "
+                                "5 m (500 units) from the camera.");
+        KnobDoublePtr sk[2] = { _scTranslate.lock(), _scRotate.lock() };
+        for (int i = 0; i < 2; ++i) {
+            sk[i]->setAnimationEnabled(false);
+            sk[i]->setEvaluateOnChange(false);
+        }
+    }
+
     KnobPagePtr op = makePage(this, "Output");
-    _sceneScale = makeParam(this, op, "scene_scale", "scene scale", 1., 0.01, 100.,
-                            "Multiplies the whole solved scene (camera path and points). The solve puts the middle of the points 5 m "
-                            "(500 units) from the camera.");
     _oTranslate = makeDouble(this, op, "out_translate", "translate", 3, 0., -1000., 1000.);
     _oRotate = makeDouble(this, op, "out_rotate", "rotate", 3, 0., -180., 180., "Degrees, rotation order XYZ.");
     _oFocal = makeDouble(this, op, "out_focal", "focal length", 1, 35., 5., 200., "mm");
@@ -395,14 +423,27 @@ Solv3DCameraTracker::initializeKnobs()
     }
     makeDivider(this, op, "export_divider");
     {
-        const char* em[4] = { "camera (linked)", "camera (baked)", "lens undistort", "lens redistort" };
-        _exportMode = makeChoice(this, op, "export_mode", "export", std::vector<std::string>(em, em + 4), 0,
-                                 "camera linked: the Camera follows this node (refining updates it). baked: a copy of the animation. "
-                                 "lens undistort / redistort: a LensDistortion node with the solved lens (linked), to remove it "
-                                 "from the plate or put it back on renders (its output mode can also make an STMap).", false);
+        const char* em[5] = { "camera", "point cloud", "scene (camera + points)", "lens undistort", "lens redistort" };
+        _exportMode = makeChoice(this, op, "export_mode", "export", std::vector<std::string>(em, em + 5), 2,
+                                 "camera: the solved Camera. point cloud: the solved points (PointCloud node). scene: Camera + "
+                                 "PointCloud + Scene, ready for quick projections. lens undistort / redistort: a LensDistortion node "
+                                 "with the solved lens, to remove it from the plate or put it back on renders (its output mode can also "
+                                 "make an STMap).", false);
         _exportMode.lock()->setEvaluateOnChange(false);
+        _exportLinked = makeBool(this, op, "export_linked", "link", true,
+                                 "On: the created nodes follow this tracker (refine / scene changes update them). Off: a copy.", false);
+        _exportLinked.lock()->setEvaluateOnChange(false);
     }
-    _createBtn = makeButton(this, op, "export_create", "create", "Creates the solved Camera next to this node.");
+    _createBtn = makeButton(this, op, "export_create", "create", "Creates the chosen nodes next to this one.");
+    {
+        KnobStringPtr opts = AppManager::createKnob<KnobString>( this, std::string("points") );
+        opts->setName("out_points");
+        opts->setSecretByDefault(true);
+        opts->setEvaluateOnChange(false);
+        opts->setAnimationEnabled(false);
+        op->addKnob(opts);
+        _outPoints = opts;
+    }
 
     // ---------------------------------------------------------------- data (hidden)
     {
@@ -874,16 +915,18 @@ Solv3DCameraTracker::clearTracks()
 void
 Solv3DCameraTracker::deleteSelected()
 {
-    if (!_selTrack) {
+    if ( !_selTrack && _selSet.empty() ) {
         return;
     }
     {
         std::lock_guard<std::mutex> g(_setLock);
+        _selSet.insert(_selTrack);
         _set.tracks.erase(std::remove_if(_set.tracks.begin(), _set.tracks.end(), [this](const Track& t) {
-            return t.id == _selTrack;
+            return _selSet.count(t.id) != 0;
         }), _set.tracks.end());
     }
     _selTrack = 0;
+    _selSet.clear();
     saveData();
     redrawOverlayInteract();
 }
@@ -1034,10 +1077,16 @@ Solv3DCameraTracker::writeOutputs()
     _oCenter.lock()->setValue(_solve.ok ? -_solve.lensCy : 0., ViewSpec::all(), 1);
     if ( !_solve.ok || _solve.cams.empty() ) {
         fo->setValue(35.);
+        _saving = true;
+        _outPoints.lock()->setValue( std::string() );
+        _saving = false;
         endChanges();
 
         return;
     }
+    // scene setup: p' = R * (scale * p) + T
+    const Solv3D::Mat4 Rs = sceneRotation();
+    const Solv3D::Vec3 Ts( _scTranslate.lock()->getValue(0), _scTranslate.lock()->getValue(1), _scTranslate.lock()->getValue(2) );
     const double ppm = std::max(1, _solve.width) / fb;
     const double sc = std::max( 1e-6, _sceneScale.lock()->getValue() );
     bool zoom = false;
@@ -1047,27 +1096,19 @@ Solv3DCameraTracker::writeOutputs()
             zoom = true;
         }
     }
-    double prev[3] = { 0, 0, 0 };
-    bool havePrev = false;
+    Solv3D::Vec3 prev;
     for (const auto& kv : _solve.cams) {
         const double t = kv.first;
         double pos[3], rot[3];
         SolvTrack::hostCamera(kv.second, pos, rot);
+        const Solv3D::Mat4 M = Rs * Solv3D::Mat4::rotateXYZ( Solv3D::Vec3(rot[0], rot[1], rot[2]) );
+        const Solv3D::Vec3 P = Rs.vector( Solv3D::Vec3(pos[0], pos[1], pos[2]) * sc ) + Ts;
+        const Solv3D::Vec3 r = Solv3D::matrixEuler(M, 0, prev);   // kept close to the previous frame (no 360 jumps)
+        prev = r;
         for (int d = 0; d < 3; ++d) {
-            // keep the rotation continuous (no 360 degree jumps)
-            if (havePrev) {
-                while (rot[d] - prev[d] > 180.) {
-                    rot[d] -= 360.;
-                }
-                while (rot[d] - prev[d] < -180.) {
-                    rot[d] += 360.;
-                }
-            }
-            prev[d] = rot[d];
-            tr->setValueAtTime(t, pos[d] * sc, ViewSpec::all(), d);
-            ro->setValueAtTime(t, rot[d], ViewSpec::all(), d);
+            tr->setValueAtTime(t, P[d], ViewSpec::all(), d);
+            ro->setValueAtTime(t, r[d], ViewSpec::all(), d);
         }
-        havePrev = true;
         if (zoom) {
             fo->setValueAtTime(t, kv.second.f / ppm, ViewSpec::all(), 0);
         }
@@ -1076,6 +1117,26 @@ Solv3DCameraTracker::writeOutputs()
     }
     if (!zoom) {
         fo->setValue(f0 / ppm);
+    }
+    // points for the PointCloud nodes: x y z r g b, coloured by error like the viewer
+    {
+        std::ostringstream o;
+        o.precision(8);
+        const double thr = _maxTrackError.lock()->getValue();
+        std::lock_guard<std::mutex> g(_setLock);
+        for (const Track& tk : _set.tracks) {
+            if (!tk.solved) {
+                continue;
+            }
+            double hp[3];
+            SolvTrack::hostPoint(tk.X, tk.Y, tk.Z, hp);
+            const Solv3D::Vec3 P = Rs.vector( Solv3D::Vec3(hp[0], hp[1], hp[2]) * sc ) + Ts;
+            const char* col = tk.rmsError <= thr * 0.5 ? "0.3 0.85 0.35" : (tk.rmsError <= thr ? "1 0.62 0.1" : "0.95 0.22 0.2");
+            o << P.x << " " << P.y << " " << P.z << " " << col << "\n";
+        }
+        _saving = true;
+        _outPoints.lock()->setValue( o.str() );
+        _saving = false;
     }
     endChanges();
 }
@@ -1108,44 +1169,35 @@ Solv3DCameraTracker::deleteRejected(bool unsolvedOnly)
         SolvTrack::computeErrors(_set, &_solve);
     }
     _selTrack = 0;
+    _selSet.clear();
     saveData();
     saveSolve();
+    writeOutputs();
     std::stringstream ss;
     ss << "deleted " << n << " tracks: press refine to update the solve";
     setStatus( ss.str() );
     redrawOverlayInteract();
 }
 
-void
-Solv3DCameraTracker::exportCamera()
+NodePtr
+Solv3DCameraTracker::createCamera(bool linked)
 {
-    if (!_solve.ok) {
-        setStatus("solve first");
-
-        return;
-    }
-    if (_exportMode.lock()->getValue() >= 2) {
-        exportLens(_exportMode.lock()->getValue() == 2);
-
-        return;
-    }
     NodePtr thisNode = getNode();
     AppInstancePtr app = getApp();
     if (!thisNode || !app) {
-        return;
+        return NodePtr();
     }
     CreateNodeArgs args( PLUGINID_SOLV3D_CAMERA, thisNode->getGroup() );
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
     NodePtr cam = app->createNode(args);
     if (!cam) {
-        return;
+        return NodePtr();
     }
     double pos[2], size[2];
     thisNode->getPosition(&pos[0], &pos[1]);
     thisNode->getSize(&size[0], &size[1]);
     cam->setPosition(pos[0] + size[0] * 1.6, pos[1]);
-    const bool linked = _exportMode.lock()->getValue() == 0;
     // the solve uses rotation order XYZ and SRT
     KnobChoicePtr rord = std::dynamic_pointer_cast<KnobChoice>( cam->getKnobByName("rot_order") );
     if (rord) {
@@ -1170,7 +1222,7 @@ Solv3DCameraTracker::exportCamera()
                 dst->slaveTo(d, pairs[i].src, d);
                 continue;
             }
-            if (pairs[i].src->isAnimated(d, ViewSpec::current())) {
+            if ( pairs[i].src->isAnimated( d, ViewSpec::current() ) ) {
                 for (const auto& kv : _solve.cams) {
                     dst->setValueAtTime(kv.first, pairs[i].src->getValueAtTime(kv.first, d), ViewSpec::all(), d);
                 }
@@ -1179,7 +1231,222 @@ Solv3DCameraTracker::exportCamera()
             }
         }
     }
-    setStatus(linked ? "camera created (linked: refining updates it)" : "camera created (baked)");
+
+    return cam;
+}
+
+NodePtr
+Solv3DCameraTracker::createPointCloud(bool linked)
+{
+    NodePtr thisNode = getNode();
+    AppInstancePtr app = getApp();
+    if (!thisNode || !app) {
+        return NodePtr();
+    }
+    CreateNodeArgs args( PLUGINID_SOLV3D_POINTCLOUD, thisNode->getGroup() );
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    NodePtr pc = app->createNode(args);
+    if (!pc) {
+        return NodePtr();
+    }
+    double pos[2], size[2];
+    thisNode->getPosition(&pos[0], &pos[1]);
+    thisNode->getSize(&size[0], &size[1]);
+    pc->setPosition(pos[0] + size[0] * 3.0, pos[1]);
+    KnobStringPtr dst = std::dynamic_pointer_cast<KnobString>( pc->getKnobByName("points") );
+    if (dst) {
+        if (linked) {
+            dst->slaveTo(0, _outPoints.lock(), 0);
+        } else {
+            dst->setValue( _outPoints.lock()->getValue() );
+        }
+    }
+
+    return pc;
+}
+
+void
+Solv3DCameraTracker::exportCamera()
+{
+    if (!_solve.ok) {
+        setStatus("solve first");
+
+        return;
+    }
+    const int mode = _exportMode.lock()->getValue();
+    const bool linked = _exportLinked.lock()->getValue();
+    if (mode >= 3) {
+        exportLens(mode == 3);
+
+        return;
+    }
+    NodePtr cam, pc;
+    if ( (mode == 0) || (mode == 2) ) {
+        cam = createCamera(linked);
+    }
+    if ( (mode == 1) || (mode == 2) ) {
+        pc = createPointCloud(linked);
+    }
+    if (mode == 2) {
+        NodePtr thisNode = getNode();
+        CreateNodeArgs args( PLUGINID_SOLV3D_SCENE, thisNode->getGroup() );
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        NodePtr sc = getApp()->createNode(args);
+        if (sc) {
+            double pos[2], size[2];
+            thisNode->getPosition(&pos[0], &pos[1]);
+            thisNode->getSize(&size[0], &size[1]);
+            sc->setPosition(pos[0] + size[0] * 2.3, pos[1] + size[1] * 2.5);
+            if (cam) {
+                sc->connectInput(cam, 0);
+            }
+            if (pc) {
+                sc->connectInput(pc, 1);
+            }
+        }
+    }
+    setStatus(std::string(mode == 0 ? "camera" : (mode == 1 ? "point cloud" : "scene")) + " created" +
+              (linked ? " (linked: refine / scene changes update it)" : " (copy)"));
+}
+
+// ---------------------------------------------------------------------------- scene setup
+
+Solv3D::Mat4
+Solv3DCameraTracker::sceneRotation() const
+{
+    return Solv3D::Mat4::rotateXYZ( Solv3D::Vec3( _scRotate.lock()->getValue(0), _scRotate.lock()->getValue(1), _scRotate.lock()->getValue(2) ) );
+}
+
+void
+Solv3DCameraTracker::setSceneRotation(const Solv3D::Mat4& R)
+{
+    const Solv3D::Vec3 e = Solv3D::matrixEuler(R, 0, Solv3D::Vec3() );
+    for (int d = 0; d < 3; ++d) {
+        _scRotate.lock()->setValue(e[d], ViewSpec::all(), d);
+    }
+}
+
+std::vector<int>
+Solv3DCameraTracker::selectedSolved(std::vector<Solv3D::Vec3>* rawPts)
+{
+    std::vector<int> ids;
+    rawPts->clear();
+    std::set<int> sel = _selSet;
+    if (_selTrack) {
+        sel.insert(_selTrack);
+    }
+    std::lock_guard<std::mutex> g(_setLock);
+    for (const Track& t : _set.tracks) {
+        if ( !sel.count(t.id) || !t.solved ) {
+            continue;
+        }
+        double hp[3];
+        SolvTrack::hostPoint(t.X, t.Y, t.Z, hp);
+        ids.push_back(t.id);
+        rawPts->push_back( Solv3D::Vec3(hp[0], hp[1], hp[2]) );
+    }
+
+    return ids;
+}
+
+void
+Solv3DCameraTracker::resetScene()
+{
+    beginChanges();
+    for (int d = 0; d < 3; ++d) {
+        _scTranslate.lock()->setValue(0., ViewSpec::all(), d);
+        _scRotate.lock()->setValue(0., ViewSpec::all(), d);
+    }
+    _sceneScale.lock()->setValue(1.);
+    endChanges();
+    writeOutputs();
+}
+
+void
+Solv3DCameraTracker::sceneFromSelection(int action)
+{
+    if (!_solve.ok) {
+        setStatus("solve first");
+
+        return;
+    }
+    std::vector<Solv3D::Vec3> P;
+    selectedSolved(&P);
+    const int need[4] = { 3, 1, 1, 2 };
+    if ( (int)P.size() < need[action] ) {
+        const char* msg[4] = { "select 3 or more solved tracks on the floor (Shift+click)", "select 1 or more solved tracks",
+                               "select 1 solved track", "select 2 solved tracks" };
+        setStatus(msg[action]);
+
+        return;
+    }
+    Solv3D::Mat4 R = sceneRotation();
+    double s = std::max( 1e-9, _sceneScale.lock()->getValue() );
+    Solv3D::Vec3 T( _scTranslate.lock()->getValue(0), _scTranslate.lock()->getValue(1), _scTranslate.lock()->getValue(2) );
+    Solv3D::Vec3 c;
+    for (const Solv3D::Vec3& p : P) {
+        c = c + p;
+    }
+    c = c * (1.0 / P.size());
+    std::string done;
+    if (action == 0) {
+        // plane through the points (smallest axis of their spread), camera above it
+        Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+        for (const Solv3D::Vec3& p : P) {
+            Eigen::Vector3d d(p.x - c.x, p.y - c.y, p.z - c.z);
+            cov += d * d.transpose();
+        }
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
+        Eigen::Vector3d n = es.eigenvectors().col(0).normalized();
+        double cp[3] = { 0, 0, 0 }, rr[3];
+        if ( !_solve.cams.empty() ) {
+            SolvTrack::hostCamera(_solve.cams.begin()->second, cp, rr);
+        }
+        if ( n.dot( Eigen::Vector3d(cp[0] - c.x, cp[1] - c.y, cp[2] - c.z) ) < 0 ) {
+            n = -n;
+        }
+        Eigen::Quaterniond q = Eigen::Quaterniond::FromTwoVectors( n, Eigen::Vector3d(0, 1, 0) );
+        Eigen::Matrix3d Rm = q.toRotationMatrix();
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                R.m[i][j] = Rm(i, j);
+            }
+        }
+        T = R.vector(c * s) * -1.0;
+        done = "ground plane set";
+    } else if (action == 1) {
+        T = R.vector(c * s) * -1.0;
+        done = "origin set";
+    } else if (action == 2) {
+        const Solv3D::Vec3 q = R.vector(P[0] * s) + T;
+        const double ang = std::atan2(q.z, q.x) * 180. / 3.14159265358979323846;
+        const Solv3D::Mat4 Ry = Solv3D::Mat4::rotateXYZ( Solv3D::Vec3(0, ang, 0) );
+        R = Ry * R;
+        T = Ry.vector(T);
+        done = "X axis set";
+    } else {
+        const double d = std::sqrt( Solv3D::dot(P[0] - P[1], P[0] - P[1]) );
+        if (d < 1e-12) {
+            setStatus("the 2 tracks are at the same place");
+
+            return;
+        }
+        const double sNew = _scDistance.lock()->getValue() / d;
+        T = T * (sNew / s);
+        s = sNew;
+        done = "scale set";
+    }
+    beginChanges();
+    setSceneRotation(R);
+    for (int d = 0; d < 3; ++d) {
+        _scTranslate.lock()->setValue(T[d], ViewSpec::all(), d);
+    }
+    _sceneScale.lock()->setValue(s);
+    endChanges();
+    writeOutputs();
+    setStatus(done);
 }
 
 // ---------------------------------------------------------------------------- lens
@@ -1342,6 +1609,20 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
         if (!_running) {
             deleteRejected(true);
         }
+    } else if ( k == _btnGround.lock().get() ) {
+        sceneFromSelection(0);
+    } else if ( k == _btnOrigin.lock().get() ) {
+        sceneFromSelection(1);
+    } else if ( k == _btnXAxis.lock().get() ) {
+        sceneFromSelection(2);
+    } else if ( k == _btnScale.lock().get() ) {
+        sceneFromSelection(3);
+    } else if ( k == _btnResetScene.lock().get() ) {
+        resetScene();
+    } else if ( ( (k == _scTranslate.lock().get()) || (k == _scRotate.lock().get()) ) && (reason != eValueChangedReasonTimeChanged) ) {
+        if (_solve.ok) {
+            writeOutputs();
+        }
     } else if ( k == _newLensLine.lock().get() ) {
         _lineOpen = false;
         setStatus("next click starts a new line");
@@ -1491,7 +1772,7 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
             continue;
         }
         const bool user = (t.type == SolvTrack::eTrackUser);
-        const bool sel = (t.id == _selTrack);
+        const bool sel = (t.id == _selTrack) || _selSet.count(t.id);
         double x, y;
         toCanon(m->x, m->y, &x, &y);
         float c[3];
@@ -1608,8 +1889,19 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
         }
     }
     if (best) {
+        if (_shift) {
+            // Shift: add / remove from the selection
+            if ( _selSet.count(best) ) {
+                _selSet.erase(best);
+            } else {
+                _selSet.insert(best);
+            }
+        } else {
+            _selSet.clear();
+            _selSet.insert(best);
+        }
         _selTrack = best;
-        _dragTrack = bestUser ? best : 0;
+        _dragTrack = (bestUser && !_shift) ? best : 0;
         {
             std::lock_guard<std::mutex> g(_setLock);
             for (const Track& t : _set.tracks) {
@@ -1640,8 +1932,9 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
 
         return true;
     }
-    if (_selTrack) {
+    if ( (_selTrack || !_selSet.empty()) && !_shift ) {
         _selTrack = 0;
+        _selSet.clear();
         redrawOverlayInteract();
 
         return true;
@@ -1688,11 +1981,13 @@ Solv3DCameraTracker::onOverlayPenUp(double, const RenderScale &, ViewIdx, const 
 bool
 Solv3DCameraTracker::onOverlayKeyDown(double, const RenderScale &, ViewIdx, Key key, KeyboardModifiers)
 {
-    if ( (key == Key_Control_L) || (key == Key_Control_R) ) {
+    if ( (key == Key_Shift_L) || (key == Key_Shift_R) ) {
+        _shift = true;
+    } else if ( (key == Key_Control_L) || (key == Key_Control_R) ) {
         _ctrl = true;
     } else if ( (key == Key_Alt_L) || (key == Key_Alt_R) ) {
         _alt = true;
-    } else if ( ( (key == Key_Delete) || (key == Key_BackSpace) ) && _selTrack && !_running ) {
+    } else if ( ( (key == Key_Delete) || (key == Key_BackSpace) ) && (_selTrack || !_selSet.empty()) && !_running ) {
         deleteSelected();
 
         return true;
@@ -1704,7 +1999,9 @@ Solv3DCameraTracker::onOverlayKeyDown(double, const RenderScale &, ViewIdx, Key 
 bool
 Solv3DCameraTracker::onOverlayKeyUp(double, const RenderScale &, ViewIdx, Key key, KeyboardModifiers)
 {
-    if ( (key == Key_Control_L) || (key == Key_Control_R) ) {
+    if ( (key == Key_Shift_L) || (key == Key_Shift_R) ) {
+        _shift = false;
+    } else if ( (key == Key_Control_L) || (key == Key_Control_R) ) {
         _ctrl = false;
     } else if ( (key == Key_Alt_L) || (key == Key_Alt_R) ) {
         _alt = false;
@@ -1718,8 +2015,66 @@ Solv3DCameraTracker::onOverlayFocusLost(double, const RenderScale &, ViewIdx)
 {
     _ctrl = false;
     _alt = false;
+    _shift = false;
 
     return false;
+}
+
+// ============================================================================ PointCloud
+
+std::string
+Solv3DPointCloud::getPluginDescription() const
+{
+    return "The 3D points of a camera solve (made by CameraTracker > Output > create). The points follow the tracker when linked. "
+           "Use it to place geometry, cards and projections where the tracked features are.";
+}
+
+void
+Solv3DPointCloud::initializeKnobs()
+{
+    KnobPagePtr page = makePage(this, "PointCloud");
+    _prim.create(this, page, 2 /* subcomponent */);
+    makeDivider(this, page, "points_divider");
+    _pointSize = makeDouble(this, page, "point_size", "point size", 1, 3., 1., 10., "Size of the points in the 3D viewer (pixels).");
+    _pointSize.lock()->setAnimationEnabled(false);
+    KnobStringPtr pts = AppManager::createKnob<KnobString>( this, std::string("points") );
+    pts->setName("points");
+    pts->setSecretByDefault(true);
+    pts->setAnimationEnabled(false);
+    page->addKnob(pts);
+    _points = pts;
+    _xf.create(this, page);
+    _geo.create(this, page);
+    _geo.createDisplay(this);
+}
+
+void
+Solv3DPointCloud::buildScene(double t, Solv3D::Scene* scene)
+{
+    const std::string text = _points.lock()->getValue();
+    std::shared_ptr<Solv3D::Mesh> m;
+    {
+        std::lock_guard<std::mutex> g(_cacheLock);
+        if ( !_cacheMesh || (text != _cacheText) ) {
+            std::shared_ptr<Solv3D::Mesh> nm = std::make_shared<Solv3D::Mesh>();
+            std::istringstream in(text);
+            double x, y, z, r, gg, b;
+            while (in >> x >> y >> z >> r >> gg >> b) {
+                nm->points.push_back( Solv3D::Vec3(x, y, z) );
+                nm->pointColors.push_back( Solv3D::Vec3(r, gg, b) );
+            }
+            _cacheText = text;
+            _cacheMesh = nm;
+        }
+        m = std::make_shared<Solv3D::Mesh>(*_cacheMesh);
+    }
+    m->pointSize = _pointSize.lock()->getValueAtTime(t);
+    const std::string pp = primPath();
+    Solv3D::Prim& p = scene->define(pp, Solv3D::PrimType::Mesh);
+    p.mesh = m;
+    p.local = _xf.matrix(t);
+    _geo.apply( scene, t, nodeName(), pp );
+    _prim.apply(scene, t, pp);
 }
 
 NATRON_NAMESPACE_EXIT
