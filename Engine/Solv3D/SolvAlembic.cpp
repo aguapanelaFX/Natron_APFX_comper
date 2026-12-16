@@ -228,7 +228,9 @@ writeChildren(OObject parent, const Scene& scene, const std::string& path)
                 ids.push_back( (uint64_t)i );
             }
             OPoints op( x, leafName(kv.first) + "Shape" );
-            OPointsSchema::Sample ps( V3fArraySample(pts), UInt64ArraySample(ids) );
+            const V3fArraySample posS(pts);
+            const UInt64ArraySample idS(ids);
+            OPointsSchema::Sample ps(posS, idS);
             op.getSchema().set(ps);
         } else if ( (p.type == PrimType::Mesh) && p.mesh ) {
             const Mesh& me = *p.mesh;
