@@ -71,6 +71,10 @@ struct SolveSettings
     double outlierPx = 3;       // markers further than this from their solved point are not used
     double focalSmooth = 1;     // varying focal: smoothness weight
     int minTrackLength = 4;     // shorter tracks are not used by the solver
+    // rolling shutter: rows are exposed one after the other; readout = time from the first to the
+    // last row as a fraction of the frame time (0 = global shutter)
+    int rollingShutter = 0;     // 0 off, 1 known readout, 2 solve the readout
+    double readout = 0.5;
 };
 
 struct SolvedCamera
@@ -89,6 +93,7 @@ struct SolveResult
     std::map<int, SolvedCamera> cams;   // frame -> camera
     double k1 = 0, k2 = 0;               // lens (division model, see below)
     double lensCx = 0, lensCy = 0;       // distortion centre offset (half largest side units, y down)
+    double readout = 0;                  // rolling shutter readout (0 = global shutter)
     double rms = 0;                      // whole solve (pixels)
     int keyA = 0, keyB = 0;
     bool tripod = false;
@@ -111,6 +116,8 @@ void computeErrors(TrackSet& set, SolveResult* r);
 
 // project a world point with a solved camera (lens applied); false when behind the camera
 bool projectPoint(const SolveResult& r, const SolvedCamera& c, double X, double Y, double Z, double* u, double* v);
+// same with the rolling shutter of the solve (the row sees the camera between this frame and the next / previous one)
+bool projectPointAt(const SolveResult& r, int frame, double X, double Y, double Z, double* u, double* v);
 // remove the solved lens from a plate position
 void undistortPoint(const SolveResult& r, double u, double v, double* uu, double* vu);
 
@@ -126,6 +133,13 @@ struct LensLinesResult
 };
 bool lensFromLines(const std::vector<std::vector<std::pair<double, double> > >& lines, int width, int height,
                    bool useK2, bool solveCenter, LensLinesResult* out);
+
+// COLMAP text model (cameras.txt, images.txt, points3D.txt) for Gaussian splatting / photogrammetry.
+// The scene setup (host axes, Y up) is applied: p' = R * (scale * p) + T, R row major. The lens is
+// written as SIMPLE_RADIAL (first-order match of the division model). namePattern: printf pattern of
+// the image file names with the frame number (e.g. "%04d.png").
+bool writeColmap(const std::string& folder, const TrackSet& set, const SolveResult& r, const double Rhost[9], double scale,
+                 const double Thost[3], const std::string& namePattern, std::string* message);
 
 // host convention: world Y up; camera x right, y up, looking down -Z.
 // position + rotation XYZ in degrees (R = Rz * Ry * Rx)

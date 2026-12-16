@@ -218,7 +218,19 @@ writeChildren(OObject parent, const Scene& scene, const std::string& path)
         }
         xs.setMatrix(m);
         x.getSchema().set(xs);
-        if ( (p.type == PrimType::Mesh) && p.mesh ) {
+        if ( (p.type == PrimType::Mesh) && p.mesh && p.mesh->faceVertexCounts.empty() && !p.mesh->points.empty() ) {
+            // point cloud (camera tracker)
+            std::vector<V3f> pts;
+            std::vector<uint64_t> ids;
+            for (size_t i = 0; i < p.mesh->points.size(); ++i) {
+                const Vec3& v = p.mesh->points[i];
+                pts.push_back( V3f( (float)v.x, (float)v.y, (float)v.z ) );
+                ids.push_back( (uint64_t)i );
+            }
+            OPoints op( x, leafName(kv.first) + "Shape" );
+            OPointsSchema::Sample ps( V3fArraySample(pts), UInt64ArraySample(ids) );
+            op.getSchema().set(ps);
+        } else if ( (p.type == PrimType::Mesh) && p.mesh ) {
             const Mesh& me = *p.mesh;
             std::vector<V3f> pts;
             for (const Vec3& v : me.points) {

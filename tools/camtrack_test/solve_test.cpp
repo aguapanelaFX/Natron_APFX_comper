@@ -13,6 +13,7 @@
 #include <cmath>
 #include <random>
 #include <chrono>
+#include <functional>
 #include <algorithm>
 
 #include <Eigen/Dense>
@@ -57,7 +58,8 @@ int main(int argc, char** argv)
 
     // scene: ground + walls + scattered points (units: cm)
     std::vector<V3> P;
-    for (int i = 0; i < 3000; ++i) {
+    const int nScene = argc > 8 ? atoi(argv[8]) : 3000;
+    for (int i = 0; i < nScene; ++i) {
         double r = (U(rng) + 1) * 0.5;
         if (r < 0.4) {
             P.push_back(V3(U(rng) * 800, -150, 400 + U(rng) * 700));               // ground (y = -150)
@@ -94,7 +96,40 @@ int main(int argc, char** argv)
         }
     }
     const double hw = W * 0.5;
-    auto proj = [&](int t, const V3& X, double* u, double* v) -> bool {
+    const double rsTrue = argc > 9 ? atof(argv[9]) : 0.0;
+    const int rsMode = argc > 10 ? atoi(argv[10]) : 0;
+    std::function<bool(int, const V3&, double*, double*)> proj;
+    auto projBase = [&](const M3& R, const V3& C, double f, const V3& X, double* u, double* v) -> bool {
+        V3 p = R * (X - C);
+        if (p.z() < 1) {
+            return false;
+        }
+        double xu = f * p.x() / p.z() / hw, yu = f * p.y() / p.z() / hw, xd = xu, yd = yu;
+        for (int i = 0; i < 50; ++i) {
+            double d = 1 + k1 * (xd * xd + yd * yd);
+            xd = xu * d;
+            yd = yu * d;
+        }
+        *u = W * 0.5 + xd * hw;
+        *v = H * 0.5 + yd * hw;
+        return true;
+    };
+    auto projRS = [&](int t, const V3& X, double* u, double* v) -> bool {
+        if (!projBase(Rs[t], Cs[t], fs[t], X, u, v)) return false;
+        if (rsTrue > 0) {
+            for (int it = 0; it < 3; ++it) {
+                int nb = t + (*v >= H * 0.5 ? 1 : -1);
+                if (nb < 0 || nb >= N) break;
+                double tau = rsTrue * std::fabs(*v / H - 0.5);
+                Eigen::Quaterniond q0(Rs[t]), q1(Rs[nb]);
+                M3 R = q0.slerp(tau, q1).toRotationMatrix();
+                V3 C = Cs[t] + tau * (Cs[nb] - Cs[t]);
+                if (!projBase(R, C, fs[t], X, u, v)) return false;
+            }
+        }
+        return *u > 10 && *v > 10 && *u < W - 10 && *v < H - 10;
+    };
+    auto projOld = [&](int t, const V3& X, double* u, double* v) -> bool {
         V3 p = Rs[t] * (X - Cs[t]);
         if (p.z() < 1) {
             return false;
@@ -111,6 +146,8 @@ int main(int argc, char** argv)
 
         return *u > 10 && *v > 10 && *u < W - 10 && *v < H - 10;
     };
+    (void)projOld;
+    proj = projRS;
     TrackSet set;
     set.width = W;
     set.height = H;
@@ -153,6 +190,8 @@ int main(int argc, char** argv)
     s.focalMode = focalVar ? eFocalUnknownVarying : eFocalUnknownConstant;
     s.lens = lensSolve ? eLensSolve : eLensNone;
     s.motion = motion == 2 ? eMotionTripod : eMotionFree;
+    s.rollingShutter = rsMode;
+    s.readout = rsTrue;
     SolveResult r;
     auto t0 = std::chrono::steady_clock::now();
     bool ok = solveCamera(set, 0, N - 1, s, &r, ProgressFn());
@@ -213,7 +252,7 @@ int main(int argc, char** argv)
         solvedTracks += t.solved;
     }
     (void)solvedBad;
-    printf("frames solved %zu / %d, points %d, solve error %.3f px\n", r.cams.size(), N, solvedTracks, r.rms);
+    printf("frames solved %zu / %d, points %d, solve error %.3f px, readout %.3f (true %.3f)\n", r.cams.size(), N, solvedTracks, r.rms, r.readout, rsTrue);
     // host camera check: Euler XYZ (R = Rz Ry Rx) camera -> world, y up, looking down -Z
     {
         double worst = 0;
@@ -251,6 +290,15 @@ int main(int argc, char** argv)
         bool ok2 = refineSolve(set, s, &r, ProgressFn());
         printf("refine after deleting %zu rejected tracks: %s - %s (%.2f s)\n", before - set.tracks.size(), ok2 ? "ok" : "FAILED",
                r.message.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - r0).count());
+    }
+    {
+        // COLMAP export with a scene setup (rotation 30 deg around Y, scale 2, offset)
+        const double a = 0.5235987756;
+        double R9[9] = { std::cos(a), 0, std::sin(a), 0, 1, 0, -std::sin(a), 0, std::cos(a) }, T3[3] = { 10, -5, 3 };
+        std::string msg;
+        system("mkdir -p /tmp/colmap_test");
+        writeColmap("/tmp/colmap_test", set, r, R9, 2.0, T3, "%04d.png", &msg);
+        printf("%s\n", msg.c_str());
     }
     SolveResult b;
     printf("result serialize round trip: %s\n", (b.deserialize(r.serialize()) && b.cams.size() == r.cams.size()) ? "ok" : "FAILED");

@@ -101,7 +101,10 @@ private:
     void loadLensLines();
     void saveLensLines();
     void calculateLensFromLines();
-    void exportLens(bool undistort);
+    NodePtr exportLens(bool undistort);
+    void createCardFromSelection();
+    void exportColmap();
+    void sceneTransform(Solv3D::Mat4* R, double* scale, Solv3D::Vec3* T) const;
     // scene setup
     std::vector<int> selectedSolved(std::vector<Solv3D::Vec3>* rawPts);
     void sceneFromSelection(int action);   // 0 ground plane, 1 origin, 2 x axis, 3 scale
@@ -163,7 +166,12 @@ private:
     KnobStringWPtr _outPoints;
     // scene
     KnobDoubleWPtr _scTranslate, _scRotate, _scDistance;
-    KnobButtonWPtr _btnGround, _btnOrigin, _btnXAxis, _btnScale, _btnResetScene;
+    KnobButtonWPtr _btnGround, _btnOrigin, _btnXAxis, _btnScale, _btnResetScene, _btnCard;
+    KnobChoiceWPtr _rsMode;
+    KnobDoubleWPtr _rsReadout, _oReadout;
+    KnobPathWPtr _colmapFolder;
+    KnobStringWPtr _colmapNames;
+    KnobButtonWPtr _colmapBtn;
 };
 
 // point cloud from a camera solve: the points knob is linked to (or a copy of) the tracker's points

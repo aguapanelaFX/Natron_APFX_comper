@@ -506,7 +506,8 @@ static void
 writePrim(std::ostringstream& o, const Scene& s, const Prim& p, int depth)
 {
     const std::string ind( (size_t)depth * 4, ' ' );
-    o << ind << "def " << usdTypeName(p.type) << " \"" << leafName(p.path) << "\"\n" << ind << "{\n";
+    const bool pointCloud = (p.type == PrimType::Mesh) && p.mesh && p.mesh->faceVertexCounts.empty() && !p.mesh->points.empty();
+    o << ind << "def " << (pointCloud ? "Points" : usdTypeName(p.type)) << " \"" << leafName(p.path) << "\"\n" << ind << "{\n";
     const std::string in2 = ind + "    ";
     // USD matrices are row-vector (p * M): write the transpose
     const Mat4 t = p.local.transposed();
@@ -518,7 +519,22 @@ writePrim(std::ostringstream& o, const Scene& s, const Prim& p, int depth)
     if (!p.visible) {
         o << in2 << "token visibility = \"invisible\"\n";
     }
-    if ( (p.type == PrimType::Mesh) && p.mesh ) {
+    if (pointCloud) {
+        // point cloud (camera tracker): UsdGeomPoints with a width and a colour per point
+        const Mesh& m = *p.mesh;
+        o << in2 << "point3f[] points = [";
+        for (size_t i = 0; i < m.points.size(); ++i) {
+            o << (i ? ", " : "") << "(" << m.points[i].x << ", " << m.points[i].y << ", " << m.points[i].z << ")";
+        }
+        o << "]\n" << in2 << "float[] widths = [" << m.pointSize * 0.5 << "] (\n" << in2 << "    interpolation = \"constant\"\n" << in2 << ")\n";
+        if ( m.pointColors.size() == m.points.size() ) {
+            o << in2 << "color3f[] primvars:displayColor = [";
+            for (size_t i = 0; i < m.pointColors.size(); ++i) {
+                o << (i ? ", " : "") << "(" << m.pointColors[i].x << ", " << m.pointColors[i].y << ", " << m.pointColors[i].z << ")";
+            }
+            o << "] (\n" << in2 << "    interpolation = \"vertex\"\n" << in2 << ")\n";
+        }
+    } else if ( (p.type == PrimType::Mesh) && p.mesh ) {
         const Mesh& m = *p.mesh;
         o << in2 << "int[] faceVertexCounts = [";
         for (size_t i = 0; i < m.faceVertexCounts.size(); ++i) {
