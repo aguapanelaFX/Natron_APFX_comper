@@ -238,7 +238,26 @@ jobs:
           if wget -q "${URL}" -O "${RUNNER_TEMP}/plugins.zip" && [ -s "${RUNNER_TEMP}/plugins.zip" ]; then
             mkdir -p "${DIR}" && unzip -q -o "${RUNNER_TEMP}/plugins.zip" -d "${DIR}"
             ls "${DIR}"
-            echo "found=true" >> $GITHUB_OUTPUT
+            # MSYS2 updates its libraries all the time: a prebuilt plugin may need a DLL whose name has
+            # changed since it was built. Then the plugins are rebuilt (and republished) by this build.
+            MISSING=""
+            SYS_DLLS=$(ls /c/Windows/System32 2>/dev/null | tr 'A-Z' 'a-z')
+            for f in $(find "${DIR}" -iname '*.ofx'); do
+              for d in $(objdump -p "$f" 2>/dev/null | awk '/DLL Name:/ { print $3 }' | tr -d '\r'); do
+                [ -f "${MSYSTEM_PREFIX}/bin/${d}" ] && continue
+                [ -f "$(dirname "$f")/${d}" ] && continue
+                echo "${SYS_DLLS}" | grep -qx "$(echo "${d}" | tr 'A-Z' 'a-z')" && continue
+                MISSING="${MISSING} $(basename "$f"):${d}"
+              done
+            done
+            if [ -n "${MISSING}" ]; then
+              echo "SOLVFX: prebuilt plugins need DLLs that MSYS2 no longer has:${MISSING}"
+              echo "SOLVFX: rebuilding the plugins against the current libraries."
+              rm -rf "${DIR}"
+              echo "found=stale" >> $GITHUB_OUTPUT
+            else
+              echo "found=true" >> $GITHUB_OUTPUT
+            fi
           else
             echo "No prebuilt plugins in the release yet: they will be built and published."
             echo "found=false" >> $GITHUB_OUTPUT
@@ -246,7 +265,7 @@ jobs:
 
       - name: Restore prebuilt plugins (test build, Actions cache fallback)
         id: restore-plugins
-        if: ${{ inputs.test_build && steps.release-plugins.outputs.found != 'true' }}
+        if: ${{ inputs.test_build && steps.release-plugins.outputs.found == 'false' }}
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.PLUGINS_CACHE_DIR }}
