@@ -1601,6 +1601,7 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DAssignMaterial>(QString(), false, false);
     registerBuiltInPlugin<Solv3DHDRILight>(QString(), false, false);
     registerBuiltInPlugin<Solv3DNormals>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DEditGeo>(QString(), false, false);
     registerBuiltInPlugin<Solv3DScanline>(QString(), false, false);
     registerBuiltInPlugin<RotoSmear>(QString::fromUtf8(""), false, true);
     registerBuiltInPlugin<PrecompNode>(QString::fromUtf8(NATRON_IMAGES_PATH "precompNodeIcon.png"), false, false);

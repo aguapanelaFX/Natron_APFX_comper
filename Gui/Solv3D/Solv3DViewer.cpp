@@ -14,7 +14,9 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <set>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -44,6 +46,7 @@
 #include "Engine/NodeGuiI.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/Solv3D/Solv3DNodes.h"
+#include "Engine/Solv3D/SolvEditGeo.h"
 
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
@@ -883,6 +886,9 @@ Solv3DGLWidget::paintGL()
     ++_frameNo;
     drawScene(_scene, V, false);
     drawScene(_templ, V, true);
+    if (_component != eCompObject) {
+        drawComponents(V);
+    }
     // free buffers of meshes not drawn for a while
     if (_gpu.size() > 64) {
         for (std::map<U64, GpuMesh>::iterator it = _gpu.begin(); it != _gpu.end(); ) {
@@ -904,6 +910,11 @@ Solv3DGLWidget::paintGL()
     QPainter painter(this);
     drawGizmo2D(painter);
     drawHud(painter);
+    if (_rubber) {
+        painter.setPen( QPen(QColor(0xff, 0xd2, 0x57), 1.) );
+        painter.setBrush( QColor(0xff, 0xd2, 0x57, 24) );
+        painter.drawRect( QRect(_rubberFrom, _last).normalized() );
+    }
     painter.end();
 }
 
@@ -1093,7 +1104,7 @@ linearPart(const Mat4& m)
 }
 
 void
-Solv3DGLWidget::setGizmo(bool on, const Mat4& parentWorld, const Mat4& world, const Vec3& pivot, const std::string& node)
+Solv3DGLWidget::setGizmo(bool on, const Mat4& parentWorld, const Mat4& world, const Vec3& pivot, const std::string& node, const Mat4& frame)
 {
     if ( (_gDrag != ePartNone) && (node != _gNode) ) {
         return; // the dragged node keeps its handle
@@ -1104,6 +1115,9 @@ Solv3DGLWidget::setGizmo(bool on, const Mat4& parentWorld, const Mat4& world, co
     _gWorld = world;
     _gPivot = pivot;
     _gOrigin = world.point(pivot);
+    if (_gDrag == ePartNone) {
+        _gFrame = frame;
+    }
 }
 
 void
@@ -1209,7 +1223,7 @@ Solv3DGLWidget::gizmoAxes(Vec3 ax[3]) const
     for (int i = 0; i < 3; ++i) {
         Vec3 e;
         (i == 0 ? e.x : (i == 1 ? e.y : e.z) ) = 1.;
-        const Vec3 v = _gWorld.vector(e);
+        const Vec3 v = _gWorld.vector( _gFrame.vector(e) );
         const double l = std::sqrt( dot(v, v) );
         ax[i] = l > 1e-12 ? v * (1. / l) : e;
     }
@@ -1742,7 +1756,7 @@ Solv3DGLWidget::dragManip(const QPoint& pos)
         onManipSet(2, e, 0.);
         // the handle turns with the object (local space)
         if (_space == 0) {
-            const Mat4 W = S * eulerToMatrix(e, _gStart.rotOrder);
+            const Mat4 W = S * eulerToMatrix(e, _gStart.rotOrder) * _gFrame;
             for (int i = 0; i < 3; ++i) {
                 Vec3 u;
                 (i == 0 ? u.x : (i == 1 ? u.y : u.z) ) = 1.;
@@ -1873,6 +1887,9 @@ Solv3DGLWidget::mousePressEvent(QMouseEvent* e)
         if (h != ePartNone) {
             beginManip(h, e->pos());
             _moved = true; // no pick on release
+        } else if (_component != eCompObject) {
+            _rubber = true;
+            _rubberFrom = e->pos();
         }
     }
     setFocus();
@@ -1888,6 +1905,11 @@ Solv3DGLWidget::mouseMoveEvent(QMouseEvent* e)
     }
     if (_gDrag != ePartNone) {
         dragManip( e->pos() );
+
+        return;
+    }
+    if (_rubber) {
+        update();
 
         return;
     }
@@ -1942,6 +1964,14 @@ Solv3DGLWidget::mouseReleaseEvent(QMouseEvent* e)
 {
     if (_gDrag != ePartNone) {
         endManip();
+        _dragMode = 0;
+
+        return;
+    }
+    if ( _rubber && (e->button() == Qt::LeftButton) ) {
+        _rubber = false;
+        const bool ctrl = e->modifiers() & Qt::ControlModifier;
+        pickComponents( QRect( _rubberFrom, e->pos() ).normalized(), !_moved, e->modifiers() & Qt::ShiftModifier, ctrl );
         _dragMode = 0;
 
         return;
@@ -2184,6 +2214,436 @@ private:
     bool _first;
 };
 
+// ---------------------------------------------------------------- geometry editing (points, edges, faces)
+void
+Solv3DGLWidget::setComponents(int component,
+                              const std::vector<EditMesh>& meshes)
+{
+    _component = component;
+    _editMeshes = meshes;
+    _editBvh.reset();
+    if (component == eCompObject) {
+        _rubber = false;
+    }
+    update();
+}
+
+void
+Solv3DGLWidget::clearPicked()
+{
+    _pickPoints.clear();
+    _pickEdges.clear();
+    _pickFaces.clear();
+    _pickPath.clear();
+    update();
+}
+
+void
+Solv3DGLWidget::setPickedFaces(const std::vector<int>& faces)
+{
+    _pickPoints.clear();
+    _pickEdges.clear();
+    _pickFaces = faces;
+    update();
+}
+
+const Solv3DGLWidget::EditMesh*
+Solv3DGLWidget::editMesh(const std::string& path) const
+{
+    for (const EditMesh& m : _editMeshes) {
+        if (m.path == path) {
+            return &m;
+        }
+    }
+
+    return 0;
+}
+
+std::vector<int>
+Solv3DGLWidget::pickedPoints() const
+{
+    const EditMesh* m = editMesh(_pickPath);
+    if (!m) {
+        return std::vector<int>();
+    }
+    std::vector<int> out;
+    if (_component == eCompFaces) {
+        out = pointsOfFaces(*m->mesh, _pickFaces);
+    } else if (_component == eCompEdges) {
+        for (const std::pair<int, int>& e : _pickEdges) {
+            out.push_back(e.first);
+            out.push_back(e.second);
+        }
+    } else {
+        out = _pickPoints;
+    }
+    std::sort( out.begin(), out.end() );
+    out.erase( std::unique( out.begin(), out.end() ), out.end() );
+    const int n = (int)m->mesh->points.size();
+    out.erase( std::remove_if( out.begin(), out.end(), [n](int i) { return (i < 0) || (i >= n); } ), out.end() );
+
+    return out;
+}
+
+Mat4
+Solv3DGLWidget::pickedFrame() const
+{
+    const EditMesh* m = editMesh(_pickPath);
+    Mat4 f;
+    if ( !m || (_component != eCompFaces) || _pickFaces.empty() ) {
+        return f;
+    }
+    const std::set<int> faces( _pickFaces.begin(), _pickFaces.end() );
+    Vec3 n;
+    size_t at = 0;
+    for (size_t i = 0; i < m->mesh->faceVertexCounts.size(); ++i) {
+        const int c = m->mesh->faceVertexCounts[i];
+        if ( faces.count( (int)i ) ) {
+            const Vec3& a = m->mesh->points[m->mesh->faceVertexIndices[at]];
+            for (int k = 1; k + 1 < c; ++k) {
+                n = n + cross(m->mesh->points[m->mesh->faceVertexIndices[at + k]] - a, m->mesh->points[m->mesh->faceVertexIndices[at + k + 1]] - a);
+            }
+        }
+        at += c;
+    }
+    if (dot(n, n) < 1e-24) {
+        return f;
+    }
+    const Vec3 y = normalize(n);
+    const Vec3 x = normalize( cross(std::fabs(y.y) < 0.99 ? Vec3(0, 1, 0) : Vec3(0, 0, -1), y) ), z = cross(x, y);
+    f.m[0][0] = x.x; f.m[1][0] = x.y; f.m[2][0] = x.z;
+    f.m[0][1] = y.x; f.m[1][1] = y.y; f.m[2][1] = y.z;
+    f.m[0][2] = z.x; f.m[1][2] = z.y; f.m[2][2] = z.z;
+
+    return f;
+}
+
+void
+Solv3DGLWidget::projectMesh(const EditMesh& m,
+                            CompView* v) const
+{
+    Mat4 P, V;
+    viewMatrices(&P, &V);
+    const Mat4 M = P * V * m.world;
+    const size_t n = m.mesh->points.size();
+    v->x.resize(n);
+    v->y.resize(n);
+    v->z.resize(n);
+    v->seen.assign(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3& p = m.mesh->points[i];
+        double c[4];
+        for (int k = 0; k < 4; ++k) {
+            c[k] = M.m[k][0] * p.x + M.m[k][1] * p.y + M.m[k][2] * p.z + M.m[k][3];
+        }
+        const bool front = c[3] > 1e-9;
+        v->x[i] = front ? (c[0] / c[3] * 0.5 + 0.5) * width() : 0.;
+        v->y[i] = front ? ( 1. - (c[1] / c[3] * 0.5 + 0.5) ) * height() : 0.;
+        v->z[i] = front ? c[2] / c[3] + 2. : -1.;
+    }
+}
+
+bool
+Solv3DGLWidget::pointSeen(const EditMesh& m,
+                          CompView* v,
+                          int i) const
+{
+    if (v->z[i] < 0.) {
+        return false;
+    }
+    if (v->seen[i] == 0) {
+        const Vec3 w = m.world.point(m.mesh->points[i]);
+        Vec3 o, d;
+        mouseRay(QPoint( (int)std::lround(v->x[i]), (int)std::lround(v->y[i]) ), &o, &d);
+        // from the eye side to just before the point
+        Vec3 to = w - o;
+        const double len = std::sqrt( std::max( 1e-24, dot(to, to) ) );
+        to = to * (1. / len);
+        const float fo[3] = { (float)o.x, (float)o.y, (float)o.z }, fd[3] = { (float)to.x, (float)to.y, (float)to.z };
+        v->seen[i] = ( _editBvh && _editBvh->any( fo, fd, 0.f, (float)(len * 0.998) ) ) ? 2 : 1;
+    }
+
+    return v->seen[i] == 1;
+}
+
+int
+Solv3DGLWidget::faceUnder(const QPoint& p,
+                          std::string* path) const
+{
+    if (!_editBvh) {
+        return -1;
+    }
+    Vec3 o, d;
+    mouseRay(p, &o, &d);
+    const float fo[3] = { (float)o.x, (float)o.y, (float)o.z }, fd[3] = { (float)d.x, (float)d.y, (float)d.z };
+    Bvh::Hit h;
+    if ( !_editBvh->closest(fo, fd, 0.f, &h) ) {
+        return -1;
+    }
+    *path = _editMeshes[_editBvhFace[h.tri].first].path;
+
+    return _editBvhFace[h.tri].second;
+}
+
+// click: the component under the mouse, otherwise the ones inside the rectangle that are not hidden
+void
+Solv3DGLWidget::pickComponents(const QRect& r,
+                               bool click,
+                               bool add,
+                               bool remove)
+{
+    if (!_editBvh) {
+        std::vector<Bvh::Triangle> tris;
+        _editBvhFace.clear();
+        for (size_t mi = 0; mi < _editMeshes.size(); ++mi) {
+            const Mesh& m = *_editMeshes[mi].mesh;
+            size_t at = 0;
+            for (size_t f = 0; f < m.faceVertexCounts.size(); ++f) {
+                const int n = m.faceVertexCounts[f];
+                for (int k = 1; k + 1 < n; ++k) {
+                    const int c[3] = { 0, k, k + 1 };
+                    Bvh::Triangle t;
+                    for (int q = 0; q < 3; ++q) {
+                        const Vec3 p = _editMeshes[mi].world.point(m.points[m.faceVertexIndices[at + c[q]]]);
+                        t.v[q][0] = (float)p.x; t.v[q][1] = (float)p.y; t.v[q][2] = (float)p.z;
+                    }
+                    tris.push_back(t);
+                    _editBvhFace.push_back( std::make_pair( (int)mi, (int)f ) );
+                }
+                at += n;
+            }
+        }
+        _editBvh = std::make_shared<Bvh>();
+        _editBvh->build( tris, (int)std::max(1u, std::thread::hardware_concurrency() ) );
+    }
+    std::string path;
+    std::vector<int> points, faces;
+    std::vector<std::pair<int, int> > edges;
+    const auto segment = [](double px, double py, double ax, double ay, double bx, double by) {
+        const double ex = bx - ax, ey = by - ay, l = ex * ex + ey * ey;
+        const double u = l > 1e-12 ? std::max( 0., std::min( 1., ( (px - ax) * ex + (py - ay) * ey ) / l ) ) : 0.;
+
+        return std::hypot(ax + u * ex - px, ay + u * ey - py);
+    };
+    const auto eachSide = [](const Mesh& m, const std::function<void(int, int, int)>& f) {
+        size_t at = 0;
+        for (size_t i = 0; i < m.faceVertexCounts.size(); ++i) {
+            const int n = m.faceVertexCounts[i];
+            for (int k = 0; k < n; ++k) {
+                f( (int)i, m.faceVertexIndices[at + k], m.faceVertexIndices[at + (k + 1) % n] );
+            }
+            at += n;
+        }
+    };
+    if (click) {
+        const double mx = r.x(), my = r.y();
+        if (_component == eCompFaces) {
+            const int f = faceUnder(r.topLeft(), &path);
+            if (f >= 0) {
+                faces.push_back(f);
+            }
+        } else {
+            double best = 12.;
+            for (const EditMesh& m : _editMeshes) {
+                CompView v;
+                projectMesh(m, &v);
+                if (_component == eCompPoints) {
+                    for (size_t i = 0; i < v.x.size(); ++i) {
+                        const double d = v.z[i] < 0. ? 1e9 : std::hypot(v.x[i] - mx, v.y[i] - my);
+                        if ( (d < best) && pointSeen(m, &v, (int)i) ) {
+                            best = d;
+                            path = m.path;
+                            points.assign(1, (int)i);
+                        }
+                    }
+                } else {
+                    eachSide(*m.mesh, [&](int, int a, int b) {
+                        if ( (v.z[a] < 0.) || (v.z[b] < 0.) ) {
+                            return;
+                        }
+                        const double d = segment(mx, my, v.x[a], v.y[a], v.x[b], v.y[b]);
+                        if ( (d < best) && ( pointSeen(m, &v, a) || pointSeen(m, &v, b) ) ) {
+                            best = d;
+                            path = m.path;
+                            edges.assign( 1, std::make_pair( std::min(a, b), std::max(a, b) ) );
+                        }
+                    });
+                }
+            }
+        }
+    } else {
+        // one mesh at a time: the one already picked when adding, else the one with the most inside
+        size_t most = 0;
+        for (const EditMesh& m : _editMeshes) {
+            if ( (add || remove) && !_pickPath.empty() && (m.path != _pickPath) ) {
+                continue;
+            }
+            CompView v;
+            projectMesh(m, &v);
+            const auto inside = [&](int i) {
+                return (v.z[i] >= 0.) && (v.x[i] >= r.left()) && (v.x[i] <= r.right()) && (v.y[i] >= r.top()) && (v.y[i] <= r.bottom());
+            };
+            std::vector<int> pt, fc;
+            std::vector<std::pair<int, int> > ed;
+            if (_component == eCompPoints) {
+                for (size_t i = 0; i < v.x.size(); ++i) {
+                    if ( inside( (int)i ) && pointSeen(m, &v, (int)i) ) {
+                        pt.push_back( (int)i );
+                    }
+                }
+            } else if (_component == eCompEdges) {
+                eachSide(*m.mesh, [&](int, int a, int b) {
+                    if ( inside(a) && inside(b) && pointSeen(m, &v, a) && pointSeen(m, &v, b) ) {
+                        ed.push_back( std::make_pair( std::min(a, b), std::max(a, b) ) );
+                    }
+                });
+                std::sort( ed.begin(), ed.end() );
+                ed.erase( std::unique( ed.begin(), ed.end() ), ed.end() );
+            } else {
+                // faces whose middle is inside and visible
+                size_t at = 0;
+                for (size_t f = 0; f < m.mesh->faceVertexCounts.size(); ++f) {
+                    const int n = m.mesh->faceVertexCounts[f];
+                    Vec3 c;
+                    for (int k = 0; k < n; ++k) {
+                        c = c + m.mesh->points[m.mesh->faceVertexIndices[at + k]] * (1. / n);
+                    }
+                    at += n;
+                    double sx, sy;
+                    if ( !screenPoint(m.world.point(c), &sx, &sy) || (sx < r.left()) || (sx > r.right()) || (sy < r.top()) || (sy > r.bottom()) ) {
+                        continue;
+                    }
+                    std::string p;
+                    if ( ( faceUnder(QPoint( (int)std::lround(sx), (int)std::lround(sy) ), &p) == (int)f ) && (p == m.path) ) {
+                        fc.push_back( (int)f );
+                    }
+                }
+            }
+            const size_t n = pt.size() + ed.size() + fc.size();
+            if (n > most) {
+                most = n;
+                path = m.path;
+                points.swap(pt);
+                edges.swap(ed);
+                faces.swap(fc);
+            }
+        }
+    }
+    // Shift adds (a click on a picked one takes it out), Ctrl removes, nothing: only these
+    if ( (add || remove) && !_pickPath.empty() && !path.empty() && (path != _pickPath) ) {
+        add = remove = false;
+    }
+    const auto combine = [&](auto* have, const auto& with) {
+        typedef typename std::decay<decltype( (*have)[0] )>::type T;
+        std::set<T> s;
+        if (add || remove) {
+            s.insert( have->begin(), have->end() );
+        }
+        for (const T& i : with) {
+            if ( remove || ( click && add && s.count(i) ) ) {
+                s.erase(i);
+            } else {
+                s.insert(i);
+            }
+        }
+        have->assign( s.begin(), s.end() );
+    };
+    combine(&_pickPoints, points);
+    combine(&_pickEdges, edges);
+    combine(&_pickFaces, faces);
+    if ( !path.empty() || !(add || remove) ) {
+        _pickPath = path;
+    }
+    if (onComponentsPicked) {
+        onComponentsPicked();
+    }
+    update();
+} // Solv3DGLWidget::pickComponents
+
+void
+Solv3DGLWidget::drawComponents(const Mat4& V)
+{
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    // slightly nearer than the surface they lie on
+    glDepthRange(0., 0.9995);
+    for (const EditMesh& em : _editMeshes) {
+        const Mesh& m = *em.mesh;
+        loadMat(GL_MODELVIEW, V * em.world);
+        const bool here = em.path == _pickPath;
+        const int np = (int)m.points.size();
+        // edges of all the faces
+        glLineWidth(1.f);
+        glColor4f(0.08f, 0.08f, 0.08f, 0.7f);
+        glBegin(GL_LINES);
+        size_t at = 0;
+        for (size_t f = 0; f < m.faceVertexCounts.size(); ++f) {
+            const int n = m.faceVertexCounts[f];
+            for (int k = 0; k < n; ++k) {
+                const Vec3& a = m.points[m.faceVertexIndices[at + k]];
+                const Vec3& b = m.points[m.faceVertexIndices[at + (k + 1) % n]];
+                glVertex3d(a.x, a.y, a.z);
+                glVertex3d(b.x, b.y, b.z);
+            }
+            at += n;
+        }
+        glEnd();
+        if (_component == eCompPoints) {
+            glPointSize(5.f);
+            glColor4f(0.08f, 0.08f, 0.08f, 1.f);
+            glBegin(GL_POINTS);
+            for (const Vec3& p : m.points) {
+                glVertex3d(p.x, p.y, p.z);
+            }
+            glEnd();
+            if (here) {
+                glPointSize(7.f);
+                glColor4f(1.f, 0.824f, 0.341f, 1.f);
+                glBegin(GL_POINTS);
+                for (int i : _pickPoints) {
+                    if ( (i >= 0) && (i < np) ) {
+                        glVertex3d(m.points[i].x, m.points[i].y, m.points[i].z);
+                    }
+                }
+                glEnd();
+            }
+        } else if ( here && (_component == eCompEdges) ) {
+            glLineWidth(3.f);
+            glColor4f(1.f, 0.824f, 0.341f, 1.f);
+            glBegin(GL_LINES);
+            for (const std::pair<int, int>& e : _pickEdges) {
+                if ( (e.first >= 0) && (e.first < np) && (e.second >= 0) && (e.second < np) ) {
+                    glVertex3d(m.points[e.first].x, m.points[e.first].y, m.points[e.first].z);
+                    glVertex3d(m.points[e.second].x, m.points[e.second].y, m.points[e.second].z);
+                }
+            }
+            glEnd();
+        } else if (here) {
+            const std::set<int> faces( _pickFaces.begin(), _pickFaces.end() );
+            glColor4f(1.f, 0.824f, 0.341f, 0.45f);
+            glBegin(GL_TRIANGLES);
+            at = 0;
+            for (size_t f = 0; f < m.faceVertexCounts.size(); ++f) {
+                const int n = m.faceVertexCounts[f];
+                if ( faces.count( (int)f ) ) {
+                    for (int k = 1; k + 1 < n; ++k) {
+                        const int c[3] = { 0, k, k + 1 };
+                        for (int q = 0; q < 3; ++q) {
+                            const Vec3& p = m.points[m.faceVertexIndices[at + c[q]]];
+                            glVertex3d(p.x, p.y, p.z);
+                        }
+                    }
+                }
+                at += n;
+            }
+            glEnd();
+        }
+    }
+    glDepthRange(0., 1.);
+    loadMat(GL_MODELVIEW, V);
+} // Solv3DGLWidget::drawComponents
+
 // ---------------------------------------------------------------- view (bar + GL)
 Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
     : QWidget(viewer)
@@ -2231,6 +2691,21 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
         _spaceBtn->setText( QString::fromUtf8("L") );
         _spaceBtn->setToolTip( tr("Handle space: L local, G global, V view (` cycles). Scale always uses local.") );
         h->addWidget(_spaceBtn);
+        // what the clicks pick on the selected EditGeo node (hidden without one)
+        const char* cn[4] = { "object", "points", "edges", "faces" };
+        for (int i = 0; i < 4; ++i) {
+            _compBtn[i] = new QToolButton(bar);
+            _compBtn[i]->setText( QString::fromUtf8(cn[i]) );
+            _compBtn[i]->setToolTip( i == 0 ? tr("Clicks select nodes.")
+                                            : tr("Edit the geometry of the selected EditGeo node: click or drag a rectangle to pick (only what is visible), "
+                                                 "Shift adds, Ctrl removes. Move, rotate or scale with the handles.") );
+            _compBtn[i]->setCheckable(true);
+            _compBtn[i]->setChecked(i == 0);
+            _compBtn[i]->setProperty("solvComponent", i);
+            _compBtn[i]->hide();
+            QObject::connect( _compBtn[i], SIGNAL(clicked()), this, SLOT(onComponentButton()) );
+            h->addWidget(_compBtn[i]);
+        }
     }
     h->addStretch(1);
     _display = new QComboBox(bar);
@@ -2274,7 +2749,35 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
             _manipBtn[i]->setChecked(i == m);
         }
     };
+    _gl->onComponentsPicked = [this]() {
+        EffectInstancePtr e = editGeoOf(_editNode);
+        Solv3DEditGeo* eg = dynamic_cast<Solv3DEditGeo*>( e.get() );
+        if (eg) {
+            eg->setSelectedFaces( _gl->pickedPath(), _component == Solv3DGLWidget::eCompFaces ? _gl->pickedFaces() : std::vector<int>() );
+        }
+        _lastSig = 0; // the handle moves to what is picked
+        refresh();
+    };
     _gl->onManipBegin = [this](Solv3DGLWidget::Xform* x) -> bool {
+        if (_component != Solv3DGLWidget::eCompObject) {
+            // geometry: a transform around the middle of the picked points
+            EffectInstancePtr e = editGeoOf(_editNode);
+            Solv3DEditGeo* eg = dynamic_cast<Solv3DEditGeo*>( e.get() );
+            if ( !eg || _gl->pickedPoints().empty() ) {
+                return false;
+            }
+            *x = Solv3DGLWidget::Xform();
+            x->pivot = _editPivotPoint;
+            _manipStart = *x;
+            _editNow = *x;
+            _editBefore = eg->edits();
+            _editFrame = _gl->pickedFrame();
+            _editPoints = _gl->pickedPoints();
+            _editPath = _gl->pickedPath();
+            _editPivot = false;
+
+            return true;
+        }
         NodePtr n = gizmoNode();
         if (!n) {
             return false;
@@ -2299,6 +2802,16 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
         return true;
     };
     _gl->onManipEnd = [this]() {
+        if (_component != Solv3DGLWidget::eCompObject) {
+            EffectInstancePtr e = editGeoOf(_editNode);
+            Solv3DEditGeo* eg = dynamic_cast<Solv3DEditGeo*>( e.get() );
+            if (eg) {
+                eg->pushEditsUndo(_editBefore, "edit geometry");
+            }
+            _lastSig = 0;
+
+            return;
+        }
         NodePtr n = gizmoNode();
         if ( !n || (_manipWhat == 0) ) {
             return;
@@ -2339,6 +2852,39 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
         _manipWhat = 0;
     };
     _gl->onManipSet = [this](int what, const Vec3& v, double uniform) {
+        if (_component != Solv3DGLWidget::eCompObject) {
+            EffectInstancePtr e = editGeoOf(_editNode);
+            Solv3DEditGeo* eg = dynamic_cast<Solv3DEditGeo*>( e.get() );
+            _editPivot = _editPivot || (what == 5);
+            if (!eg || _editPivot) {
+                return; // points have no pivot of their own
+            }
+            if (what == 1) { _editNow.translate = v; }
+            if (what == 2) { _editNow.rotate = v; }
+            if (what == 3) { _editNow.scale = v; }
+            if (what == 4) { _editNow.uniform = uniform; }
+            const Vec3 s = _editNow.scale * _editNow.uniform;
+            const Mat4 m = Mat4::translate(_editNow.translate + _editNow.pivot) * eulerMatrix(_editNow.rotate, 0) *
+                           _editFrame * Mat4::scale(s) * _editFrame.transposed() * Mat4::translate(_editNow.pivot * -1.);
+            GeoEdit step;
+            step.kind = GeoEdit::eMove;
+            step.path = _editPath;
+            step.ids = _editPoints;
+            step.soft = eg->softRadius();
+            for (int i = 0; i < 12; ++i) {
+                step.m[i] = m.m[i / 4][i % 4];
+            }
+            std::vector<GeoEdit> steps = editsFromText(_editBefore);
+            GeoEdit one;
+            if ( !steps.empty() && mergeMoves(steps.back(), step, &one) ) {
+                steps.back() = one; // moving the same points again: still one step
+            } else {
+                steps.push_back(step);
+            }
+            eg->setEdits( editsToText(steps) );
+
+            return;
+        }
         NodePtr n = gizmoNode();
         if (!n) {
             return;
@@ -2497,6 +3043,70 @@ Solv3DView::refresh()
     // manipulator on the last selected node that has a transform (its own prim in the scene)
     _gizmoNode.clear();
     bool gizmo = false;
+    {
+        // geometry editing: the last selected EditGeo node
+        std::string editNode;
+        Solv3DEditGeo* eg = 0;
+        for (NodesGuiList::const_reverse_iterator it = selection.rbegin(); it != selection.rend() && !eg; ++it) {
+            NodePtr node = (*it) ? (*it)->getNode() : NodePtr();
+            eg = node ? dynamic_cast<Solv3DEditGeo*>( node->getEffectInstance().get() ) : 0;
+            editNode = eg ? node->getFullyQualifiedName() : std::string();
+        }
+        if (editNode != _editNode) {
+            _editNode = editNode;
+            _editSerial = eg ? eg->selectionSerial() : -1;
+            _gl->clearPicked();
+            for (int i = 0; i < 4; ++i) {
+                _compBtn[i]->setVisible(eg != 0);
+            }
+            setComponent(Solv3DGLWidget::eCompObject);
+        }
+        std::vector<Solv3DGLWidget::EditMesh> meshes;
+        if ( eg && (_component != Solv3DGLWidget::eCompObject) ) {
+            Scene own;
+            eg->buildScene(t, &own);
+            for (const auto& kv : own.prims()) {
+                if ( !kv.second.mesh || !kv.second.visible || kv.second.mesh->faceVertexIndices.empty() ) {
+                    continue;
+                }
+                Solv3DGLWidget::EditMesh m;
+                m.path = kv.first;
+                m.mesh = kv.second.mesh;
+                m.world = own.worldMatrix(kv.first);
+                // where the viewer shows it: nodes after this one can have moved it
+                for (const auto& mk : main.prims()) {
+                    if ( mk.second.mesh && (mk.second.node == kv.second.node) && (mk.first.size() >= kv.first.size()) &&
+                         (mk.first.compare(mk.first.size() - kv.first.size(), kv.first.size(), kv.first) == 0) ) {
+                        m.world = main.worldMatrix(mk.first);
+                        break;
+                    }
+                }
+                meshes.push_back(m);
+            }
+            if ( _editSerial != eg->selectionSerial() ) {
+                _editSerial = eg->selectionSerial();
+                _gl->setPickedFaces( eg->selectedFaces() );
+            }
+        }
+        _gl->setComponents(meshes.empty() ? (int)Solv3DGLWidget::eCompObject : _component, meshes);
+        const std::vector<int> pts = _gl->pickedPoints();
+        for (const Solv3DGLWidget::EditMesh& m : meshes) {
+            if ( pts.empty() || ( m.path != _gl->pickedPath() ) ) {
+                continue;
+            }
+            Vec3 c;
+            for (int i : pts) {
+                c = c + m.mesh->points[i] * ( 1. / pts.size() );
+            }
+            _editPivotPoint = c;
+            _gl->setGizmo( true, m.world, m.world, c, "edit:" + editNode, _gl->pickedFrame() );
+            gizmo = true;
+        }
+        if ( !meshes.empty() && !gizmo ) {
+            _gl->setGizmo( false, Mat4(), Mat4(), Vec3() );
+            gizmo = true; // no handle of a node while geometry is edited
+        }
+    }
     for (NodesGuiList::const_reverse_iterator it = selection.rbegin(); it != selection.rend() && !gizmo; ++it) {
         NodePtr node = (*it) ? (*it)->getNode() : NodePtr();
         EffectInstancePtr e = node ? node->getEffectInstance() : EffectInstancePtr();
@@ -2611,6 +3221,44 @@ void
 Solv3DView::onLockToggled(bool on)
 {
     _gl->setLocked(on);
+}
+
+EffectInstancePtr
+Solv3DView::editGeoOf(const std::string& name) const
+{
+    if ( name.empty() || !_gui || !_gui->getApp() ) {
+        return EffectInstancePtr();
+    }
+    NodePtr n = _gui->getApp()->getNodeByFullySpecifiedName(name);
+
+    return n ? n->getEffectInstance() : EffectInstancePtr();
+}
+
+void
+Solv3DView::setComponent(int c)
+{
+    _component = c;
+    for (int i = 0; i < 4; ++i) {
+        _compBtn[i]->setChecked(i == c);
+    }
+}
+
+void
+Solv3DView::onComponentButton()
+{
+    QObject* s = sender();
+    const int c = s ? s->property("solvComponent").toInt() : 0;
+    if (c != _component) {
+        _gl->clearPicked();
+        EffectInstancePtr e = editGeoOf(_editNode);
+        Solv3DEditGeo* eg = dynamic_cast<Solv3DEditGeo*>( e.get() );
+        if (eg) {
+            eg->setSelectedFaces( std::string(), std::vector<int>() );
+        }
+    }
+    setComponent(c);
+    _lastSig = 0;
+    refresh();
 }
 
 void

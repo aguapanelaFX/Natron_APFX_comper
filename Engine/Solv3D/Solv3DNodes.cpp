@@ -28,7 +28,9 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/NodeGuiI.h"
 #include "Engine/TimeLine.h"
+#include "Engine/UndoCommand.h"
 #include "Engine/Format.h"
 #include "Engine/Image.h"
 #include "Engine/KnobFile.h"
@@ -42,6 +44,7 @@
 #include "Engine/Project.h"
 #include "Engine/RenderScale.h"
 #include "Engine/Solv3D/SolvAlembic.h"
+#include "Engine/Solv3D/SolvEditGeo.h"
 #include "Engine/Solv3D/SolvGpuRaster.h"
 #include "Engine/Solv3D/SolvScanline.h"
 #include "Engine/Solv3D/SolvVanishingCamera.h"
@@ -408,7 +411,7 @@ solv3DGrouping(const std::string& id,
     const char* sub = 0;
     if ( (id == PLUGINID_SOLV3D_CARD) || (id == PLUGINID_SOLV3D_CUBE) || (id == PLUGINID_SOLV3D_SPHERE) ||
          (id == PLUGINID_SOLV3D_CYLINDER) || (id == PLUGINID_SOLV3D_READGEO) || (id == PLUGINID_SOLV3D_WRITEGEO) ||
-         (id == PLUGINID_SOLV3D_NORMALS) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
+         (id == PLUGINID_SOLV3D_NORMALS) || (id == PLUGINID_SOLV3D_EDITGEO) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
         sub = "Geometry";
     } else if ( (id == PLUGINID_SOLV3D_TRANSFORMGEO) || (id == PLUGINID_SOLV3D_AXIS) ) {
         sub = "Transform";
@@ -4327,6 +4330,243 @@ Solv3DNormals::buildScene(double t,
             m->normals = e.normals;
         }
         kv.second.mesh = m;
+    }
+}
+
+// ============================================================================ EditGeo
+namespace {
+class EditGeoUndo
+    : public UndoCommand
+{
+public:
+    EditGeoUndo(const KnobStringPtr& k, const std::string& before, const std::string& after, const std::string& what)
+        : UndoCommand(what)
+        , _k(k)
+        , _before(before)
+        , _after(after)
+        , _first(true)
+    {}
+
+    virtual void redo() OVERRIDE FINAL
+    {
+        if (_first) { // already set
+            _first = false;
+
+            return;
+        }
+        set(_after);
+    }
+
+    virtual void undo() OVERRIDE FINAL { set(_before); }
+
+private:
+    void set(const std::string& v)
+    {
+        KnobStringPtr k = _k.lock();
+        if (k) {
+            k->setValue(v);
+        }
+    }
+
+    KnobStringWPtr _k;
+    std::string _before, _after;
+    bool _first;
+};
+} // anon
+
+std::string
+Solv3DEditGeo::getPluginDescription() const
+{
+    return "Edits the incoming geometry in the 3D view. Select the node, click points, edges or faces in the bar of the 3D "
+           "view, then click or drag a rectangle on the geometry (Shift adds, Ctrl removes) and use the move / rotate / "
+           "scale handles. Faces can be extruded, subdivided and deleted with the buttons below. Every action is a step "
+           "kept in the comp; the file is never changed. Animated geometry works when its points keep their numbers.";
+}
+
+void
+Solv3DEditGeo::initializeKnobs()
+{
+    KnobPagePtr page = makePage(this, "EditGeo");
+    KnobStringPtr info = AppManager::createKnob<KnobString>( this, std::string("edit_info") );
+    info->setName("edit_info");
+    info->setAsLabel();
+    info->setDefaultValue("Pick points, edges or faces in the 3D view.");
+    info->setIsPersistent(false);
+    info->setEvaluateOnChange(false);
+    page->addKnob(info);
+    _info = info;
+    const auto button = [&](const char* name, const char* label, const char* hint, bool newLine) {
+        KnobButtonPtr b = AppManager::createKnob<KnobButton>( this, std::string(label) );
+        b->setName(name);
+        b->setHintToolTip( std::string(hint) );
+        b->setAddNewLine(newLine);
+        page->addKnob(b);
+
+        return b;
+    };
+    _extrude = button("extrude", "extrude", "The picked faces get new sides around them; then drag them out with the move handle.", false);
+    _subdivide = button("subdivide", "subdivide", "Cuts every picked face in four (or one part per corner).", false);
+    _delete = button("delete_faces", "delete", "Removes the picked faces.", true);
+    _soft = makeDouble(this, page, "soft_radius", "soft radius", 1, 0., 0., 10.,
+                       "Points around the picked ones follow, less and less up to this distance (units of the geometry). 0 = only the picked ones.");
+    _soft.lock()->setEvaluateOnChange(false);
+    _cusp = makeDouble(this, page, "cusp_angle", "cusp angle", 1, 60., 0., 180.,
+                       "Edited geometry gets new normals: edges with a larger angle than this stay hard.");
+    makeDivider(this, page, "steps_divider");
+    _undoStep = button("remove_last", "remove last step", "Removes the last step of the list.", false);
+    _clear = button("clear_steps", "clear all", "Removes all the steps: back to the incoming geometry.", true);
+    KnobStringPtr e = AppManager::createKnob<KnobString>( this, std::string("steps") );
+    e->setName("steps");
+    e->setAsMultiLine();
+    e->setAnimationEnabled(false);
+    e->setSecretByDefault(true);
+    e->setHintToolTip( std::string("The edits, one step per line.") );
+    page->addKnob(e);
+    _edits = e;
+}
+
+std::string
+Solv3DEditGeo::edits() const
+{
+    KnobStringPtr k = _edits.lock();
+
+    return k ? k->getValue() : std::string();
+}
+
+void
+Solv3DEditGeo::setEdits(const std::string& text)
+{
+    KnobStringPtr k = _edits.lock();
+    if (k) {
+        k->setValue(text);
+    }
+}
+
+void
+Solv3DEditGeo::pushEditsUndo(const std::string& before,
+                             const std::string& what)
+{
+    KnobStringPtr k = _edits.lock();
+    NodeGuiIPtr gui = getNode()->getNodeGui();
+    if ( k && gui && (k->getValue() != before) ) {
+        gui->pushUndoCommand( UndoCommandPtr( new EditGeoUndo(k, before, k->getValue(), what) ) );
+    }
+}
+
+double
+Solv3DEditGeo::softRadius() const
+{
+    KnobDoublePtr k = _soft.lock();
+
+    return k ? std::max( 0., k->getValue() ) : 0.;
+}
+
+void
+Solv3DEditGeo::setSelectedFaces(const std::string& path,
+                                const std::vector<int>& faces)
+{
+    _selPath = path;
+    _selFaces = faces;
+}
+
+bool
+Solv3DEditGeo::knobChanged(KnobI* k,
+                           ValueChangedReasonEnum reason,
+                           ViewSpec view,
+                           double time,
+                           bool mainThread)
+{
+    const bool ex = k == _extrude.lock().get(), sb = k == _subdivide.lock().get(), dl = k == _delete.lock().get();
+    if (ex || sb || dl) {
+        KnobStringPtr info = _info.lock();
+        if ( _selFaces.empty() ) {
+            info->setValue("Pick faces in the 3D view first (faces button of its bar).");
+
+            return true;
+        }
+        GeoEdit e;
+        e.kind = ex ? GeoEdit::eExtrude : (sb ? GeoEdit::eSubdivide : GeoEdit::eDelete);
+        e.path = _selPath;
+        e.ids = _selFaces;
+        const std::string before = edits();
+        if (sb) {
+            // the new quads stay picked: they come after the faces of now
+            Scene now;
+            buildScene( getApp()->getTimeLine()->currentFrame(), &now );
+            const Prim* p = now.find(_selPath);
+            if (p && p->mesh) {
+                const Mesh& m = *p->mesh;
+                int next = (int)m.faceVertexCounts.size();
+                std::vector<int> all;
+                for (int f : _selFaces) {
+                    if ( (f >= 0) && ( f < (int)m.faceVertexCounts.size() ) ) {
+                        all.push_back(f);
+                        for (int c = 1; c < m.faceVertexCounts[f]; ++c) {
+                            all.push_back(next++);
+                        }
+                    }
+                }
+                std::sort( all.begin(), all.end() );
+                _selFaces = all;
+            }
+        } else if (dl) {
+            _selFaces.clear();
+        }
+        ++_selSerial;
+        setEdits( before + (before.empty() || before[before.size() - 1] == '\n' ? "" : "\n") + editsToText( std::vector<GeoEdit>(1, e) ) );
+        pushEditsUndo( before, ex ? "extrude faces" : (sb ? "subdivide faces" : "delete faces") );
+        info->setValue(ex ? "Extruded: drag the faces out with the move handle (W) in the 3D view." : "Pick points, edges or faces in the 3D view.");
+
+        return true;
+    }
+    if ( ( k == _undoStep.lock().get() ) || ( k == _clear.lock().get() ) ) {
+        const std::string before = edits();
+        std::vector<GeoEdit> l = editsFromText(before);
+        if ( !l.empty() ) {
+            if ( k == _clear.lock().get() ) {
+                l.clear();
+            } else {
+                l.pop_back();
+            }
+            _selFaces.clear();
+            ++_selSerial;
+            setEdits( editsToText(l) );
+            pushEditsUndo( before, l.empty() ? "clear geometry edits" : "remove geometry edit" );
+        }
+
+        return true;
+    }
+
+    return Solv3DNode::knobChanged(k, reason, view, time, mainThread);
+}
+
+void
+Solv3DEditGeo::buildScene(double t,
+                          Scene* scene)
+{
+    inputScene(this, 0, t, scene);
+    const std::vector<GeoEdit> steps = editsFromText( edits() );
+    if ( steps.empty() ) {
+        return;
+    }
+    std::map<std::string, std::shared_ptr<Mesh> > changed; // copies: the incoming meshes are shared
+    for (const GeoEdit& e : steps) {
+        Prim* p = scene->find(e.path);
+        if (!p || !p->mesh) {
+            continue;
+        }
+        std::shared_ptr<Mesh>& m = changed[e.path];
+        if (!m) {
+            m = std::make_shared<Mesh>(*p->mesh);
+        }
+        applyEdit( e, m.get() );
+    }
+    const double cusp = _cusp.lock()->getValueAtTime(t);
+    for (auto& kv : changed) {
+        if ( !kv.second->faceVertexIndices.empty() ) {
+            computeMeshNormals(*kv.second, 0, cusp, 0, &kv.second->normals);
+        }
+        scene->find(kv.first)->mesh = kv.second;
     }
 }
 

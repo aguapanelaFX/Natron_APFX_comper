@@ -27,6 +27,7 @@
 #include <QWidget>
 
 #include "Engine/EngineFwd.h"
+#include "Engine/Solv3D/SolvBvh.h"
 #include "Engine/Solv3D/SolvScene.h"
 #include "Gui/GuiFwd.h"
 
@@ -68,7 +69,7 @@ public:
         int rotOrder = 0;   // the node's rotation order (0 XYZ .. 5 ZYX)
     };
     void setGizmo(bool on, const Solv3D::Mat4& parentWorld, const Solv3D::Mat4& world, const Solv3D::Vec3& pivot,
-                  const std::string& node = std::string());
+                  const std::string& node = std::string(), const Solv3D::Mat4& frame = Solv3D::Mat4());
     void setManipMode(int m);
     int manipMode() const { return _manipMode; }
     void cycleSpace();                       // local -> global -> view
@@ -85,6 +86,19 @@ public:
     std::function<void(int preset)> onPresetChanged;                     // keys changed the view
     std::function<void()> onLookThroughSelected;                         // H
     std::function<void()> onLeaveCamera;                                 // navigation left the camera view
+
+    // geometry editing (EditGeo): what is picked on the shown meshes, one mesh at a time
+    enum Component { eCompObject = 0, eCompPoints, eCompEdges, eCompFaces };
+    struct EditMesh { std::string path; std::shared_ptr<Solv3D::Mesh> mesh; Solv3D::Mat4 world; };
+    void setComponents(int component, const std::vector<EditMesh>& meshes); // eCompObject: off
+    void setPickedFaces(const std::vector<int>& faces);
+    void clearPicked();
+    const std::string& pickedPath() const { return _pickPath; }
+    std::vector<int> pickedPoints() const;       // points of whatever is picked, that exist
+    const std::vector<int>& pickedFaces() const { return _pickFaces; }
+    // frame of the picked faces in the mesh (Y = average normal), identity for the rest
+    Solv3D::Mat4 pickedFrame() const;
+    std::function<void()> onComponentsPicked;
 
 protected:
     virtual void initializeGL() OVERRIDE FINAL;
@@ -173,6 +187,29 @@ private:
     std::vector<std::pair<Solv3D::Vec3, Solv3D::Vec3> > _snapEdges;
     std::vector<double> _snapPtsScr, _snapFacesScr, _snapEdgesScr; // screen x, y pairs
 
+    // geometry editing
+    struct CompView // screen positions and what hides what, made when needed
+    {
+        std::vector<double> x, y, z; // widget pixels, distance; z < 0: behind the camera
+        std::vector<char> seen;      // filled one by one: 0 unknown, 1 visible, 2 hidden
+    };
+    const EditMesh* editMesh(const std::string& path) const;
+    void projectMesh(const EditMesh& m, CompView* out) const;
+    bool pointSeen(const EditMesh& m, CompView* v, int point) const;
+    int faceUnder(const QPoint& p, std::string* path) const;
+    void pickComponents(const QRect& r, bool click, bool add, bool remove);
+    void drawComponents(const Solv3D::Mat4& V);
+    int _component = 0;
+    std::vector<EditMesh> _editMeshes;
+    std::shared_ptr<Solv3D::Bvh> _editBvh;      // all the edited meshes, world space
+    std::vector<std::pair<int, int> > _editBvhFace; // triangle -> mesh, face
+    std::string _pickPath;
+    std::vector<int> _pickPoints, _pickFaces;
+    std::vector<std::pair<int, int> > _pickEdges;
+    bool _rubber = false;
+    QPoint _rubberFrom;
+    Solv3D::Mat4 _gFrame;            // axes of the handle inside the node (picked faces)
+
     // texture previews (key: the image node)
     struct Tex
     {
@@ -222,12 +259,27 @@ public Q_SLOTS:
     void onLockToggled(bool);
     void onFrameClicked();
     void onManipButton();
+    void onComponentButton();
 
 private:
     void lookThroughSelected();
     void pickNode(const std::string& name, bool add);
     NodePtr gizmoNode() const;
     std::string _gizmoNode;
+    // geometry editing: the EditGeo node that is selected
+    EffectInstancePtr editGeoOf(const std::string& node) const;
+    void setComponent(int c);
+    int _component = 0;
+    std::string _editNode;
+    int _editSerial = -1;
+    std::string _editBefore;         // steps before the drag
+    Solv3D::Mat4 _editFrame;
+    bool _editPivot = false;
+    Solv3D::Vec3 _editPivotPoint;    // middle of the picked points, in the mesh
+    Solv3DGLWidget::Xform _editNow;
+    std::vector<int> _editPoints;
+    std::string _editPath;
+    QToolButton* _compBtn[4];
     Solv3DGLWidget::Xform _manipStart;
     int _manipWhat = 0;
 

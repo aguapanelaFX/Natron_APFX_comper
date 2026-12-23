@@ -45,6 +45,7 @@
 #define PLUGINID_SOLV3D_ASSIGNMATERIAL "com.aguapanelafx.solv3d.AssignMaterial"
 #define PLUGINID_SOLV3D_HDRILIGHT      "com.aguapanelafx.solv3d.HDRILight"
 #define PLUGINID_SOLV3D_NORMALS        "com.aguapanelafx.solv3d.Normals"
+#define PLUGINID_SOLV3D_EDITGEO        "com.aguapanelafx.solv3d.EditGeo"
 
 NATRON_NAMESPACE_ENTER
 
@@ -694,6 +695,47 @@ private:
     KnobChoiceWPtr _mode, _weighting;
     KnobDoubleWPtr _cusp;
     KnobStringWPtr _path;
+};
+
+// moves points, edges and faces of the incoming meshes, extrudes, subdivides and deletes faces. The 3D view edits
+// it (point / edge / face buttons); every action is a step in a list kept in the comp (SolvEditGeo.h).
+class Solv3DEditGeo
+    : public Solv3DNode
+{
+public:
+    explicit Solv3DEditGeo(NodePtr n) : Solv3DNode(n) {}
+
+    static EffectInstance* BuildEffect(NodePtr n) { return new Solv3DEditGeo(n); }
+
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_EDITGEO; }
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "EditGeo"; }
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 1; }
+    virtual std::string getInputLabel(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return "geo"; }
+    virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return false; }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double time, Solv3D::Scene* scene) OVERRIDE FINAL;
+
+    // for the 3D view (main thread)
+    std::string edits() const;
+    void setEdits(const std::string& text);                                          // during a drag
+    void pushEditsUndo(const std::string& before, const std::string& what);          // the current edits, as one undo step
+    double softRadius() const;
+    // what the buttons work on: faces of a prim. Called back after a button changed them.
+    void setSelectedFaces(const std::string& path, const std::vector<int>& faces);
+    const std::string& selectedPath() const { return _selPath; }
+    const std::vector<int>& selectedFaces() const { return _selFaces; }
+    int selectionSerial() const { return _selSerial; } // changes when a button changed the selection
+
+private:
+    virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
+
+    KnobStringWPtr _edits, _info;
+    KnobButtonWPtr _extrude, _subdivide, _delete, _undoStep, _clear;
+    KnobDoubleWPtr _soft, _cusp;
+    std::string _selPath;
+    std::vector<int> _selFaces;
+    int _selSerial = 0;
 };
 
 class Solv3DScanline
