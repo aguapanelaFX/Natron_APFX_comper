@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <locale>
 #include <map>
 #include <sstream>
 
@@ -440,6 +441,39 @@ Solv3DCameraTracker::initializeKnobs()
         }
     }
 
+    // ---------------------------------------------------------------- survey page
+    KnobPagePtr vp = makePage(this, "Survey");
+    {
+        KnobStringPtr hint = makeLabel(this, vp, "survey_hint", "");
+        hint->setDefaultValue("Optional: tracks whose place in the scene is known (measured, scanned, or a corner of a model). Select a "
+                              "track in the viewer, type its position, press set. 3+ points place a shot, 4+ line up a single frame "
+                              "(6+ when the focal is unknown).");
+        _svPosition = makeDouble(this, vp, "survey_position", "position", 3, 0., -1000., 1000., "Scene position of the selected track (Y up).");
+        _svPosition.lock()->setAnimationEnabled(false);
+        _svPosition.lock()->setEvaluateOnChange(false);
+        _svTolerance = makeParam(this, vp, "survey_tolerance", "tolerance", 0., 0., 50., "How far the solve may move this point (scene "
+                                 "units). 0: exact.");
+        _btnSvSet = makeButton(this, vp, "survey_set", "set", "Gives the selected track this position.", false);
+        _btnSvRemove = makeButton(this, vp, "survey_remove", "remove", "The selected tracks are not survey points any more.");
+        KnobStringPtr sp2 = AppManager::createKnob<KnobString>( this, std::string("survey points") );
+        sp2->setName("survey_points");
+        sp2->setAsMultiLine();
+        sp2->setEvaluateOnChange(false);
+        sp2->setAnimationEnabled(false);
+        sp2->setHintToolTip( std::string("One line per point: track number, x, y, z, tolerance (optional). A list can be pasted here.") );
+        vp->addKnob(sp2);
+        _svPoints = sp2;
+        _btnSvSolve = makeButton(this, vp, "survey_solve", "solve with survey", "Solves the shot in the space of the survey: position, "
+                                 "orientation and scale come from the known points. An existing solve is used as the start. "
+                                 "Resets the Scene tab.", false);
+        _btnSvLineUp = makeButton(this, vp, "survey_line_up", "line up this frame", "Camera of the current frame only, from its survey "
+                                  "points (a still, a clean plate, a model to match).");
+        _svStatus = makeLabel(this, vp, "survey_status", "");
+        _svUsed = makeBool(this, vp, "survey_used", "survey used", false, "");
+        _svUsed.lock()->setSecretByDefault(true);
+        _svUsed.lock()->setEvaluateOnChange(false);
+    }
+
     KnobPagePtr op = makePage(this, "Output");
     _oTranslate = makeDouble(this, op, "out_translate", "translate", 3, 0., -1000., 1000.);
     _oRotate = makeDouble(this, op, "out_rotate", "rotate", 3, 0., -180., 180., "Degrees, rotation order XYZ.");
@@ -631,6 +665,9 @@ Solv3DCameraTracker::setStatus(const std::string& s)
     if ( KnobStringPtr k = _status.lock() ) {
         k->setValue(s);
     }
+    if ( KnobStringPtr k = _svStatus.lock() ) {
+        k->setValue(s);
+    }
 }
 
 void
@@ -743,7 +780,7 @@ Solv3DCameraTracker::startJob(JobKind kind)
     if (_running) {
         return;
     }
-    if ( (kind == eJobSolve) || (kind == eJobRefine) ) {
+    if ( (kind == eJobSolve) || (kind == eJobRefine) || (kind == eJobSurvey) || (kind == eJobLineUp) ) {
         if ( _worker.joinable() ) {
             _worker.join();
         }
@@ -769,11 +806,27 @@ Solv3DCameraTracker::startJob(JobKind kind)
         }
         const SolvTrack::SolveSettings ss = solveSettings();
         const SolvTrack::SolveResult cur = _solve;
+        const std::vector<SolvTrack::SurveyPoint> survey = surveyPoints();
+        if (kind == eJobLineUp) {
+            if (cur.ok && cur.cams.size() > 1) {
+                setStatus("this shot has a camera solve already: use 'solve with survey', or clear the solve first");
+
+                return;
+            }
+            first = last = (int)std::floor(getApp()->getTimeLine()->currentFrame() + 0.5);
+        }
+        // a solve that sits on the survey stays on it
+        const bool onSurvey = (kind == eJobSurvey) || (kind == eJobLineUp) ||
+                              ( (kind == eJobRefine) && _svUsed.lock()->getValue() && (survey.size() >= 3) );
+        if ( (kind == eJobRefine) && onSurvey && !cur.cams.empty() ) {
+            first = cur.cams.begin()->first;
+            last = cur.cams.rbegin()->first;
+        }
         _abort = false;
         _running = true;
-        setStatus(kind == eJobSolve ? "solving..." : "refining...");
+        setStatus(kind == eJobRefine ? "refining..." : "solving...");
         Solv3DCameraTracker* me = this;
-        _worker = std::thread([me, kind, work, cur, ss, first, last]() mutable {
+        _worker = std::thread([me, kind, work, cur, ss, first, last, survey, onSurvey]() mutable {
             int lastReported = -1;
             SolvTrack::ProgressFn progress = [&](double p, const std::string& what) -> bool {
                 const int pct = (int)std::floor(p * 100.);
@@ -785,12 +838,19 @@ Solv3DCameraTracker::startJob(JobKind kind)
 
                 return !me->_abort;
             };
-            SolvTrack::SolveResult r = cur;
-            const bool ok = (kind == eJobSolve) ? SolvTrack::solveCamera(work, first, last, ss, &r, progress)
-                                                : SolvTrack::refineSolve(work, ss, &r, progress);
+            SolvTrack::SolveResult r = kind == eJobLineUp ? SolvTrack::SolveResult() : cur;
+            const bool ok = onSurvey ? SolvTrack::solveSurvey(work, first, last, survey, ss, &r, progress)
+                                     : ( (kind == eJobSolve) ? SolvTrack::solveCamera(work, first, last, ss, &r, progress)
+                                                             : SolvTrack::refineSolve(work, ss, &r, progress) );
             const QString msg = QString::fromUtf8( r.message.c_str() );
             if (ok) {
-                QMetaObject::invokeMethod(me, [me, work, r, msg]() { me->onSolveDone(work, r, msg); }, Qt::QueuedConnection);
+                QMetaObject::invokeMethod(me, [me, work, r, msg, kind, onSurvey]() {
+                    me->_svUsed.lock()->setValue(onSurvey);
+                    me->onSolveDone(work, r, msg);
+                    if (onSurvey && kind != eJobRefine) {
+                        me->resetScene();   // the solve is in scene space already
+                    }
+                }, Qt::QueuedConnection);
             } else {
                 QMetaObject::invokeMethod(me, [me, msg]() {
                     if ( me->_worker.joinable() ) {
@@ -905,7 +965,9 @@ Solv3DCameraTracker::startJob(JobKind kind)
     Solv3DCameraTracker* me = this;
     const SolvTrack::SolveSettings ss = solveSettings();
     const SolvTrack::SolveResult cur = _solve;
-    _worker = std::thread([me, self, kind, autoTracks, work, settings, ss, cur, maskMode, roi, rod, first, last, from, to, userIds]() mutable {
+    // re-track: a solve that sits on the survey stays on it
+    const std::vector<SolvTrack::SurveyPoint> keepSurvey = _svUsed.lock()->getValue() ? surveyPoints() : std::vector<SolvTrack::SurveyPoint>();
+    _worker = std::thread([me, self, kind, autoTracks, work, settings, ss, cur, keepSurvey, maskMode, roi, rod, first, last, from, to, userIds]() mutable {
         SolvTrack::Tracker2D tracker(settings);
         std::mutex maskLock;
         std::map<int, SolvTrack::Image> masks;
@@ -967,7 +1029,10 @@ Solv3DCameraTracker::startJob(JobKind kind)
             const TrackSet before = work;
             bool ok = tracker.retrack(work, std::max( first, cur.cams.begin()->first ), std::min( last, cur.cams.rbegin()->first ), frames, mask,
                                       predict, std::max(1.5, 3. * cur.rms), &st, progress);
-            ok = ok && !me->_abort && SolvTrack::refineSolve(work, ss, &r, SolvTrack::ProgressFn());
+            ok = ok && !me->_abort &&
+                 ( keepSurvey.size() >= 3 ? SolvTrack::solveSurvey(work, cur.cams.begin()->first, cur.cams.rbegin()->first, keepSurvey, ss, &r,
+                                                                   SolvTrack::ProgressFn() )
+                                          : SolvTrack::refineSolve(work, ss, &r, SolvTrack::ProgressFn()) );
             const QString msg = ok ? QString::fromUtf8("re-tracked: %1 markers refined, %2 added, %3 removed - %4").arg(st.refined).arg(st.added)
                                      .arg(st.removed).arg( QString::fromUtf8( r.message.c_str() ) )
                                    : QString::fromUtf8(me->_abort ? "stopped: nothing changed" : "re-track failed: nothing changed");
@@ -1501,6 +1566,102 @@ Solv3DCameraTracker::selectedSolved(std::vector<Solv3D::Vec3>* rawPts)
     return ids;
 }
 
+// ---------------------------------------------------------------------------- survey
+
+std::vector<SolvTrack::SurveyPoint>
+Solv3DCameraTracker::surveyPoints() const
+{
+    std::vector<SolvTrack::SurveyPoint> r;
+    std::istringstream in( _svPoints.lock()->getValue() );
+    in.imbue( std::locale::classic() );
+    std::string line;
+    while ( std::getline(in, line) ) {
+        for (char& c : line) {
+            if ( (c == ',') || (c == ';') || (c == '\t') ) {
+                c = ' ';
+            }
+        }
+        std::istringstream l(line);
+        l.imbue( std::locale::classic() );
+        SolvTrack::SurveyPoint p;
+        if ( !(l >> p.track >> p.X >> p.Y >> p.Z) || !std::isfinite(p.X + p.Y + p.Z) ) {
+            continue;
+        }
+        double tol = 0;
+        if ( (l >> tol) && std::isfinite(tol) ) {
+            p.tolerance = std::max(0., tol);
+        }
+        // the last line of a track counts
+        r.erase( std::remove_if( r.begin(), r.end(), [&p](const SolvTrack::SurveyPoint& o) { return o.track == p.track; } ), r.end() );
+        r.push_back(p);
+    }
+
+    return r;
+}
+
+void
+Solv3DCameraTracker::writeSurveyPoints(const std::vector<SolvTrack::SurveyPoint>& pts)
+{
+    std::ostringstream o;
+    o.imbue( std::locale::classic() );
+    o.precision(10);
+    for (const SolvTrack::SurveyPoint& p : pts) {
+        o << p.track << " " << p.X << " " << p.Y << " " << p.Z;
+        if (p.tolerance > 0) {
+            o << " " << p.tolerance;
+        }
+        o << "\n";
+    }
+    _svPoints.lock()->setValue( o.str() );
+    redrawOverlayInteract();
+}
+
+void
+Solv3DCameraTracker::setSurveyFromFields(bool remove)
+{
+    std::set<int> sel = _selSet;
+    if (_selTrack) {
+        sel.insert(_selTrack);
+    }
+    if ( sel.empty() || ( !remove && (sel.size() > 1) ) ) {
+        setStatus(remove ? "select the tracks first" : "select one track first");
+
+        return;
+    }
+    std::vector<SolvTrack::SurveyPoint> pts = surveyPoints();
+    pts.erase( std::remove_if( pts.begin(), pts.end(), [&sel](const SolvTrack::SurveyPoint& o) { return sel.count(o.track) != 0; } ), pts.end() );
+    if (!remove) {
+        SolvTrack::SurveyPoint p;
+        p.track = *sel.begin();
+        KnobDoublePtr k = _svPosition.lock();
+        p.X = k->getValue(0);
+        p.Y = k->getValue(1);
+        p.Z = k->getValue(2);
+        p.tolerance = std::max( 0., _svTolerance.lock()->getValue() );
+        pts.push_back(p);
+    }
+    writeSurveyPoints(pts);
+    std::stringstream ss;
+    ss << pts.size() << " survey points";
+    setStatus( ss.str() );
+}
+
+void
+Solv3DCameraTracker::showSurveyOf(int track)
+{
+    for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
+        if (p.track == track) {
+            KnobDoublePtr k = _svPosition.lock();
+            beginChanges();
+            k->setValue(p.X, ViewSpec::all(), 0);
+            k->setValue(p.Y, ViewSpec::all(), 1);
+            k->setValue(p.Z, ViewSpec::all(), 2);
+            _svTolerance.lock()->setValue(p.tolerance);
+            endChanges();
+        }
+    }
+}
+
 void
 Solv3DCameraTracker::resetScene()
 {
@@ -1917,6 +2078,16 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
         createCardFromSelection();
     } else if ( k == _colmapBtn.lock().get() ) {
         exportColmap();
+    } else if ( k == _btnSvSet.lock().get() ) {
+        setSurveyFromFields(false);
+    } else if ( k == _btnSvRemove.lock().get() ) {
+        setSurveyFromFields(true);
+    } else if ( k == _btnSvSolve.lock().get() ) {
+        startJob(eJobSurvey);
+    } else if ( k == _btnSvLineUp.lock().get() ) {
+        startJob(eJobLineUp);
+    } else if ( k == _svPoints.lock().get() ) {
+        redrawOverlayInteract();
     } else if ( k == _btnResetScene.lock().get() ) {
         resetScene();
     } else if ( ( (k == _scTranslate.lock().get()) || (k == _scRotate.lock().get()) ) && (reason != eValueChangedReasonTimeChanged) ) {
@@ -2024,6 +2195,10 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
             glEnd();
         }
     }
+    std::set<int> known;
+    for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
+        known.insert(p.track);
+    }
     std::lock_guard<std::mutex> g(_setLock);
     if ( _set.tracks.empty() ) {
         return;
@@ -2106,6 +2281,16 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
             glVertex2d(x + half, y - half);
             glVertex2d(x + half, y + half);
             glVertex2d(x - half, y + half);
+            glEnd();
+        }
+        if ( known.count(t.id) ) {
+            // survey point: a diamond
+            const double q = 2.2 * s;
+            glBegin(GL_LINE_LOOP);
+            glVertex2d(x - q, y);
+            glVertex2d(x, y + q);
+            glVertex2d(x + q, y);
+            glVertex2d(x, y - q);
             glEnd();
         }
         if (cam && showSolved && t.solved) {
@@ -2222,6 +2407,7 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
                 setStatus( ss.str() );
             }
         }
+        showSurveyOf(best);
         redrawOverlayInteract();
 
         return true;

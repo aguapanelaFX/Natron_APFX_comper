@@ -72,7 +72,9 @@ private:
         eJobUserBackward,
         eJobRetrack,
         eJobSolve,
-        eJobRefine
+        eJobRefine,
+        eJobSurvey,     // solve in the space of the known points
+        eJobLineUp      // the same for the current frame only
     };
 
     SolvTrack::TrackSettings readSettings() const;
@@ -107,6 +109,11 @@ private:
     void createCardFromSelection();
     void exportColmap();
     void sceneTransform(Solv3D::Mat4* R, double* scale, Solv3D::Vec3* T) const;
+    // survey: known positions, one text line per track (track x y z tolerance)
+    std::vector<SolvTrack::SurveyPoint> surveyPoints() const;
+    void writeSurveyPoints(const std::vector<SolvTrack::SurveyPoint>& pts);
+    void setSurveyFromFields(bool remove);
+    void showSurveyOf(int track);
     // scene setup
     std::vector<int> selectedSolved(std::vector<Solv3D::Vec3>* rawPts);
     void sceneFromSelection(int action);   // 0 ground plane, 1 origin, 2 x axis, 3 scale
@@ -174,6 +181,11 @@ private:
     KnobButtonWPtr _btnGround, _btnOrigin, _btnXAxis, _btnScale, _btnResetScene, _btnCard;
     KnobChoiceWPtr _rsMode;
     KnobDoubleWPtr _rsReadout, _oReadout;
+    // survey
+    KnobDoubleWPtr _svPosition, _svTolerance;
+    KnobButtonWPtr _btnSvSet, _btnSvRemove, _btnSvSolve, _btnSvLineUp;
+    KnobStringWPtr _svPoints, _svStatus;
+    KnobBoolWPtr _svUsed;       // the current solve comes from the survey: refine keeps it there
     KnobPathWPtr _colmapFolder;
     KnobStringWPtr _colmapNames;
     KnobButtonWPtr _colmapBtn;

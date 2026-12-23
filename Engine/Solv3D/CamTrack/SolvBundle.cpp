@@ -412,6 +412,7 @@ solveBundle(BAProblem& pb)
     }
     const Eval eval(pb);
     const double c2 = pb.lossScale * pb.lossScale;
+    const bool anchored = ( (int)pb.anchor.size() == np ) && ( (int)pb.anchorWeight.size() == np );
 
     // observations of each point
     std::vector<int> start(np + 1, 0);
@@ -479,6 +480,9 @@ solveBundle(BAProblem& pb)
                     const double e = 10 * (pts[i].norm() - pb.pointDistance) / pb.pointDistance;
                     sum += e * e;
                 }
+                if (anchored) {
+                    sum += pb.anchorWeight[i] * (pts[i] - pb.anchor[i]).squaredNorm();
+                }
             }
             part[a / 256] = sum;
         });
@@ -530,6 +534,12 @@ solveBundle(BAProblem& pb)
                 sum += e * e;
                 V.noalias() += g * g.transpose();
                 b.noalias() -= g * e;
+            }
+            if ( anchored && (pb.anchorWeight[i] > 0) ) {
+                const Vec3 e = x - pb.anchor[i];
+                sum += pb.anchorWeight[i] * e.squaredNorm();
+                V.diagonal().array() += pb.anchorWeight[i];
+                b.noalias() -= pb.anchorWeight[i] * e;
             }
             if ( (bestCost >= 0) && !(sum < bestCost) ) {
                 break;
@@ -654,6 +664,10 @@ solveBundle(BAProblem& pb)
                     const Vec3 g = 10 / (pb.pointDistance * nr) * X;
                     V.noalias() += g * g.transpose();
                     bV.noalias() -= g * e;
+                }
+                if ( anchored && (pb.anchorWeight[i] > 0) ) {
+                    V.diagonal().array() += pb.anchorWeight[i];
+                    bV.noalias() -= pb.anchorWeight[i] * (X - pb.anchor[i]);
                 }
                 for (int d = 0; d < 3; ++d) {
                     V(d, d) += lambda * V(d, d) + 1e-12;

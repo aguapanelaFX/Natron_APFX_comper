@@ -64,6 +64,11 @@ struct BAProblem
     double scaleDist = 1;
     double pointDistance = 0;                   // rotation-only: points stay at this distance (0 = off)
 
+    // points with a known position (survey): pulled to anchor[i] with this strength (1 / distance^2), 0 = free.
+    // Empty = none.
+    std::vector<Eigen::Vector3d> anchor;
+    std::vector<double> anchorWeight;
+
     double lossScale = 1.5;                 // Cauchy (pixels)
     int maxIterations = 30;
     double tolerance = 1e-6;                // relative cost change

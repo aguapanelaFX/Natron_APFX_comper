@@ -115,9 +115,15 @@ struct Obs
 class Recon
 {
 public:
-    Recon(TrackSet& set, int first, int last, const SolveSettings& s)
+    Recon(TrackSet& set, int first, int last, const SolveSettings& s, const std::vector<SurveyPoint>* survey = nullptr)
         : set(set), s(s), first(first), last(last)
     {
+        std::map<int, const SurveyPoint*> known; // by track id
+        if (survey) {
+            for (const SurveyPoint& p : *survey) {
+                known[p.track] = &p;
+            }
+        }
         w = set.width;
         h = set.height;
         cx = w * 0.5;
@@ -140,12 +146,24 @@ public:
                     ++n;
                 }
             }
-            if (n < std::max(2, s.minTrackLength)) {
+            const auto place = known.find(t.id);
+            if ( ( place == known.end() ) ? (n < std::max(2, s.minTrackLength)) : (n < 1) ) {
                 continue;
             }
             const int ti = (int)trackIdx.size();
             trackIdx.push_back((int)i);
             obsOfTrack.push_back(std::vector<int>());
+            if ( place != known.end() ) {
+                const SurveyPoint& p = *place->second;
+                anchorOf.push_back( (int)anchors.size() );
+                Anchor a;
+                a.X = Vec3(p.X, -p.Y, -p.Z);    // host axes -> solver axes
+                a.tolerance = std::max(0., p.tolerance);
+                a.ti = ti;
+                anchors.push_back(a);
+            } else {
+                anchorOf.push_back(-1);
+            }
             for (const auto& m : t.markers) {
                 if (m.first < first || m.first > last) {
                     continue;
@@ -178,6 +196,11 @@ public:
     std::vector<Obs> obs;
     std::vector<Vec3> pts;
     std::vector<char> hasPt;
+    struct Anchor { Vec3 X; double tolerance; int ti; };
+    std::vector<Anchor> anchors;                // survey points on these frames
+    std::vector<int> anchorOf;                  // solver track -> anchor, -1 = none
+    double anchorSize = 1;                      // size of the survey
+    bool held = false;                          // the anchors hold the solve (it is in survey space)
     std::map<int, SolvedCamera> cams;
     double fShared = 1000;
     double k1b[1] = { 0 }, k2b[1] = { 0 }, ctr[2] = { 0, 0 };
@@ -700,14 +723,26 @@ public:
         if ( pb.obs.empty() ) {
             return;
         }
-        // gauge: the first key camera is fixed, the distance to the second one too
-        if ( camIdx.count(keyA) ) {
+        if (held) {
+            pb.anchor = pb.pts;
+            pb.anchorWeight.assign(pb.pts.size(), 0.);
+            for (size_t i = 0; i < ptOf.size(); ++i) {
+                const int a = anchorOf[ptOf[i]];
+                if (a >= 0) {
+                    const double sigma = anchors[a].tolerance > 0 ? anchors[a].tolerance : 1e-6 * anchorSize;
+                    pb.anchor[i] = anchors[a].X;
+                    pb.anchorWeight[i] = 1. / (sigma * sigma);
+                }
+            }
+        }
+        // gauge: the first key camera is fixed, the distance to the second one too (a survey needs neither)
+        if ( !held && camIdx.count(keyA) ) {
             pb.cams[camIdx[keyA]].fixedR = true;
             pb.cams[camIdx[keyA]].fixedC = true;
         }
         if (tripod) {
             pb.pointDistance = 500.0;
-        } else if ( camIdx.count(keyA) && camIdx.count(keyB) ) {
+        } else if ( !held && camIdx.count(keyA) && camIdx.count(keyB) ) {
             pb.scaleA = camIdx[keyA];
             pb.scaleB = camIdx[keyB];
             pb.scaleDist = keyDist;
@@ -760,6 +795,18 @@ public:
         }
         for (size_t i = 0; i < ptOf.size(); ++i) {
             pts[ptOf[i]] = pb.pts[i];
+        }
+        holdAnchors();
+    }
+
+    // the exact points are where the survey says, also when a pass left them out
+    void holdAnchors()
+    {
+        for (const Anchor& a : anchors) {
+            if ( held && ( (a.tolerance <= 0) || !hasPt[a.ti] ) ) {
+                pts[a.ti] = a.X;
+                hasPt[a.ti] = 1;
+            }
         }
     }
 
@@ -1426,7 +1473,7 @@ public:
     // view axis, poses found again, adjusted; kept while the fit improves.
     void probeFocal()
     {
-        if ( varying() || tripod || (s.focalMode == eFocalKnown) || (fShared < 1.3 * w) || (cams.size() < 8) || !cams.count(keyA) ) {
+        if ( held || varying() || tripod || (s.focalMode == eFocalKnown) || (fShared < 1.3 * w) || (cams.size() < 8) || !cams.count(keyA) ) {
             return;
         }
         BAOptions bo;
@@ -1492,13 +1539,14 @@ public:
     {
         auto pass = [&](bool freeLens, bool freeK2, int iters, bool tight, double tol) {
             BAOptions bo;
-            bo.freeFocal = cams.size() >= 6;
+            bo.freeFocal = held || cams.size() >= 6;
             bo.freeLens = freeLens;
             bo.freeK2 = freeK2;
             bo.iterations = iters;
             bo.tolerance = tol;
             bundle(bo);
             const double e = rejectOutliers(s.outlierPx, tight);
+            holdAnchors();
             triangulateAll(0.3);
 
             return e;
@@ -1526,7 +1574,7 @@ public:
             const std::vector<Vec3> ptsKeep = pts;
             const double f0 = fShared, k10 = k1b[0], c0[2] = { ctr[0], ctr[1] }, rs0 = rsB[0];
             BAOptions bo;
-            bo.freeFocal = cams.size() >= 6;
+            bo.freeFocal = held || cams.size() >= 6;
             bo.freeLens = bo.freeK2 = true;
             bo.iterations = 40;
             bo.tolerance = 1e-6;
@@ -1636,7 +1684,7 @@ public:
     void normaliseScale()
     {
         // median distance of the points from the first key camera = 500 units (5 m at 1 unit = 1 cm)
-        if (tripod) {
+        if (tripod || held) {
             return;
         }
         std::vector<double> d;
@@ -1667,6 +1715,284 @@ public:
             }
         }
         keyDist *= sc;
+    }
+
+    // ------------------------------------------------------------ survey
+
+    // markers of the known points on a frame
+    std::vector<int> knownOn(int t) const
+    {
+        std::vector<int> ids;
+        const auto it = obsOfFrame.find(t);
+        if ( it != obsOfFrame.end() ) {
+            for (int oi : it->second) {
+                if (anchorOf[obs[oi].track] >= 0) {
+                    ids.push_back(oi);
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    // robust cost of the camera of frame t on its known points, after an adjustment (focal too when free)
+    double fitKnown(int t, const std::vector<int>& ids, bool freeFocal, int iterations)
+    {
+        BAProblem pb;
+        std::map<int, int> none;
+        const std::map<int, SolvedCamera> all = cams;
+        const SolvedCamera start = cams[t];
+        cams.clear();
+        setupProblem(&pb, &none);
+        cams = all;
+        pb.perFrameFocal = true;
+        pb.lossScale = 3;
+        BACamera b;
+        for (int i = 0; i < 3; ++i) {
+            b.p[i] = start.aa[i];
+            b.p[3 + i] = start.C[i];
+        }
+        b.p[6] = start.f;
+        pb.cams.push_back(b);
+        std::vector<int> use;
+        for (int oi : ids) {
+            BAObs o;
+            o.pt = (int)pb.pts.size();
+            o.u = obs[oi].u;
+            o.v = obs[oi].v;
+            pb.pts.push_back(anchors[anchorOf[obs[oi].track]].X);
+            use.push_back( (int)pb.obs.size() );
+            pb.obs.push_back(o);
+        }
+        const double cost = solvePose(pb, 0, use, freeFocal, iterations);
+        SolvedCamera& c = cams[t];
+        for (int i = 0; i < 3; ++i) {
+            c.aa[i] = pb.cams[0].p[i];
+            c.C[i] = pb.cams[0].p[3 + i];
+        }
+        c.f = pb.cams[0].p[6];
+        // everything has to be in front
+        const Mat3 R = rotOf(c);
+        for (const Vec3& X : pb.pts) {
+            if ( ( R * ( X - Vec3(c.C[0], c.C[1], c.C[2]) ) ).z() <= 1e-9 ) {
+                return 1e18;
+            }
+        }
+
+        return (cost < 0 || !std::isfinite(cost)) ? 1e18 : cost;
+    }
+
+    // Camera of a frame from its known points without any start: for many orientations the position follows from
+    // linear equations, the best ones are adjusted. Works for points on a plane too.
+    double lineUp(int t, const std::vector<int>& ids, const std::vector<double>& focals, bool freeFocal)
+    {
+        struct Start { double err; Mat3 R; Vec3 C; double f; };
+        std::vector<Start> starts;
+        std::vector<Mat3> turns;
+        // directions spread over the sphere x rolls
+        const int nd = 60, nr = 10;
+        for (int i = 0; i < nd; ++i) {
+            const double z = 1 - (2 * i + 1.) / nd, a = i * 2.39996322972865332, r = std::sqrt(1 - z * z);
+            const Vec3 fwd(r * std::cos(a), r * std::sin(a), z);
+            const Vec3 side = ( std::fabs(fwd.y()) < 0.9 ? Vec3(0, 1, 0) : Vec3(1, 0, 0) ).cross(fwd).normalized(), down = fwd.cross(side);
+            for (int j = 0; j < nr; ++j) {
+                const double q = 2 * kPi * j / nr;
+                Mat3 R;
+                R.row(0) = std::cos(q) * side + std::sin(q) * down;
+                R.row(1) = -std::sin(q) * side + std::cos(q) * down;
+                R.row(2) = fwd;
+                turns.push_back(R);
+            }
+        }
+        std::vector<Vec2> q;
+        for (int oi : ids) {
+            q.push_back( undist(obs[oi].u, obs[oi].v) );
+        }
+        for (double f : focals) {
+            for (const Mat3& R : turns) {
+                Mat3 A = Mat3::Zero();
+                Vec3 b = Vec3::Zero();
+                std::vector<Vec3> rx( ids.size() );
+                for (size_t i = 0; i < ids.size(); ++i) {
+                    const Vec3 d = Vec3(q[i].x() / f, q[i].y() / f, 1).normalized();
+                    rx[i] = R * anchors[anchorOf[obs[ids[i]].track]].X;
+                    const Mat3 M = Mat3::Identity() - d * d.transpose(); // away from the ray
+                    A += M;
+                    b -= M * rx[i];
+                }
+                const Vec3 tr = A.ldlt().solve(b);
+                double e = 0;
+                for (size_t i = 0; i < ids.size(); ++i) {
+                    const Vec3 p = rx[i] + tr;
+                    const double px = p.z() > 1e-9 ? std::hypot(f * p.x() / p.z() - q[i].x(), f * p.y() / p.z() - q[i].y()) : 1e5;
+                    e += std::min(px, 1e5);
+                }
+                if ( std::isfinite(e) ) {
+                    starts.push_back( Start{ e, R, Vec3(-R.transpose() * tr), f } );
+                }
+            }
+        }
+        const size_t keep = std::min<size_t>(starts.size(), 40);
+        std::partial_sort( starts.begin(), starts.begin() + keep, starts.end(), [](const Start& a, const Start& b) { return a.err < b.err; } );
+        double best = 1e18;
+        SolvedCamera won;
+        for (size_t i = 0; i < keep; ++i) {
+            SolvedCamera c;
+            setRot(c, starts[i].R);
+            for (int k = 0; k < 3; ++k) {
+                c.C[k] = starts[i].C[k];
+            }
+            c.f = starts[i].f;
+            cams[t] = c;
+            const double e = fitKnown(t, ids, freeFocal, 60);
+            if (e < best) {
+                best = e;
+                won = cams[t];
+            }
+        }
+        if (best < 1e17) {
+            cams[t] = won;
+        } else {
+            cams.erase(t);
+        }
+
+        return best;
+    }
+
+    // cameras of all the frames with enough known points
+    bool fromSurvey()
+    {
+        held = true;
+        holdAnchors();
+        std::vector<int> frames = frameList();
+        if ( frames.empty() ) {
+            for (const auto& kv : obsOfFrame) {
+                frames.push_back(kv.first);
+            }
+        }
+        std::map<int, std::vector<int> > known;
+        int startAt = 0;
+        size_t most = 0;
+        for (int t : frames) {
+            known[t] = knownOn(t);
+            if (known[t].size() > most) {
+                most = known[t].size();
+                startAt = t;
+            }
+        }
+        if (most < 4) {
+            return false;
+        }
+        std::vector<double> focals;
+        const bool freeF = s.focalMode != eFocalKnown;
+        if ( (s.focalMode == eFocalKnown || s.focalMode == eFocalApproximate) && (s.focalPx > 0) ) {
+            focals.push_back(s.focalPx);
+        } else {
+            for (double q : { 0.5, 0.7, 1.0, 1.4, 2.0, 3.0, 5.0 }) {
+                focals.push_back(q * w);
+            }
+        }
+        const double e = lineUp(startAt, known[startAt], focals, freeF);
+        // a camera that misses the points by more than 5 % of the picture is not an answer
+        if ( e / known[startAt].size() > 9. * std::log1p( std::pow(0.05 * w, 2) / 9. ) ) {
+            return false;
+        }
+        fShared = cams[startAt].f;
+        keyA = keyB = startAt;
+        for (int dir : { 1, -1 }) {
+            int near = startAt;
+            for (int t = startAt + dir; (t >= frames.front()) && (t <= frames.back()); t += dir) {
+                if ( !known.count(t) || (known[t].size() < 4) ) {
+                    continue;
+                }
+                cams[t] = cams[near];
+                double c = fitKnown(t, known[t], varying(), 40);
+                if (c / known[t].size() > 60) {
+                    // too far from the last one: look everywhere, with the focal that is known now
+                    c = lineUp(t, known[t], std::vector<double>(1, cams[near].f), varying());
+                }
+                if (c / known[t].size() > 9. * std::log1p( std::pow(0.05 * w, 2) / 9. )) {
+                    cams.erase(t);
+                    continue;
+                }
+                near = t;
+                keyB = t;
+            }
+        }
+
+        return true;
+    }
+
+    // moves the solve onto the survey (similarity transform)
+    bool ontoSurvey()
+    {
+        std::vector<Vec3> from, to;
+        for (const Anchor& a : anchors) {
+            if (hasPt[a.ti]) {
+                from.push_back(pts[a.ti]);
+                to.push_back(a.X);
+            }
+        }
+        if (from.size() < 3) {
+            return false;
+        }
+        Eigen::Matrix3Xd A(3, from.size()), B(3, to.size());
+        for (size_t i = 0; i < from.size(); ++i) {
+            A.col(i) = from[i];
+            B.col(i) = to[i];
+        }
+        // not in a line
+        const Eigen::Vector3d sv = Eigen::JacobiSVD<Eigen::Matrix3Xd>( B.colwise() - B.rowwise().mean() ).singularValues();
+        if ( !(sv[1] > 1e-3 * sv[0]) ) {
+            return false;
+        }
+        const Eigen::Matrix4d T = Eigen::umeyama(A, B, true);
+        const double sc = T.block<3, 1>(0, 0).norm();
+        if ( !std::isfinite(sc) || (sc < 1e-12) ) {
+            return false;
+        }
+        const Mat3 Rt = T.block<3, 3>(0, 0) / sc;
+        const Vec3 tt = T.block<3, 1>(0, 3);
+        // the fit has to make sense: a wrong number pulls everything
+        double miss = 0;
+        for (size_t i = 0; i < from.size(); ++i) {
+            miss += (sc * Rt * from[i] + tt - to[i]).squaredNorm() / from.size();
+        }
+        if (std::sqrt(miss) > 0.2 * anchorSize) {
+            return false;
+        }
+        for (size_t i = 0; i < pts.size(); ++i) {
+            if (hasPt[i]) {
+                pts[i] = sc * Rt * pts[i] + tt;
+            }
+        }
+        for (auto& kv : cams) {
+            const Vec3 C = sc * Rt * Vec3(kv.second.C[0], kv.second.C[1], kv.second.C[2]) + tt;
+            for (int k = 0; k < 3; ++k) {
+                kv.second.C[k] = C[k];
+            }
+            setRot( kv.second, rotOf(kv.second) * Rt.transpose() );
+        }
+        held = true;
+        holdAnchors();
+
+        return true;
+    }
+
+    // frames without enough known points, from the points that were found with the others
+    void registerRest()
+    {
+        const std::vector<int> fl = frameList();
+        for (bool more = true; more;) {
+            more = false;
+            triangulateAll(0.5);
+            for (int t : fl) {
+                const int nb = cams.count(t - 1) ? t - 1 : t + 1;
+                if ( !cams.count(t) && cams.count(nb) && registerFrame(t, nb) ) {
+                    more = true;
+                }
+            }
+        }
     }
 
     void write(SolveResult* r)
@@ -2088,6 +2414,126 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
         ss << " - " << rc2.lostMessage;
     }
     out->message = ss.str();
+    if (progress) {
+        progress(1.0, "done");
+    }
+
+    return true;
+}
+
+bool
+solveSurvey(TrackSet& set, int first, int last, const std::vector<SurveyPoint>& survey, const SolveSettings& s,
+            SolveResult* io, const ProgressFn& progress)
+{
+    // size of the survey, and how many of its tracks are there
+    std::map<int, int> here;
+    for (const Track& t : set.tracks) {
+        for (const auto& m : t.markers) {
+            if ( t.enabled && (m.first >= first) && (m.first <= last) ) {
+                here[t.id] = 1;
+            }
+        }
+    }
+    Vec3 mean = Vec3::Zero();
+    int count = 0;
+    for (const SurveyPoint& p : survey) {
+        if ( here.count(p.track) ) {
+            mean += Vec3(p.X, -p.Y, -p.Z);
+            ++count;
+        }
+    }
+    if (count < 3) {
+        io->message = "survey: give the position of at least 3 tracks (4 without a camera solve)";
+
+        return false;
+    }
+    mean /= count;
+    double size = 0;
+    for (const SurveyPoint& p : survey) {
+        if ( here.count(p.track) ) {
+            size = std::max( size, 2 * (Vec3(p.X, -p.Y, -p.Z) - mean).norm() );
+        }
+    }
+    if (size <= 0) {
+        io->message = "survey: all the points are at the same place";
+
+        return false;
+    }
+    std::string how;
+    std::unique_ptr<Recon> rc;
+    // a camera path from the tracks, if there can be one
+    SolveResult path = *io;
+    if ( !path.ok && ( (int)here.size() >= 20 ) && (last > first) ) {
+        solveCamera(set, first, last, s, &path, progress);
+        if (path.message == "stopped") {
+            io->message = "stopped";
+
+            return false;
+        }
+    }
+    if ( path.ok && !path.tripod && (path.cams.size() > 1) ) {
+        rc.reset( new Recon(set, first, last, s, &survey) );
+        rc->anchorSize = size;
+        rc->loadFrom(path);
+        if ( rc->ontoSurvey() ) {
+            how = "moved onto the survey";
+        } else {
+            rc.reset();
+        }
+    }
+    if (!rc) {
+        rc.reset( new Recon(set, first, last, s, &survey) );
+        rc->anchorSize = size;
+        if ( !rc->fromSurvey() ) {
+            io->message = "survey: no camera fits these points. 4 or more tracks with a position are needed on one frame (6 when they "
+                          "are nearly on a plane and the focal is unknown); check the positions";
+
+            return false;
+        }
+        how = "camera from the survey points";
+        rc->registerRest();
+    }
+    rc->progress = progress;
+    if ( rc->cancelled(0.6, "adjusting to the survey") ) {
+        io->message = "stopped";
+
+        return false;
+    }
+    const bool lonely = rc->obs.size() < 60; // a lineup: nothing to spare, every marker counts
+    if (lonely) {
+        for (int pass = 0; pass < 2; ++pass) {
+            Recon::BAOptions bo;
+            bo.freeFocal = true;
+            bo.freeLens = pass && (rc->obs.size() >= 8 * rc->cams.size());
+            bo.iterations = 60;
+            bo.tolerance = 1e-8;
+            rc->bundle(bo);
+        }
+    } else {
+        rc->finish(true);
+    }
+    rc->write(io);
+    io->ok = true;
+    // how well the known points are met on the plate
+    double worst = 0, sum = 0;
+    int n = 0, worstTrack = 0;
+    for (const Recon::Anchor& a : rc->anchors) {
+        const Track& t = set.tracks[rc->trackIdx[a.ti]];
+        sum += t.rmsError;
+        ++n;
+        if (t.rmsError > worst) {
+            worst = t.rmsError;
+            worstTrack = t.id;
+        }
+    }
+    std::ostringstream ss;
+    ss.precision(2);
+    ss << std::fixed << "survey: " << how << ", " << io->cams.size() << (io->cams.size() == 1 ? " frame, " : " frames, ") << n << " known points, error "
+       << (n ? sum / n : 0.) << " px (worst: track " << worstTrack << ", " << worst << " px), whole solve " << io->rms << " px";
+    if (worst > std::max(3., 4. * sum / std::max(1, n)) ) {
+        ss << " - check the position of track " << worstTrack;
+    }
+    io->message = ss.str();
     if (progress) {
         progress(1.0, "done");
     }

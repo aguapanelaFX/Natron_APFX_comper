@@ -112,6 +112,22 @@ bool solveCamera(TrackSet& set, int first, int last, const SolveSettings& s, Sol
 // e.g. after deleting tracks or adding user tracks), bundle adjustment again
 bool refineSolve(TrackSet& set, const SolveSettings& s, SolveResult* io, const ProgressFn& progress);
 
+// a track whose place in the scene is known (measured on set, lidar, a corner of a model)
+struct SurveyPoint
+{
+    int track = 0;                  // track id
+    double X = 0, Y = 0, Z = 0;     // scene position, host axes (Y up)
+    double tolerance = 0;           // 0 = exact; else how far the solve may leave it (scene units)
+};
+
+// Solve in the space of the survey: position, orientation and scale come from it.
+//  - with a solve (or a shot that can be solved): moved onto the survey (3 points or more, not in a line), then adjusted
+//    again with the known points held
+//  - otherwise from the known points alone (4 or more on a frame), also on a single frame (lineup)
+// The scene setup of the host must be reset: the result already is in scene space.
+bool solveSurvey(TrackSet& set, int first, int last, const std::vector<SurveyPoint>& survey, const SolveSettings& s,
+                 SolveResult* io, const ProgressFn& progress);
+
 // errors of every track / frame from the current solve
 void computeErrors(TrackSet& set, SolveResult* r);
 
