@@ -1184,6 +1184,12 @@ GuiAppInstance::getActiveRotoDrawingStroke(NodePtr* node,
 }
 
 bool
+GuiAppInstance::isNodeTimingEnabled() const
+{
+    return _imp->_gui->areNodeTimingsShown();
+}
+
+bool
 GuiAppInstance::isRenderStatsActionChecked() const
 {
     return _imp->_gui->areRenderStatsEnabled();

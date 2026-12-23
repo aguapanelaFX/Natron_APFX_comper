@@ -477,6 +477,10 @@ public:
     void setRenderStatsEnabled(bool enabled);
     bool areRenderStatsEnabled() const;
 
+    ///SOLVFX: time each node took to render, written under the nodes in the node graph
+    bool areNodeTimingsShown() const;
+    void updateNodeTimings(const std::map<NodePtr, NodeRenderStats>& stats);
+
     RenderStatsDialog* getRenderStatsDialog() const;
     RenderStatsDialog* getOrCreateRenderStatsDialog();
 
@@ -652,6 +656,10 @@ public Q_SLOTS:
     void renderSelectedNode();
 
     void onEnableRenderStatsActionTriggered();
+
+    void onShowNodeTimingsActionTriggered();
+
+    void applyNodeTimings();
 
     void onMaxVisibleDockablePanelChanged(int maxPanels);
 

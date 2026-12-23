@@ -2398,6 +2398,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
     if (frameArgs->stats) {
         timeRecorder = std::make_shared<TimeLapse>();
     }
+    const double solvfxRenderStart = frameArgs->stats ? RenderStats::now() : 0.;
 
     const EffectInstance::PlaneToRender & firstPlane = planes.planes.begin()->second;
     const double time = tls->currentRenderArgs.time;
@@ -2904,6 +2905,9 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
         }
     } // for (std::map<ImagePlaneDesc,PlaneToRender>::const_iterator it = outputPlanes.begin(); it != outputPlanes.end(); ++it) {
 
+    if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
+        frameArgs->stats->addRenderIntervalForNode( _publicInterface->getNode(), solvfxRenderStart, RenderStats::now() );
+    }
 
     return eRenderingFunctorRetOK;
 } // tiledRenderingFunctor

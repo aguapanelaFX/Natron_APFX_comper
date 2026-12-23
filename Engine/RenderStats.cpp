@@ -25,7 +25,9 @@
 
 #include "RenderStats.h"
 
+#include <algorithm>
 #include <bitset>
+#include <chrono>
 #include <cassert>
 #include <stdexcept>
 
@@ -42,6 +44,9 @@ struct NodeRenderStatsPrivate
 {
     //The accumulated time spent in the EffectInstance::renderHandler function
     double totalTimeSpentRendering;
+
+    //SOLVFX: start / end of each render call
+    NodeRenderStats::Intervals renderIntervals;
 
     //The region of definition of the node for this frame
     RectD rod;
@@ -80,6 +85,7 @@ struct NodeRenderStatsPrivate
 
     NodeRenderStatsPrivate()
         : totalTimeSpentRendering(0)
+        , renderIntervals()
         , rod()
         , isWholeImageIdentity()
         , rectanglesRendered()
@@ -119,6 +125,7 @@ void
 NodeRenderStats::operator=(const NodeRenderStats& other)
 {
     _imp->totalTimeSpentRendering = other._imp->totalTimeSpentRendering;
+    _imp->renderIntervals = other._imp->renderIntervals;
     _imp->rod = other._imp->rod;
     _imp->isWholeImageIdentity = other._imp->isWholeImageIdentity;
     _imp->rectanglesRendered = other._imp->rectanglesRendered;
@@ -146,6 +153,42 @@ double
 NodeRenderStats::getTotalTimeSpentRendering() const
 {
     return _imp->totalTimeSpentRendering;
+}
+
+void
+NodeRenderStats::addRenderInterval(double start,
+                                   double end)
+{
+    _imp->renderIntervals.push_back( std::make_pair(start, end) );
+}
+
+const NodeRenderStats::Intervals&
+NodeRenderStats::getRenderIntervals() const
+{
+    return _imp->renderIntervals;
+}
+
+double
+NodeRenderStats::mergedTime(Intervals intervals)
+{
+    if ( intervals.empty() ) {
+        return 0.;
+    }
+    std::sort( intervals.begin(), intervals.end() );
+    double total = 0.;
+    double start = intervals.front().first;
+    double end = intervals.front().second;
+    for (std::size_t i = 1; i < intervals.size(); ++i) {
+        if (intervals[i].first > end) {
+            total += end - start;
+            start = intervals[i].first;
+            end = intervals[i].second;
+        } else {
+            end = std::max(end, intervals[i].second);
+        }
+    }
+
+    return total + (end - start);
 }
 
 const RectD&
@@ -329,13 +372,7 @@ struct RenderStatsPrivate
         //Private, shouldn't lock
         assert( !lock.tryLock() );
 
-        for (NodeInfosMap::iterator it = nodeInfos.begin(); it != nodeInfos.end(); ++it) {
-            if (it->first.lock() == node) {
-                return it;
-            }
-        }
-
-        return nodeInfos.end();
+        return nodeInfos.find( NodeWPtr(node) );
     }
 
     NodeRenderStats& findOrCreateNodeStats(const NodePtr& node)
@@ -366,6 +403,24 @@ bool
 RenderStats::isInDepthProfilingEnabled() const
 {
     return _imp->doNodesProfiling;
+}
+
+double
+RenderStats::now()
+{
+    return std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+void
+RenderStats::addRenderIntervalForNode(const NodePtr& node,
+                                      double start,
+                                      double end)
+{
+    QMutexLocker k(&_imp->lock);
+
+    assert(_imp->doNodesProfiling);
+
+    _imp->findOrCreateNodeStats(node).addRenderInterval(start, end);
 }
 
 void

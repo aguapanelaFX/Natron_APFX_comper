@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <list>
 #include <map>
 #include <vector>
@@ -44,6 +45,8 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Global/Enums.h"
+
+#include "Engine/RenderStats.h"
 
 #include "Gui/GuiDefines.h"
 #include "Gui/RegisteredTabs.h"
@@ -98,6 +101,12 @@ public:
     mutable QMutex areRenderStatsEnabledMutex;
     bool areRenderStatsEnabled;
 
+    ///SOLVFX: node timings (main thread, except the flag)
+    std::atomic<bool> nodeTimingsShown{false};
+    std::map<NodePtr, NodeRenderStats> nodeTimingsPending; //< last frame received, not shown yet
+    bool nodeTimingsQueued = false;
+    std::list<NodeGuiWPtr> nodesWithTiming;
+
     ///all the menu actions
     ActionWithShortcut *actionNew_project;
     ActionWithShortcut *actionOpen_project;
@@ -126,6 +135,7 @@ public:
     ActionWithShortcut *renderAllWriters;
     ActionWithShortcut *renderSelectedNode;
     ActionWithShortcut *enableRenderStats;
+    ActionWithShortcut *showNodeTimings;
     ActionWithShortcut* actionConnectInput[NATRON_CONNECT_INPUT_NB];
     ActionWithShortcut* actionImportLayout;
     ActionWithShortcut* actionExportLayout;

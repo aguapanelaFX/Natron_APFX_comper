@@ -371,6 +371,9 @@ public:
 
     virtual bool isRenderStatsActionChecked() const { return false; }
 
+    ///SOLVFX: node timings shown in the node graph: viewer renders collect the time of each node
+    virtual bool isNodeTimingEnabled() const { return false; }
+
     bool saveTemp(const std::string& filename);
     virtual bool save(const std::string& filename);
     virtual bool saveAs(const std::string& filename);

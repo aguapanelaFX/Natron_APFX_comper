@@ -42,6 +42,7 @@
 
 #include <QAction>
 #include <QApplication> // qApp
+#include <QTimer>
 
 
 #include "Engine/CLArgs.h"
@@ -50,7 +51,11 @@
 #include "Engine/Lut.h" // floatToInt, LutManager
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/ProcessHandler.h"
+#include "Engine/RenderStats.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/ViewerInstance.h"
 
@@ -946,6 +951,133 @@ Gui::onEnableRenderStatsActionTriggered()
         _imp->statsDialog->show();
     }
 }
+
+bool
+Gui::areNodeTimingsShown() const
+{
+    return _imp->nodeTimingsShown;
+}
+
+void
+Gui::onShowNodeTimingsActionTriggered()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+
+    const bool shown = _imp->showNodeTimings->isChecked();
+    _imp->nodeTimingsShown = shown;
+    if (!shown) {
+        _imp->nodeTimingsPending.clear();
+        for (std::list<NodeGuiWPtr>::const_iterator it = _imp->nodesWithTiming.begin(); it != _imp->nodesWithTiming.end(); ++it) {
+            NodeGuiPtr node = it->lock();
+            if (node) {
+                node->clearRenderTiming();
+            }
+        }
+        _imp->nodesWithTiming.clear();
+
+        return;
+    }
+
+    // Render the frame again without the cache, so that every node gets a time right away
+    const std::list<ViewerTab*> viewers = getViewersList();
+    for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        if ( viewer && viewer->isViewerUIVisible() && !viewer->isDoingSequentialRender() ) {
+            (*it)->refresh(false);
+        }
+    }
+}
+
+void
+Gui::updateNodeTimings(const RenderStatsMap& stats)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if (!_imp->nodeTimingsShown) {
+        return;
+    }
+    // A frame that came from the viewer cache rendered nothing: keep the times on screen
+    bool rendered = false;
+    for (RenderStatsMap::const_iterator it = stats.begin(); it != stats.end(); ++it) {
+        if ( !it->second.getRenderIntervals().empty() ) {
+            rendered = true;
+            break;
+        }
+    }
+    if (!rendered) {
+        return;
+    }
+    _imp->nodeTimingsPending = stats;
+    // At most 5 updates per second, playback must not pay for the labels
+    if (!_imp->nodeTimingsQueued) {
+        _imp->nodeTimingsQueued = true;
+        QTimer::singleShot( 200, this, SLOT(applyNodeTimings()) );
+    }
+}
+
+void
+Gui::applyNodeTimings()
+{
+    _imp->nodeTimingsQueued = false;
+    RenderStatsMap stats;
+    stats.swap(_imp->nodeTimingsPending);
+    if ( !_imp->nodeTimingsShown || stats.empty() ) {
+        return;
+    }
+
+    // Nodes inside a group (or the hidden nodes of a roto) also count for the node that holds them
+    std::map<NodePtr, NodeRenderStats::Intervals> times;
+    NodeRenderStats::Intervals all;
+    for (RenderStatsMap::const_iterator it = stats.begin(); it != stats.end(); ++it) {
+        const NodeRenderStats::Intervals& spans = it->second.getRenderIntervals();
+        if ( spans.empty() ) {
+            continue;
+        }
+        all.insert( all.end(), spans.begin(), spans.end() );
+        NodePtr node = it->first;
+        for (int depth = 0; node && depth < 32; ++depth) {
+            NodeRenderStats::Intervals& dst = times[node];
+            dst.insert( dst.end(), spans.begin(), spans.end() );
+
+            NodePtr holder;
+            RotoDrawableItemPtr item = node->getAttachedRotoItem();
+            RotoContextPtr context = item ? item->getContext() : RotoContextPtr();
+            if (context) {
+                holder = context->getNode();
+            } else {
+                NodeCollectionPtr collection = node->getGroup();
+                NodeGroup* group = dynamic_cast<NodeGroup*>( collection.get() );
+                holder = group ? group->getNode() : NodePtr();
+            }
+            node = (holder == node) ? NodePtr() : holder;
+        }
+    }
+    const double frameTime = NodeRenderStats::mergedTime(all);
+
+    std::list<NodeGuiWPtr> shown;
+    std::set<NodeGui*> updated;
+    for (std::map<NodePtr, NodeRenderStats::Intervals>::const_iterator it = times.begin(); it != times.end(); ++it) {
+        NodeGuiPtr node = std::dynamic_pointer_cast<NodeGui>( it->first->getNodeGui() );
+        if (!node) {
+            continue;
+        }
+        double threadTime = 0.;
+        for (std::size_t i = 0; i < it->second.size(); ++i) {
+            threadTime += it->second[i].second - it->second[i].first;
+        }
+        node->setRenderTiming(NodeRenderStats::mergedTime(it->second), threadTime, frameTime);
+        updated.insert( node.get() );
+        shown.push_back(node);
+    }
+    // The others did not render this time (cache): their last time stays, dimmed
+    for (std::list<NodeGuiWPtr>::const_iterator it = _imp->nodesWithTiming.begin(); it != _imp->nodesWithTiming.end(); ++it) {
+        NodeGuiPtr node = it->lock();
+        if ( node && ( updated.find( node.get() ) == updated.end() ) ) {
+            node->dimRenderTiming();
+            shown.push_back(node);
+        }
+    }
+    _imp->nodesWithTiming.swap(shown);
+} // Gui::applyNodeTimings
 
 void
 Gui::onTimelineTimeAboutToChange()

@@ -552,6 +552,11 @@ Gui::createMenuActions()
     _imp->enableRenderStats->setChecked(false);
     QObject::connect( _imp->enableRenderStats, SIGNAL(triggered()), this, SLOT(onEnableRenderStatsActionTriggered()) );
 
+    _imp->showNodeTimings = new ActionWithShortcut(kShortcutGroupGlobal, kShortcutIDActionShowNodeTimings, kShortcutDescActionShowNodeTimings, this);
+    _imp->showNodeTimings->setCheckable(true);
+    _imp->showNodeTimings->setChecked(false);
+    QObject::connect( _imp->showNodeTimings, SIGNAL(triggered()), this, SLOT(onShowNodeTimingsActionTriggered()) );
+
     for (int c = 0; c < NATRON_MAX_RECENT_FILES; ++c) {
         _imp->actionsOpenRecentFile[c] = new QAction(this);
         _imp->actionsOpenRecentFile[c]->setVisible(false);
@@ -706,6 +711,7 @@ Gui::createMenuActions()
     _imp->menuRender->addAction(_imp->renderAllWriters);
     _imp->menuRender->addAction(_imp->renderSelectedNode);
     _imp->menuRender->addAction(_imp->enableRenderStats);
+    _imp->menuRender->addAction(_imp->showNodeTimings);
 
     _imp->cacheMenu->addAction(_imp->actionClearDiskCache);
     _imp->cacheMenu->addAction(_imp->actionClearPlayBackCache);

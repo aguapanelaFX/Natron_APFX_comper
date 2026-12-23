@@ -1164,6 +1164,7 @@ NodeGui::resize(int width,
     int indicatorOffset = TO_DPIX(NATRON_STATE_INDICATOR_OFFSET);
     // SOLVFX: ERROR / WARNING label below the node
     _persistentMessage->setPos( midNodeX - (pMWidth / 2), topLeft.y() + height + TO_DPIY(2) );
+    refreshTimingPosition();
     _stateIndicator->setRect(topLeft.x() - indicatorOffset, topLeft.y() - indicatorOffset,
                              width + indicatorOffset * 2, height + indicatorOffset * 2);
 
@@ -2376,6 +2377,7 @@ NodeGui::onPersistentMessageChanged()
 
         refreshSize();
     }
+    refreshTimingPosition();
     refreshStateIndicator();
 
     const std::list<ViewerTab*>& viewers = getDagGui()->getGui()->getViewersList();
@@ -2534,6 +2536,79 @@ NodeGui::refreshStateIndicator()
     } else {
         update();
     }
+}
+
+static QString
+renderTimeText(double seconds)
+{
+    if (seconds < 0.0005) {
+        return QString::fromUtf8("<1 ms");
+    } else if (seconds < 0.9995) {
+        return QString::fromUtf8("%1 ms").arg( qRound(seconds * 1000.) );
+    }
+
+    return QString::fromUtf8("%1 s").arg(seconds, 0, 'f', seconds < 9.995 ? 2 : 1);
+}
+
+void
+NodeGui::setRenderTiming(double time,
+                         double threadTime,
+                         double frameTime)
+{
+    if (!_boundingBox) {
+        return;
+    }
+    if (!_timingItem) {
+        _timingItem = new NodeGraphSimpleTextItem(getDagGui(), this, false);
+        _timingItem->setZValue( _boundingBox->zValue() + 3 );
+        QFont f = _timingItem->font();
+        f.setPixelSize( TO_DPIY(11) );
+        _timingItem->setFont(f);
+    }
+    const double share = frameTime > 0. ? std::min(1., time / frameTime) : 0.;
+    QColor color(0xc8, 0xc8, 0xc8);
+    if (share >= 0.4) {
+        color = QColor(0xe0, 0x74, 0x3a);
+    } else if (share >= 0.15) {
+        color = QColor(0xf0, 0xb0, 0x30);
+    }
+    _timingItem->setBrush(color);
+    _timingItem->setText( renderTimeText(time) );
+    _timingItem->setToolTip( tr("%1 of %2 for the frame (%3 %)\nadded over all threads: %4")
+                             .arg( renderTimeText(time) ).arg( renderTimeText(frameTime) )
+                             .arg( qRound(share * 100.) ).arg( renderTimeText(threadTime) ) );
+    refreshTimingPosition();
+}
+
+void
+NodeGui::dimRenderTiming()
+{
+    if (_timingItem) {
+        _timingItem->setBrush( QColor(0x6b, 0x6b, 0x6b) );
+        _timingItem->setToolTip( tr("Not rendered for the last frame (cached or not needed).\nLast time: %1").arg( _timingItem->text() ) );
+    }
+}
+
+void
+NodeGui::clearRenderTiming()
+{
+    delete _timingItem;
+    _timingItem = nullptr;
+}
+
+void
+NodeGui::refreshTimingPosition()
+{
+    if (!_timingItem || !_boundingBox) {
+        return;
+    }
+    // Below the node, against its right side: the output pipe leaves from the middle
+    const QRectF box = _boundingBox->rect();
+    double y = box.bottom() + TO_DPIY(2);
+    if ( _persistentMessage && _persistentMessage->isVisible() ) {
+        y += _persistentMessage->boundingRect().height();
+    }
+    _timingItem->setPos(box.right() - _timingItem->boundingRect().width() - TO_DPIX(4), y);
 }
 
 void

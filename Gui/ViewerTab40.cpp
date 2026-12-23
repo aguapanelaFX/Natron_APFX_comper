@@ -1614,6 +1614,7 @@ ViewerTab::onRenderStatsAvailable(int time,
     if (dialog) {
         dialog->addStats(time, view, wallTime, stats);
     }
+    getGui()->updateNodeTimings(stats);
 }
 
 void

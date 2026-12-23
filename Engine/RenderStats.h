@@ -33,6 +33,8 @@
 #include <set>
 #include <string>
 #include <bitset>
+#include <utility>
+#include <vector>
 
 #include "Global/GlobalDefines.h"
 
@@ -60,6 +62,18 @@ public:
 
     void addTimeSpentRendering(double time);
     double getTotalTimeSpentRendering() const;
+
+    /**
+     * @brief SOLVFX: when each render call of the node started and ended, in seconds (see RenderStats::now()).
+     * The total above adds up all tiles, threads and planes: a node running on 16 threads looks 16 times slower
+     * than it is. The time that really went by is mergedTime() of the intervals.
+     **/
+    typedef std::vector<std::pair<double, double> > Intervals;
+    void addRenderInterval(double start, double end);
+    const Intervals& getRenderIntervals() const;
+
+    ///The time covered by at least one of the intervals
+    static double mergedTime(Intervals intervals);
 
     const RectD& getRoD() const;
     void setRoD(const RectD& rod);
@@ -116,6 +130,12 @@ public:
     ~RenderStats();
 
     bool isInDepthProfilingEnabled() const;
+
+    ///SOLVFX: monotonic clock, in seconds
+    static double now();
+
+    ///SOLVFX: the node itself rendered from start to end (not called when it only passes its input through)
+    void addRenderIntervalForNode(const NodePtr& node, double start, double end);
 
     void setNodeIdentity(const NodePtr& node, const NodePtr& identity);
 

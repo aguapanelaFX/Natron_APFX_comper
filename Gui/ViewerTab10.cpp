@@ -292,7 +292,7 @@ ViewerTab::startPause(bool b)
                 seek( _imp->timeLineGui->leftBound() );
             }
         }
-        _imp->viewerNode->getRenderEngine()->renderFromCurrentFrame(app->isRenderStatsActionChecked(), viewsToRender, eRenderDirectionForward);
+        _imp->viewerNode->getRenderEngine()->renderFromCurrentFrame(app->isRenderStatsActionChecked() || app->isNodeTimingEnabled(), viewsToRender, eRenderDirectionForward);
     }
 }
 
@@ -537,7 +537,7 @@ ViewerTab::startBackward(bool b)
                 seek( _imp->timeLineGui->rightBound() );
             }
         }
-        _imp->viewerNode->getRenderEngine()->renderFromCurrentFrame(app->isRenderStatsActionChecked(), viewsToRender, eRenderDirectionBackward);
+        _imp->viewerNode->getRenderEngine()->renderFromCurrentFrame(app->isRenderStatsActionChecked() || app->isNodeTimingEnabled(), viewsToRender, eRenderDirectionBackward);
     }
 }
 

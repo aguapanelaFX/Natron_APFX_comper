@@ -333,6 +333,12 @@ public:
 
     void setMergeHintActive(bool active);
 
+    ///SOLVFX: render time under the node. time = seconds that went by, threadTime = added over the threads,
+    ///frameTime = the whole frame
+    void setRenderTiming(double time, double threadTime, double frameTime);
+    void dimRenderTiming();
+    void clearRenderTiming();
+
 
     void setOverlayLocked(bool locked);
 
@@ -631,6 +637,8 @@ private:
     std::atomic<bool> _solvfxThumbCaptured{false}; // SOLVFX: thumbnail grabbed once, then static
     int _previewW, _previewH;
     QGraphicsSimpleTextItem* _persistentMessage;
+    QGraphicsSimpleTextItem* _timingItem = nullptr; // SOLVFX: made on first use
+    void refreshTimingPosition();
     NodeGraphRectItem* _stateIndicator;
     bool _mergeHintActive;
     NodeGuiIndicatorPtr _streamIssuesWarning;

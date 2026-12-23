@@ -100,7 +100,7 @@ OutputEffectInstance::~OutputEffectInstance()
 void
 OutputEffectInstance::renderCurrentFrame(bool canAbort)
 {
-    _engine->renderCurrentFrame(getApp()->isRenderStatsActionChecked(), canAbort);
+    _engine->renderCurrentFrame(getApp()->isRenderStatsActionChecked() || getApp()->isNodeTimingEnabled(), canAbort);
 }
 
 void

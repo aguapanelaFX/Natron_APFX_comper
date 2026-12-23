@@ -235,6 +235,7 @@ class RectD;
 class RectI;
 class RenderEngine;
 class RenderScale;
+class NodeRenderStats;
 class RenderStats;
 class RenderingFlagSetter;
 class RotoContext;
