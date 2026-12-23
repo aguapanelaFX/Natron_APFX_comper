@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #include "APFXImageOps.h"
@@ -64,44 +65,90 @@ sampleBilinear(const Plane& p, float x, float y, int ch, bool black = false)
     return (a * (1.f - ax) + b * ax) * (1.f - ay) + (c * (1.f - ax) + d * ax) * ay;
 }
 
-// gaussian blur of any size: blurs on a pyramid level, then bilinear back to full size
+// Gaussian blurs of any size of one picture: made on a pyramid level (halved while the sigma is over 6), then bilinear
+// back to full size. The levels are kept: several blurs of the same picture share them.
+class BigBlur
+{
+public:
+    BigBlur(const Plane& src, const ParallelFor& pf) : _src(src), _pf(pf) {}
+
+    // out += blur * weight; out has the size of the picture
+    void add(float sigma, float weight, Plane& out)
+    {
+        const int nc = _src.c, w = _src.w, h = _src.h;
+        size_t level = 0;
+        float s = sigma;
+        const Plane* cur = &_src;
+        while ( (s > 6.f) && (cur->w > 8) && (cur->h > 8) ) {
+            if (level >= _levels.size()) {
+                _levels.push_back( std::unique_ptr<Plane>( new Plane( APFXOps::downsample(*cur, _pf) ) ) );
+            }
+            cur = _levels[level++].get();
+            // the [1 3 3 1] downsample itself blurs by ~0.6 px of the finer level
+            s = std::sqrt( std::max(0.f, s * s - 0.36f) ) / 2.f;
+        }
+        Plane blurred;
+        if (sigma > 0.3f) {
+            blurred = *cur;
+            APFXOps::blur(blurred, s, _pf);
+            cur = &blurred;
+        }
+        const Plane& low = *cur;
+        if (level == 0) {
+            _pf([&](int y0, int y1) {
+                for (size_t j = (size_t)y0 * w * nc; j < (size_t)y1 * w * nc; ++j) {
+                    out.d[j] += low.d[j] * weight;
+                }
+            }, h);
+
+            return;
+        }
+        // bilinear (as sampleBilinear): the columns and their weights are the same on every row
+        std::vector<int> i0(w), i1(w);
+        std::vector<float> ax(w);
+        for (int x = 0; x < w; ++x) {
+            const float fx = clampf( (x + 0.5f) * low.w / (float)w - 0.5f, 0.f, (float)(low.w - 1) );
+            i0[x] = (int)fx * nc;
+            i1[x] = std::min( (int)fx + 1, low.w - 1 ) * nc;
+            ax[x] = fx - (int)fx;
+        }
+        _pf([&](int y0, int y1) {
+            std::vector<float> row( (size_t)low.w * nc );
+            for (int y = y0; y < y1; ++y) {
+                const float fy = clampf( (y + 0.5f) * low.h / (float)h - 0.5f, 0.f, (float)(low.h - 1) );
+                const float ay = fy - (int)fy, wa = (1.f - ay) * weight, wb = ay * weight;
+                const float* a = low.px(0, (int)fy);
+                const float* b = low.px( 0, std::min( (int)fy + 1, low.h - 1 ) );
+                for (size_t j = 0; j < row.size(); ++j) {
+                    row[j] = a[j] * wa + b[j] * wb;
+                }
+                float* o = out.px(0, y);
+                for (int x = 0; x < w; ++x, o += nc) {
+                    const float* l = &row[i0[x]];
+                    const float* r = &row[i1[x]];
+                    const float k = ax[x];
+                    for (int c = 0; c < nc; ++c) {
+                        o[c] += l[c] + (r[c] - l[c]) * k;
+                    }
+                }
+            }
+        }, h);
+    }
+
+private:
+    const Plane& _src;
+    ParallelFor _pf;
+    std::vector<std::unique_ptr<Plane> > _levels;
+};
+
 inline Plane
 bigBlur(const Plane& src, float sigma, const ParallelFor& pf = APFXOps::serialFor)
 {
     if (sigma <= 0.3f) {
         return src;
     }
-    std::vector<Plane> levels;
-    const Plane* cur = &src;
-    float s = sigma;
-    int L = 0;
-    while ( (s > 6.f) && (cur->w > 8) && (cur->h > 8) ) {
-        levels.push_back( APFXOps::downsample(*cur, pf) );
-        cur = &levels.back();
-        // the [1 3 3 1] downsample itself blurs by ~0.6 px of the finer level
-        s = std::sqrt( std::max(0.f, s * s - 0.36f) ) / 2.f;
-        ++L;
-    }
-    Plane low = *cur;
-    APFXOps::blur(low, s, pf);
-    if (L == 0) {
-        return low;
-    }
     Plane out(src.w, src.h, src.c);
-    const float k = 1.f / (float)(1 << L);
-    pf([&](int y0, int y1) {
-        for (int y = y0; y < y1; ++y) {
-            float* o = out.px(0, y);
-            const float sy = (y + 0.5f) * low.h / (float)src.h;
-            for (int x = 0; x < src.w; ++x) {
-                const float sx = (x + 0.5f) * low.w / (float)src.w;
-                for (int c = 0; c < src.c; ++c) {
-                    o[x * src.c + c] = sampleBilinear(low, sx, sy, c);
-                }
-            }
-        }
-    }, src.h);
-    (void)k;
+    BigBlur(src, pf).add(sigma, 1.f, out);
 
     return out;
 }

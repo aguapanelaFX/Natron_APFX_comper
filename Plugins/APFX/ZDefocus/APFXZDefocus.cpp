@@ -136,24 +136,21 @@ private:
         const int bx1 = std::max(sb.x1, win.x1 - grow), bx2 = std::min(sb.x2, win.x2 + grow);
         const int by1 = std::max(sb.y1, win.y1 - grow), by2 = std::min(sb.y2, win.y2 + grow);
         const int bw = std::max(0, bx2 - bx1), bh = std::max(0, by2 - by1);
+        const APFXOps::ParallelFor pf = APFXOfx::hostParallelFor();
         std::vector<float> rad( (size_t)bw * bh, 0.f );
-        for (int y = 0; y < bh; ++y) {
-            for (int x = 0; x < bw; ++x) {
-                float z = (float)focal;
-                if (dep) {
-                    const float* p = (const float*)dep->getPixelAddress(bx1 + x, by1 + y);
+        pf([&](int ya, int yb) {
+            for (int y = ya; y < yb; ++y) {
+                for (int x = 0; x < bw; ++x) {
+                    float z = (float)focal;
+                    // no Depth input: alpha as depth (direct maths useful for masks)
+                    const float* p = (const float*)(dep ? dep : src)->getPixelAddress(bx1 + x, by1 + y);
                     if (p) {
-                        z = p[dch];
+                        z = p[dep ? dch : 3];
                     }
-                } else {
-                    const float* p = (const float*)src->getPixelAddress(bx1 + x, by1 + y);
-                    if (p) {
-                        z = p[3]; // no Depth input: alpha as depth (direct maths useful for masks)
-                    }
+                    rad[(size_t)y * bw + x] = (float)radiusOf(z, math, focal, dof, size, mx);
                 }
-                rad[(size_t)y * bw + x] = (float)radiusOf(z, math, focal, dof, size, mx);
             }
-        }
+        }, bh);
         APFXOfx::OutputArgs o;
         Image* mask = _std.get(t, o);
 
@@ -203,47 +200,90 @@ private:
             order.push_back(-k);      // near
         }
         const double step = mx / std::max(1, nl - 1);
-        for (int li : order) {
-            const int k = std::abs(li);
-            const double rk = step * k;
-            // soft membership of each pixel in this layer (triangle in radius)
-            APFXDefocus::Buffer B;
-            B.allocate(bx1, by1, bw, bh);
-            bool any = false;
-            for (int y = 0; y < bh; ++y) {
-                float* v = B.row(y);
-                for (int x = 0; x < bw; ++x, v += 4) {
+        // every pixel belongs to one layer (hard assignment keeps the occlusion right when compositing over): the
+        // layers only work where they have pixels, all together they cost about as much as one defocus
+        const int sides = 2 * nl - 1;
+        std::vector<signed char> layer( (size_t)bw * bh );
+        std::vector<int> from( (size_t)sides * bh, bw ), to( (size_t)sides * bh, 0 ); // columns of each layer and row
+        pf([&](int ya, int yb) {
+            for (int y = ya; y < yb; ++y) {
+                for (int x = 0; x < bw; ++x) {
                     const float r = rad[(size_t)y * bw + x];
-                    // hard assignment to the nearest layer (keeps occlusion correct when compositing over)
-                    const double a = std::fabs(r);
-                    int lk = step > 0. ? (int)std::floor(a / step + 0.5) : 0;
-                    lk = std::min(nl - 1, lk);
+                    const double q = step > 0. ? std::floor(std::fabs(r) / step + 0.5) : 0.;
+                    const int lk = q > 0. ? (int)std::min(nl - 1., q) : 0;   // depth without a number: in focus
                     const int sl = (lk == 0) ? 0 : (r > 0.f ? lk : -lk);
-                    const float m = (sl == li) ? 1.f : 0.f;
-                    if (m > 0.f) {
-                        const float* s = (const float*)src->getPixelAddress(bx1 + x, by1 + y);
-                        if (s) {
-                            for (int c = 0; c < 4; ++c) {
-                                v[c] = s[c] * m;
-                            }
-                            any = true;
-                        }
-                    }
+                    layer[(size_t)y * bw + x] = (signed char)sl;
+                    const size_t i = (size_t)(sl + nl - 1) * bh + y;
+                    from[i] = std::min(from[i], x);
+                    to[i] = x + 1;
                 }
             }
-            if (!any) {
+        }, bh);
+        APFXDefocus::Buffer B;
+        for (int li : order) {
+            if ( abort() ) {
+                break;
+            }
+            const int* lf = &from[(size_t)(li + nl - 1) * bh];
+            const int* lt = &to[(size_t)(li + nl - 1) * bh];
+            int x1 = bw, x2 = 0, y1 = bh, y2 = 0;
+            for (int y = 0; y < bh; ++y) {
+                if (lf[y] < lt[y]) {
+                    x1 = std::min(x1, lf[y]);
+                    x2 = std::max(x2, lt[y]);
+                    y1 = std::min(y1, y);
+                    y2 = y + 1;
+                }
+            }
+            if (x1 >= x2) {
                 continue;
             }
-            B.prefixRows(0, bh);
-            sp.radius = rk;
+            // its pixels and running sums, on the part of the picture it covers
+            B.x0 = bx1 + x1;
+            B.y0 = by1 + y1;
+            B.w = x2 - x1;
+            B.h = y2 - y1;
+            const size_t need = (size_t)(B.w + 1) * B.h * 4;
+            if (B.V.size() < need) {
+                B.V.resize(need);
+                B.P.resize(need);
+            }
+            std::vector<int> cf(B.h), ct(B.h);
+            pf([&](int ya, int yb) {
+                for (int y = ya; y < yb; ++y) {
+                    cf[y] = lf[y1 + y] - x1;
+                    ct[y] = lt[y1 + y] - x1;
+                    if (cf[y] >= ct[y]) {
+                        continue;
+                    }
+                    const signed char* m = &layer[(size_t)(y1 + y) * bw + x1];
+                    float* v = B.row(y);
+                    std::fill(v, v + (size_t)B.w * 4, 0.f);
+                    for (int x = cf[y]; x < ct[y]; ++x) {
+                        if (m[x] == li) {
+                            const float* s = (const float*)src->getPixelAddress(B.x0 + x, B.y0 + y);
+                            if (s) {
+                                std::copy(s, s + 4, v + (size_t)x * 4);
+                            }
+                        }
+                    }
+                    B.prefixRows(y, y + 1);
+                }
+            }, B.h);
+            sp.radius = step * std::abs(li);
             const APFXDefocus::Kernel K = APFXDefocus::buildKernel(sp);
             const float inv = (float)(1. / K.area);
-            APFXOfx::hostParallelFor()([&](int ya, int yb) {
+            const int oy1 = std::max(win.y1, B.y0 - K.ry - 1), oy2 = std::min(win.y2, B.y0 + B.h + K.ry + 1);
+            if (oy1 >= oy2) {
+                continue;
+            }
+            pf([&](int ya, int yb) {
                 std::vector<float> acc( (size_t)ww * 4 );
-                for (int y = win.y1 + ya; y < win.y1 + yb; ++y) {
-                    APFXDefocus::convolveRow(B, K, false, y, win.x1, win.x2, acc.data() );
+                for (int y = oy1 + ya; y < oy1 + yb; ++y) {
+                    int c1, c2;
+                    APFXDefocus::convolveRowSparse(B, K, cf.data(), ct.data(), y, win.x1, win.x2, acc.data(), &c1, &c2);
                     float* a = &accum[(size_t)(y - win.y1) * ww * 4];
-                    for (int x = 0; x < ww; ++x) {
+                    for (int x = c1 - win.x1; x < c2 - win.x1; ++x) {
                         const float* l = &acc[(size_t)x * 4];
                         const float la = l[3] * inv;
                         // layer over the accumulated result
@@ -252,32 +292,34 @@ private:
                         }
                     }
                 }
-            }, wh);
+            }, oy2 - oy1);
         }
         // normalise by the accumulated coverage of an opaque image (keeps solid areas solid)
-        for (int y = win.y1; y < win.y2; ++y) {
-            float* d = (float*)dst->getPixelAddress(win.x1, y);
-            if (!d) {
-                continue;
-            }
-            const float* a = &accum[(size_t)(y - win.y1) * ww * 4];
-            for (int x = win.x1; x < win.x2; ++x, d += 4, a += 4) {
-                const float* s = (const float*)src->getPixelAddress(x, y);
-                float mv = o.mix;
-                if (mask) {
-                    const float* mp = (const float*)mask->getPixelAddress(x, y);
-                    float v = mp ? *mp : 0.f;
-                    if (o.maskInvert) {
-                        v = 1.f - v;
+        pf([&](int ya, int yb) {
+            for (int y = win.y1 + ya; y < win.y1 + yb; ++y) {
+                float* d = (float*)dst->getPixelAddress(win.x1, y);
+                if (!d) {
+                    continue;
+                }
+                const float* a = &accum[(size_t)(y - win.y1) * ww * 4];
+                for (int x = win.x1; x < win.x2; ++x, d += 4, a += 4) {
+                    const float* s = (const float*)src->getPixelAddress(x, y);
+                    float mv = o.mix;
+                    if (mask) {
+                        const float* mp = (const float*)mask->getPixelAddress(x, y);
+                        float v = mp ? *mp : 0.f;
+                        if (o.maskInvert) {
+                            v = 1.f - v;
+                        }
+                        mv *= std::max(0.f, std::min(1.f, v) );
                     }
-                    mv *= std::max(0.f, std::min(1.f, v) );
-                }
-                for (int c = 0; c < 4; ++c) {
-                    const float sv = s ? s[c] : 0.f;
-                    d[c] = sv + (a[c] - sv) * mv;
+                    for (int c = 0; c < 4; ++c) {
+                        const float sv = s ? s[c] : 0.f;
+                        d[c] = sv + (a[c] - sv) * mv;
+                    }
                 }
             }
-        }
+        }, wh);
         delete mask;
         delete dep;
         delete src;

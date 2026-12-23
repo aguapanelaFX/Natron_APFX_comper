@@ -129,6 +129,35 @@ gauss(int x, int y, uint32_t seed)
     return std::sqrt(-2.f * std::log(u1) ) * std::cos(6.2831853f * u2);
 }
 
+// gauss() for a row of pixels: same numbers within 1e-5, written so that the compiler does several at once.
+// cx: column of each pixel, y: row
+void
+gaussRow(const int* cx, int y, uint32_t seed, float* out, int n)
+{
+    const uint32_t rowBits = (uint32_t)y * 19349663U;
+    for (int i = 0; i < n; ++i) {
+        uint32_t h = (uint32_t)cx[i] * 73856093U ^ rowBits ^ seed;
+        h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16;
+        uint32_t g = h ^ 0x9e3779b9U;
+        g ^= g >> 16; g *= 0x7feb352dU; g ^= g >> 15; g *= 0x846ca68bU; g ^= g >> 16;
+        // u1 = (k + 1) / 16777217 in (0, 1), its logarithm: exponent + series around 1
+        const float k = (float)(int)(h >> 8) + 1.f;
+        union { float f; uint32_t u; } b;
+        b.f = k;
+        const uint32_t e = (b.u - 0x3f3504f3U) & 0xff800000U;   // mantissa in [0.707, 1.414)
+        union { float f; uint32_t u; } m;
+        m.u = b.u - e;
+        const float t = (m.f - 1.f) / (m.f + 1.f), t2 = t * t;
+        const float ln = (float)( (int)e >> 23 ) * 0.69314718f + 2.f * t * ( 1.f + t2 * ( 1.f / 3.f + t2 * ( 0.2f + t2 * (1.f / 7.f + t2 / 9.f) ) ) );
+        const float l1 = ln - 16.6355324f;                      // ln(16777217)
+        // cos(2 pi u2) = 2 sin(pi (u2 - 1/2))^2 - 1
+        const float x = ( (float)(int)(g >> 8) * (1.f / 16777216.f) - 0.5f ) * 3.14159265f, x2 = x * x;
+        const float sn = x * ( 1.f + x2 * ( -1.f / 6.f + x2 * ( 1.f / 120.f + x2 * ( -1.f / 5040.f + x2 * (1.f / 362880.f - x2 / 39916800.f) ) ) ) );
+        const float r2 = -2.f * l1;
+        out[i] = std::sqrt(r2 > 0.f ? r2 : 0.f) * (2.f * sn * sn - 1.f);
+    }
+}
+
 inline float
 uniform01(uint32_t h)
 {
@@ -139,41 +168,60 @@ uniform01(uint32_t h)
 void
 boxBlur(std::vector<float>& v, int w, int h, double r)
 {
-    if (r <= 0.01) {
+    if ( (r <= 0.01) || (w <= 0) || (h <= 0) ) {
         return;
     }
+    const APFXOps::ParallelFor pf = APFXOfx::hostParallelFor();
     const int ri = (int)std::floor(r);
-    const float frac = (float)(r - ri);
+    const float frac = (float)(r - ri), norm = 1.f / (2.f * ri + 1.f + 2.f * frac);
     std::vector<float> tmp( v.size() );
-    std::vector<float> line( std::max(w, h) );
     for (int pass = 0; pass < 2; ++pass) { // two passes ~ triangle ~ soft gaussian-like
-        // horizontal
-        for (int y = 0; y < h; ++y) {
-            const float* in = &v[(size_t)y * w];
-            float* o = &tmp[(size_t)y * w];
-            for (int x = 0; x < w; ++x) {
-                float s = 0.f;
-                for (int k = -ri; k <= ri; ++k) {
-                    s += in[std::max( 0, std::min(w - 1, x + k) )];
+        // horizontal: the row with its ends repeated, added up shifted
+        pf([&](int y0, int y1) {
+            std::vector<float> pad(w + 2 * ri + 2);
+            for (int y = y0; y < y1; ++y) {
+                const float* in = &v[(size_t)y * w];
+                float* o = &tmp[(size_t)y * w];
+                std::fill(pad.begin(), pad.begin() + ri + 1, in[0]);
+                std::copy(in, in + w, pad.begin() + ri + 1);
+                std::fill(pad.begin() + ri + 1 + w, pad.end(), in[w - 1]);
+                const float* p = pad.data();
+                const float* q = p + 2 * ri + 2;
+                for (int x = 0; x < w; ++x) {
+                    o[x] = frac * (p[x] + q[x]);
                 }
-                const float e = in[std::max( 0, std::min(w - 1, x - ri - 1) )] + in[std::max( 0, std::min(w - 1, x + ri + 1) )];
-                o[x] = (s + frac * e) / (2.f * ri + 1.f + 2.f * frac);
-            }
-        }
-        // vertical
-        for (int x = 0; x < w; ++x) {
-            for (int y = 0; y < h; ++y) {
-                line[y] = tmp[(size_t)y * w + x];
-            }
-            for (int y = 0; y < h; ++y) {
-                float s = 0.f;
-                for (int k = -ri; k <= ri; ++k) {
-                    s += line[std::max( 0, std::min(h - 1, y + k) )];
+                for (int k = 1; k <= 2 * ri + 1; ++k) {
+                    const float* s = p + k;
+                    for (int x = 0; x < w; ++x) {
+                        o[x] += s[x];
+                    }
                 }
-                const float e = line[std::max( 0, std::min(h - 1, y - ri - 1) )] + line[std::max( 0, std::min(h - 1, y + ri + 1) )];
-                v[(size_t)y * w + x] = (s + frac * e) / (2.f * ri + 1.f + 2.f * frac);
+                for (int x = 0; x < w; ++x) {
+                    o[x] *= norm;
+                }
             }
-        }
+        }, h);
+        // vertical: whole rows
+        pf([&](int y0, int y1) {
+            const auto row = [&](int y) { return &tmp[(size_t)std::max( 0, std::min(h - 1, y) ) * w]; };
+            for (int y = y0; y < y1; ++y) {
+                float* o = &v[(size_t)y * w];
+                const float* a = row(y - ri - 1);
+                const float* b = row(y + ri + 1);
+                for (int x = 0; x < w; ++x) {
+                    o[x] = frac * (a[x] + b[x]);
+                }
+                for (int k = -ri; k <= ri; ++k) {
+                    const float* s = row(y + k);
+                    for (int x = 0; x < w; ++x) {
+                        o[x] += s[x];
+                    }
+                }
+                for (int x = 0; x < w; ++x) {
+                    o[x] *= norm;
+                }
+            }
+        }, h);
     }
 }
 
@@ -546,26 +594,35 @@ private:
         // noise is generated on the render window grown by the blur reach (tiles stay seamless)
         const int x0 = win.x1 - maxR, y0 = win.y1 - maxR;
         const int w = (win.x2 - win.x1) + 2 * maxR, h = (win.y2 - win.y1) + 2 * maxR;
+        const APFXOps::ParallelFor pf = APFXOfx::hostParallelFor();
         std::vector<float> n[3], shared( (size_t)w * h ), irrField( (size_t)w * h );
         // noise positions in canonical pixels so proxy renders keep the same pattern scale
         const double inv = 1. / std::max(1e-6, rs);
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const int cx = (int)std::floor( (x0 + x) * inv ), cy = (int)std::floor( (y0 + y) * inv );
-                shared[(size_t)y * w + x] = gauss(cx, cy, seed ^ 0xA5A5A5A5U);
-                irrField[(size_t)y * w + x] = gauss(cx >> 3, cy >> 3, seed ^ 0x1234567U);
-            }
+        std::vector<int> cx(w), cell(w);
+        for (int x = 0; x < w; ++x) {
+            cx[x] = (int)std::floor( (x0 + x) * inv );
+            cell[x] = cx[x] >> 3;
         }
+        pf([&](int ya, int yb) {
+            for (int y = ya; y < yb; ++y) {
+                const int cy = (int)std::floor( (y0 + y) * inv );
+                gaussRow(cx.data(), cy, seed ^ 0xA5A5A5A5U, &shared[(size_t)y * w], w);
+                gaussRow(cell.data(), cy >> 3, seed ^ 0x1234567U, &irrField[(size_t)y * w], w);
+            }
+        }, h);
         for (int c = 0; c < 3; ++c) {
             n[c].assign( (size_t)w * h, 0.f );
-            for (int y = 0; y < h; ++y) {
-                for (int x = 0; x < w; ++x) {
-                    const int cx = (int)std::floor( (x0 + x) * inv ), cy = (int)std::floor( (y0 + y) * inv );
-                    const float own = gauss(cx, cy, seed + 0x51ED27U * (c + 1) );
-                    const float s = shared[(size_t)y * w + x];
-                    n[c][(size_t)y * w + x] = own * std::sqrt(1.f - corr * corr) + s * corr;
+            const float own = std::sqrt(1.f - corr * corr);
+            pf([&](int ya, int yb) {
+                for (int y = ya; y < yb; ++y) {
+                    float* o = &n[c][(size_t)y * w];
+                    const float* s = &shared[(size_t)y * w];
+                    gaussRow(cx.data(), (int)std::floor( (y0 + y) * inv ), seed + 0x51ED27U * (c + 1), o, w);
+                    for (int x = 0; x < w; ++x) {
+                        o[x] = o[x] * own + s[x] * corr;
+                    }
                 }
-            }
+            }, h);
             const double r = std::max(0., size[c] - 0.5) * rs;
             boxBlur(n[c], w, h, r);
             // blurring lowers the deviation: renormalise to 1 (measured, robust)
@@ -577,9 +634,11 @@ private:
             const float norm = (float)( 1. / std::sqrt( std::max( 1e-12, s2 / std::max( (size_t)1, np / 7 ) ) ) );
             // irregularity: slow variation of the grain strength (clumping)
             const float ir = (float)std::max( 0., std::min(1., irr[c]) );
-            for (size_t k = 0; k < np; ++k) {
-                n[c][k] *= norm * ( 1.f + ir * 0.5f * irrField[k] );
-            }
+            pf([&](int ya, int yb) {
+                for (size_t k = (size_t)ya * w; k < (size_t)yb * w; ++k) {
+                    n[c][k] *= norm * ( 1.f + ir * 0.5f * irrField[k] );
+                }
+            }, h);
         }
         APFXOfx::OutputArgs o;
         Image* mask = _std.get(t, o);

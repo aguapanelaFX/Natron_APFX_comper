@@ -4,7 +4,7 @@
 
 OFX_ROOT ?= ../../libs/OpenFX
 CXX ?= g++
-OPTFLAG ?= -O3
+OPTFLAG ?= -O3 -fno-math-errno
 UNAME_S := $(shell uname -s)
 
 ifeq ($(OS),Windows_NT)

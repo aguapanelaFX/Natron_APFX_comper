@@ -121,75 +121,76 @@ private:
             const OfxRectD fr = _flt->getRegionOfDefinition(t);
             const int kcx = (int)std::floor( (fr.x1 + fr.x2) * 0.5 * args.renderScale.x ) - fb.x1;
             const int kcy = (int)std::floor( (fr.y1 + fr.y2) * 0.5 * args.renderScale.y ) - fb.y1;
-            // output buffer covers the render window; input = source; FFT size covers both + kernel
-            const int ox1 = std::min(win.x1, sb.x1), oy1 = std::min(win.y1, sb.y1);
-            const int ox2 = std::max(win.x2, sb.x2), oy2 = std::max(win.y2, sb.y2);
-            const int W = APFXFFT::nextPow2(ox2 - ox1 + kw), H = APFXFFT::nextPow2(oy2 - oy1 + kh);
             const int chanMode = _chan->getValueAtTime(t);
             const bool norm = _normalize->getValueAtTime(t);
             const float gain = (float)_gain->getValueAtTime(t);
-            res.resize(ox2 - ox1, oy2 - oy1, 4);
+            const int W = win.x2 - win.x1, H = win.y2 - win.y1;
+            res.resize(W, H, 4);
             APFXFFT::PF pf = APFXOfx::hostParallelFor();
-            std::vector<APFXFFT::cf> A( (size_t)W * H ), K( (size_t)W * H );
-            for (int c = 0; c < 4; ++c) {
-                if ( !o.proc[c] ) {
+            // filter of each channel (one shared by all with luminance / alpha), and its scale
+            std::vector<float> k[4];
+            float scale[4] = { 0.f, 0.f, 0.f, 0.f };
+            const bool shared = chanMode != eFilterRGB;
+            for (int c = 0; c < (shared ? 1 : 4); ++c) {
+                if ( !shared && !o.proc[c] ) {
                     continue;
                 }
-                // kernel channel
-                std::fill( K.begin(), K.end(), APFXFFT::cf(0.f, 0.f) );
-                double ksum = 0.;
-                for (int y = 0; y < kh; ++y) {
-                    for (int x = 0; x < kw; ++x) {
-                        const float* p = fp.px(x, y);
-                        float v;
-                        if (chanMode == eFilterLuminance) {
-                            v = 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
-                        } else if (chanMode == eFilterAlpha) {
-                            v = p[3];
-                        } else {
-                            v = (c < 3) ? p[c] : p[3];
-                        }
-                        ksum += v;
-                        // wrap so the kernel centre lands on (0, 0)
-                        const int kx = ( (x - kcx) % W + W ) % W, ky = ( (y - kcy) % H + H ) % H;
-                        K[(size_t)ky * W + kx] = APFXFFT::cf(v, 0.f);
-                    }
+                k[c].resize( (size_t)kw * kh );
+                double sum = 0.;
+                for (size_t i = 0; i < k[c].size(); ++i) {
+                    const float* p = &fp.d[i * 4];
+                    const float v = (chanMode == eFilterLuminance) ? 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2] :
+                                    ( (chanMode == eFilterAlpha) ? p[3] : p[c] );
+                    k[c][i] = v;
+                    sum += v;
                 }
-                const float kscale = gain * (float)( norm && std::fabs(ksum) > 1e-12 ? 1. / ksum : 1. );
-                std::fill( A.begin(), A.end(), APFXFFT::cf(0.f, 0.f) );
-                for (int y = sb.y1; y < sb.y2; ++y) {
-                    for (int x = sb.x1; x < sb.x2; ++x) {
-                        A[(size_t)(y - oy1) * W + (x - ox1)] = APFXFFT::cf(sp.px(x - sb.x1, y - sb.y1)[c], 0.f);
-                    }
-                }
-                APFXFFT::fft2d(A, W, H, false, pf);
-                APFXFFT::fft2d(K, W, H, false, pf);
-                const float inv = kscale / ( (float)W * (float)H );
-                pf([&](int a, int b) {
-                    for (int i = a; i < b; ++i) {
-                        A[i] *= K[i] * inv;
-                    }
-                }, W * H);
-                APFXFFT::fft2d(A, W, H, true, pf);
-                for (int y = 0; y < res.h; ++y) {
-                    for (int x = 0; x < res.w; ++x) {
-                        res.px(x, y)[c] = A[(size_t)y * W + x].real();
-                    }
+                scale[c] = gain * (float)( norm && std::fabs(sum) > 1e-12 ? 1. / sum : 1. );
+            }
+            // the channels go in pairs
+            std::vector<int> todo;
+            for (int c = 0; c < 4; ++c) {
+                if (o.proc[c]) {
+                    todo.push_back(c);
                 }
             }
-            // unprocessed channels: copy the source
-            for (int y = 0; y < res.h; ++y) {
-                for (int x = 0; x < res.w; ++x) {
-                    const float* s = APFXOfx::planeAt(sp, sb, ox1 + x, oy1 + y);
-                    for (int c = 0; c < 4; ++c) {
-                        if ( !o.proc[c] ) {
-                            res.px(x, y)[c] = s ? s[c] : 0.f;
+            for (size_t q = 0; q < todo.size() && kw > 0 && kh > 0 && W > 0 && H > 0; q += 2) {
+                if ( abort() ) {
+                    break;
+                }
+                const int ca = todo[q], cb = q + 1 < todo.size() ? todo[q + 1] : -1;
+                const int fa = shared ? 0 : ca, fb = (shared || cb < 0) ? fa : cb;
+                const APFXFFT::GetFn get = [&](int x, int y, int n, float* a, float* b) -> bool {
+                    std::fill(a, a + n, 0.f);
+                    std::fill(b, b + n, 0.f);
+                    x += win.x1 - sb.x1;
+                    y += win.y1 - sb.y1;
+                    const int x1 = std::max(0, -x), x2 = std::min(n, sp.w - x);
+                    if ( (y < 0) || (y >= sp.h) || (x1 >= x2) ) {
+                        return false;
+                    }
+                    const float* s = sp.px(x + x1, y);
+                    float any = 0.f;
+                    for (int i = x1; i < x2; ++i, s += 4) {
+                        a[i] = s[ca];
+                        b[i] = cb >= 0 ? s[cb] : 0.f;
+                        any += std::fabs(a[i]) + std::fabs(b[i]);
+                    }
+
+                    return !(any == 0.f);
+                };
+                const APFXFFT::PutFn put = [&](int x, int y, int n, const float* a, const float* b) {
+                    float* d = res.px(x, y);
+                    for (int i = 0; i < n; ++i, d += 4) {
+                        d[ca] = a[i];
+                        if (cb >= 0) {
+                            d[cb] = b[i];
                         }
                     }
-                }
+                };
+                APFXFFT::convolve2(W, H, k[fa].data(), k[fb].data(), scale[fa], scale[fb], kw, kh, kcx, kcy, get, put,
+                                   (int)MultiThread::getNumCPUs(), pf);
             }
-            const OfxRectI rb = { ox1, oy1, ox2, oy2 };
-            APFXOfx::writeOutput(*this, dst, win, res, rb, &sp, sb, o);
+            APFXOfx::writeOutput(*this, dst, win, res, win, &sp, sb, o);
         } else {
             APFXOfx::writeOutput(*this, dst, win, sp, sb, &sp, sb, o);
         }

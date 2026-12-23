@@ -151,6 +151,7 @@ private:
         // 3-4. 9 doubling blurs weighted by (1 / falloff)^i
         const double falloff = std::max(1e-3, _falloff->getValueAtTime(t));
         APFXOps::Plane glow(W, H, 3);
+        APFXLens::BigBlur blurs(key, pf);
         for (int i = 0; i < kBlurs; ++i) {
             if ( abort() ) {
                 break;
@@ -158,12 +159,7 @@ private:
             // Nuke Blur size -> gaussian sigma (size ~ 2.5 sigma), at the render scale
             const float sigma = (float)( blurSize(t, i) * args.renderScale.x / 2.5 );
             const float w = (float)std::pow(1. / falloff, (double)i);
-            APFXOps::Plane bl = APFXLens::bigBlur(key, sigma, pf);
-            pf([&](int y0, int y1) {
-                for (size_t j = (size_t)y0 * W * 3; j < (size_t)y1 * W * 3; ++j) {
-                    glow.d[j] += bl.d[j] * w;
-                }
-            }, H);
+            blurs.add(sigma, w, glow);
         }
 
         // 5. + source, crop (the RoD does the crop to format)

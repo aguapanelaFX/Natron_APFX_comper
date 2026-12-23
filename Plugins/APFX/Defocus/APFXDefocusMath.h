@@ -253,23 +253,49 @@ spanSum4(const float* P, const float* v, int n, float a, float b, bool extend, f
     }
 }
 
-// Convolves output row y (absolute pixel row) for x in [x1, x2) into acc (4 floats per pixel, overwritten).
+// o += w * (pb - pa) + va * wa + vb * wb
 inline void
-convolveRow(const Buffer& B, const Kernel& K, bool extend, int y, int x1, int x2, float* acc)
+addSpansBase(float* __restrict__ o, const float* pb, const float* pa, const float* va, const float* vb, float w, float wa, float wb, int n)
 {
-    const int n = x2 - x1;
-    std::fill(acc, acc + (size_t)n * 4, 0.f);
-    if ( (B.w <= 0) || (B.h <= 0) ) {
-        return;
+    for (int i = 0; i < n; ++i) {
+        o[i] += w * (pb[i] - pa[i]) + va[i] * wa + vb[i] * wb;
     }
-    for (const KernelRow& r : K.rows) {
-        int ry = y + r.dy - B.y0;
-        if ( (ry < 0) || (ry >= B.h) ) {
-            if (!extend) {
-                continue;
-            }
-            ry = std::max( 0, std::min(B.h - 1, ry) );
-        }
+}
+
+#if defined(__GNUC__) && defined(__x86_64__)
+// 8 at once where the processor can. A small function of its own, so that no 32 byte value is ever kept on the
+// stack (the Windows compiler does not align those).
+__attribute__( ( noinline, target("avx2,fma") ) ) inline void
+addSpansWide(float* __restrict__ o, const float* pb, const float* pa, const float* va, const float* vb, float w, float wa, float wb, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        o[i] += w * (pb[i] - pa[i]) + va[i] * wa + vb[i] * wb;
+    }
+}
+
+inline void
+addSpans(float* o, const float* pb, const float* pa, const float* va, const float* vb, float w, float wa, float wb, int n)
+{
+    static const bool wide = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+    if (wide) {
+        addSpansWide(o, pb, pa, va, vb, w, wa, wb, n);
+    } else {
+        addSpansBase(o, pb, pa, va, vb, w, wa, wb, n);
+    }
+}
+#else
+inline void
+addSpans(float* o, const float* pb, const float* pa, const float* va, const float* vb, float w, float wa, float wb, int n)
+{
+    addSpansBase(o, pb, pa, va, vb, w, wa, wb, n);
+}
+#endif
+
+// Adds one kernel row, taken from row ry of the buffer, to the output pixels [x1, x2). acc: 4 floats per pixel, from x1.
+inline void
+convolveSpan(const Buffer& B, const KernelRow& r, int ry, bool extend, int x1, int x2, float* acc)
+{
+    {
         const float* P = B.prow(ry);
         const float* v = B.row(ry);
         // a = bx + left + 0.5: integer part moves with x, fraction is constant on this row
@@ -296,16 +322,10 @@ convolveRow(const Buffer& B, const Kernel& K, bool extend, int y, int x1, int x2
             }
         } else {
             const float wa = wgt * fa, wb = wgt * fb;
-            for (int x = xi1; x < xi2; ++x) {
-                const int bx = x - B.x0;
-                const float* pb = P + (bx + ib0) * 4;
-                const float* pa = P + (bx + ia0 + 1) * 4;
-                const float* va = v + (bx + ia0) * 4;
-                const float* vb = v + (bx + ib0) * 4;
-                float* o = acc + (size_t)(x - x1) * 4;
-                for (int c = 0; c < 4; ++c) {
-                    o[c] += wgt * (pb[c] - pa[c]) + va[c] * wa + vb[c] * wb;
-                }
+            if (xi2 > xi1) {
+                const int bx = xi1 - B.x0;
+                addSpans(acc + (size_t)(xi1 - x1) * 4, P + (bx + ib0) * 4, P + (bx + ia0 + 1) * 4, v + (bx + ia0) * 4, v + (bx + ib0) * 4,
+                         wgt, wa, wb, (xi2 - xi1) * 4);
             }
         }
         for (int x = xi2; x < x2; ++x) {
@@ -313,6 +333,66 @@ convolveRow(const Buffer& B, const Kernel& K, bool extend, int y, int x1, int x2
             spanSum4(P, v, B.w, bx + r.left, bx + r.right, extend, wgt, acc + (size_t)(x - x1) * 4);
         }
     }
+}
+
+// Convolves output row y (absolute pixel row) for x in [x1, x2) into acc (4 floats per pixel, overwritten).
+inline void
+convolveRow(const Buffer& B, const Kernel& K, bool extend, int y, int x1, int x2, float* acc)
+{
+    std::fill(acc, acc + (size_t)(x2 - x1) * 4, 0.f);
+    if ( (B.w <= 0) || (B.h <= 0) ) {
+        return;
+    }
+    // in pieces that stay in the cache from one kernel row to the next
+    const int piece = 256;
+    for (int x = x1; x < x2; x += piece) {
+        const int xe = std::min(x2, x + piece);
+        for (const KernelRow& r : K.rows) {
+            int ry = y + r.dy - B.y0;
+            if ( (ry < 0) || (ry >= B.h) ) {
+                if (!extend) {
+                    continue;
+                }
+                ry = std::max( 0, std::min(B.h - 1, ry) );
+            }
+            convolveSpan(B, r, ry, extend, x, xe, acc + (size_t)(x - x1) * 4);
+        }
+    }
+}
+
+// The same for a buffer that is empty except for columns [from[r], to[r]) of each row r (buffer coordinates).
+// Only [*c1, *c2) of the output gets something: acc is valid there only.
+inline void
+convolveRowSparse(const Buffer& B, const Kernel& K, const int* from, const int* to, int y, int x1, int x2, float* acc, int* c1, int* c2)
+{
+    int lo = x2, hi = x1;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const KernelRow& r : K.rows) {
+            const int ry = y + r.dy - B.y0;
+            if ( (ry < 0) || (ry >= B.h) || (from[ry] >= to[ry]) ) {
+                continue;
+            }
+            const int a = std::max( x1, B.x0 + from[ry] - (int)std::ceil(r.right) - 1 );
+            const int b = std::min( x2, B.x0 + to[ry] - (int)std::floor(r.left) + 1 );
+            if (a >= b) {
+                continue;
+            }
+            if (pass == 0) {
+                lo = std::min(lo, a);
+                hi = std::max(hi, b);
+            } else {
+                convolveSpan(B, r, ry, false, a, b, acc + (size_t)(a - x1) * 4);
+            }
+        }
+        if (lo >= hi) {
+            break;
+        }
+        if (pass == 0) {
+            std::fill(acc + (size_t)(lo - x1) * 4, acc + (size_t)(hi - x1) * 4, 0.f);
+        }
+    }
+    *c1 = lo;
+    *c2 = hi;
 }
 } // namespace APFXDefocus
 
