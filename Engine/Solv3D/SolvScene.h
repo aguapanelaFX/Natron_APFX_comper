@@ -78,7 +78,7 @@ struct Material
     double emissionWeight = 0.;
     double opacity = 1.;             // multiplies the alpha
     double normalStrength = 1.;      // normal map amount
-    double displacementScale = 0.;   // stored (displacement is not rendered by ScanlineRender)
+    double displacementScale = 0.;   // displacement map: surface units for 1 in the map
 
     // texture maps (opaque image handles resolved by the renderer, null = none). A map multiplies its value:
     // colours per channel, single values by the red channel. The base colour map is the mesh texture.

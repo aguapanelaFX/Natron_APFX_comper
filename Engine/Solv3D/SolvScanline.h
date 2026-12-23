@@ -61,6 +61,34 @@ struct ScanlineSettings
     int projectionMode = 0;
     int threads = 0;                          // 0 = hardware concurrency
     int timeSamples = 1;                      // motion blur: time samples (passes are max(samples, timeSamples))
+    // rays (SolvBvh)
+    bool sceneReflections = true;             // reflective surfaces show the scene (off: only the environment)
+    int reflectionBounces = 1;                // reflections seen inside reflections
+    int reflectionSamples = 4;                // rays per pixel on rough surfaces
+    int aoSamples = 16;                       // ambient occlusion: rays per pixel
+    double aoDistance = 0.;                   // ambient occlusion: longest ray (scene units), 0 = from the scene size
+    double displacementEdge = 3.;             // displaced surfaces: size of the added triangles (pixels)
+    // draws triangles faster than this code (graphics card), null or a failure = done here
+    class RasterBackend* raster = nullptr;
+};
+
+// Visibility and depth maps from outside (see SolvGpuRaster). Always called from the thread that renders.
+// The functions return false when they cannot do it: ScanlineRender then uses its own code.
+class RasterBackend
+{
+public:
+    virtual ~RasterBackend() {}
+
+    // xyzw: 3 vertices per triangle: x, y in pixels, depth -1..1 and w (clip space). The pixel (x, y) is sampled at
+    // (x + ox, y + oy). upload: the triangles changed since the last call.
+    // triId: -1 = nothing; bary: perspective-correct weights of the first two vertices
+    virtual bool visibility(const std::vector<float>& xyzw, bool upload, int w, int h, double ox, double oy, bool zTest,
+                            std::vector<int>* triId, std::vector<float>* depth, std::vector<float>* bary) = 0;
+
+    // xyz: 3 world points per triangle. z: distance along the view axis (perspective) or n + (0..1) * (f - n)
+    // (orthographic) of the closest surface, the largest float where there is none
+    virtual bool depthMap(const std::vector<float>& xyz, bool upload, const float* viewProj, int size, bool orthographic,
+                          double n, double f, double farthest, std::vector<float>* z) = 0;
 };
 
 typedef std::function<const TexImage*(const std::shared_ptr<void>&)> TextureResolver;
@@ -71,6 +99,7 @@ struct ScanlineAOV
     std::vector<float>* depth = nullptr;  // closest surface: 1/z (far = 0) or distance along the view axis
     bool depthInverse = true;
     std::vector<float>* shadow = nullptr; // 0 lit .. 1 fully in shadow (anti-aliased)
+    std::vector<float>* ao = nullptr;     // ambient occlusion: 1 open .. 0 fully closed in (anti-aliased)
     // data passes of the closest surface (not filtered, so values stay exact)
     std::vector<float>* position = nullptr; // world position, 3 per pixel
     std::vector<float>* normal = nullptr;   // world normal (facing the camera), 3 per pixel
@@ -86,7 +115,7 @@ enum ScanlinePass
 {
     eScanlinePassBase = 0,      // diffuse light of the base layer (+ unlit part)
     eScanlinePassSpecular,      // highlights of the lights
-    eScanlinePassReflection,    // environment reflection
+    eScanlinePassReflection,    // reflection of the scene and of the environment
     eScanlinePassCoat,          // coat highlights + reflection
     eScanlinePassEmission,
     eScanlinePassAlbedo,        // base colour x texture (not part of the sum)

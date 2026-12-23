@@ -23,6 +23,7 @@
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QDateTime>
+#include <QtCore/QDebug>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -33,11 +34,15 @@
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/GPUContextPool.h"
+#include "Engine/OSGLContext.h"
+#include "Engine/Settings.h"
 #include "Engine/NoOpBase.h"
 #include "Engine/OverlaySupport.h"
 #include "Engine/Project.h"
 #include "Engine/RenderScale.h"
 #include "Engine/Solv3D/SolvAlembic.h"
+#include "Engine/Solv3D/SolvGpuRaster.h"
 #include "Engine/Solv3D/SolvScanline.h"
 #include "Engine/Solv3D/SolvVanishingCamera.h"
 #include "Engine/Solv3D/SolvCameraPresets.h"
@@ -3261,7 +3266,8 @@ const MatChannelDef kMatChannels[Solv3DMaterialNode::eChCount] = {
     { Solv3DMaterialNode::eChNormal, "normal_strength", "normal", "normal", 2, 1., 2., Material::eMapNormal, false,
       "Tangent-space normal map (OpenGL convention, green up) on the input; the value is its strength." },
     { Solv3DMaterialNode::eChDisplacement, "displacement_scale", "displacement", 0, 3, 0., 1., Material::eMapDisplacement, false,
-      "Displacement map on the input and its scale. Kept with the material (ScanlineRender does not displace)." },
+      "Displacement map (red channel, 0 = no move) and its scale in units of the geometry: moves the surface along its "
+      "normal. ScanlineRender adds the triangles it needs; the 3D viewer shows the geometry without it." },
 };
 
 std::shared_ptr<void>
@@ -4325,6 +4331,100 @@ Solv3DNormals::buildScene(double t,
 }
 
 // ============================================================================ ScanlineRender
+namespace {
+// The graphics card for ScanlineRender: one OpenGL context for all the renders. It is only taken for the time of a
+// drawing, so frames rendered at the same time share it (each one sends its triangles again after another one).
+struct SharedGpu
+{
+    std::mutex mutex;
+    OSGLContextPtr context;
+    GpuRaster raster;
+    bool failed = false;
+    const void* seeOwner = 0;
+    const void* depthOwner = 0;
+
+    static SharedGpu& instance()
+    {
+        static SharedGpu* g = new SharedGpu; // kept until the end: the context must not go after the application
+
+        return *g;
+    }
+};
+
+class NodeRaster
+    : public RasterBackend
+{
+public:
+    static bool usable()
+    {
+        SettingsPtr settings = appPTR->getCurrentSettings();
+
+        return appPTR->isOpenGLLoaded() && settings && settings->isOpenGLRenderingEnabled() && !SharedGpu::instance().failed;
+    }
+
+    virtual bool visibility(const std::vector<float>& xyzw, bool upload, int w, int h, double ox, double oy, bool zTest,
+                            std::vector<int>* triId, std::vector<float>* depth, std::vector<float>* bary) OVERRIDE FINAL
+    {
+        return draw([&](SharedGpu& g) {
+            const bool send = upload || (g.seeOwner != this);
+            g.seeOwner = this;
+
+            return g.raster.visibility(xyzw, send, w, h, ox, oy, zTest, triId, depth, bary);
+        });
+    }
+
+    virtual bool depthMap(const std::vector<float>& xyz, bool upload, const float* viewProj, int size, bool orthographic,
+                          double n, double f, double farthest, std::vector<float>* z) OVERRIDE FINAL
+    {
+        return draw([&](SharedGpu& g) {
+            const bool send = upload || (g.depthOwner != this);
+            g.depthOwner = this;
+
+            return g.raster.depthMap(xyz, send, viewProj, size, orthographic, n, f, farthest, z);
+        });
+    }
+
+    virtual ~NodeRaster()
+    {
+        SharedGpu& g = SharedGpu::instance();
+        std::lock_guard<std::mutex> l(g.mutex);
+        if (g.seeOwner == this) { g.seeOwner = 0; }
+        if (g.depthOwner == this) { g.depthOwner = 0; }
+    }
+
+private:
+    template <typename F>
+    bool draw(const F& f)
+    {
+        // never replace the context of someone else on this thread
+        if ( OSGLContext::threadHasACurrentContext() ) {
+            return false;
+        }
+        SharedGpu& g = SharedGpu::instance();
+        std::lock_guard<std::mutex> l(g.mutex);
+        if (g.failed) {
+            return false;
+        }
+        bool ok = false;
+        try {
+            if (!g.context) {
+                SettingsPtr settings = appPTR->getCurrentSettings();
+                g.context = std::make_shared<OSGLContext>( FramebufferConfig(), (const OSGLContext*)NULL, GLVersion.major, GLVersion.minor,
+                                                           settings ? settings->getActiveOpenGLRendererID() : GLRendererID() );
+            }
+            g.context->setContextCurrentNoRender();
+            ok = f(g);
+            OSGLContext::unsetCurrentContextNoRender();
+        } catch (const std::exception& e) {
+            g.failed = true;
+            qDebug() << "[SOLVFX] ScanlineRender: no graphics card (" << e.what() << "), rendering on the processor";
+        }
+
+        return ok;
+    }
+};
+} // anon
+
 std::string
 Solv3DScanline::getPluginDescription() const
 {
@@ -4373,6 +4473,12 @@ Solv3DScanline::initializeKnobs()
     os->setHintToolTip( std::string("Pixels rendered outside the format on every side (for distortion or blur later).") );
     page->addKnob(os);
     _overscan = os;
+    _useGpu = makeBool(this, page, "use_gpu", "use graphics card", true,
+                       "Heavy scenes (more than 30000 triangles): the graphics card finds what each pixel sees and draws the shadow "
+                       "maps. The shading is the same with and without it. Falls back to the processor when it cannot be used "
+                       "(OpenGL rendering off in the Preferences, no OpenGL 3).");
+    _dispDetail = makeDouble(this, page, "displacement_detail", "displacement detail", 1, 3., 1., 20.,
+                             "Materials with a displacement map: size in pixels of the triangles added to the surface. Smaller = finer and slower.");
     _ambient = makeDouble(this, page, "ambient", "ambient", 1, 0.15, 0., 1., "Minimum light on lit surfaces facing away from the camera.");
 
     KnobPagePtr ms = makePage(this, "MultiSample");
@@ -4411,6 +4517,32 @@ Solv3DScanline::initializeKnobs()
     _shutterFromCam = makeBool(this, ms, "shutter_from_camera", "shutter from camera", false,
                                "Use the shutter length / offset of the render camera (Camera > Shutter) instead of the values above.");
 
+    // rays
+    KnobPagePtr rp = makePage(this, "Rays");
+    _sceneRefl = makeBool(this, rp, "scene_reflections", "scene reflections", true,
+                          "Reflective materials (specular, metalness, coat) show the objects of the scene, flat or curved. Where a ray meets "
+                          "nothing: the environment of the HDRILight. Off: only the environment.");
+    const auto count = [&](const char* name, const char* label, int def, int top, const char* hint) {
+        KnobIntPtr k = AppManager::createKnob<KnobInt>( this, std::string(label) );
+        k->setName(name);
+        k->setDefaultValue(def);
+        k->setMinimum(1);
+        k->setDisplayMinimum(1);
+        k->setDisplayMaximum(top);
+        k->setHintToolTip( std::string(hint) );
+        rp->addKnob(k);
+
+        return k;
+    };
+    _reflBounces = count("reflection_bounces", "reflection bounces", 1, 4, "Reflections inside reflections: 1 = none, 2-3 for mirrors facing each other.");
+    _reflSamples = count("reflection_samples", "reflection samples", 4, 64,
+                         "Rays per pixel on rough surfaces (roughness above 0). Sharp mirrors use one. Shared with the anti-aliasing samples: "
+                         "raise it only when rough reflections are grainy.");
+    makeDivider(this, rp, "ao_divider");
+    _aoSamples = count("ao_samples", "occlusion samples", 16, 128, "Ambient occlusion layer (AOVs page): rays per pixel. 16 to work, 64 for final.");
+    _aoDistance = makeDouble(this, rp, "ao_distance", "occlusion distance", 1, 0., 0., 100.,
+                             "Only surfaces nearer than this darken each other (scene units). 0 = a tenth of the size of the scene.");
+
     // AOVs
     KnobPagePtr aovp = makePage(this, "AOVs");
     KnobStringPtr ai = AppManager::createKnob<KnobString>( this, std::string("aov_info") );
@@ -4422,6 +4554,9 @@ Solv3DScanline::initializeKnobs()
     aovp->addKnob(ai);
     _aovDepth = makeBool(this, aovp, "aov_depth", "depth", true, "depth.Z: camera depth (see 'depth' below).");
     _aovShadow = makeBool(this, aovp, "aov_shadow", "shadow", false, "shadow.A: 0 lit .. 1 in shadow (lights with cast shadows on).");
+    _aovAO = makeBool(this, aovp, "aov_ao", "ambient occlusion", false,
+                      "ao.A: 1 open .. 0 closed in by other surfaces. Multiply it over the render (or its base pass). See the Rays page. "
+                      "Holes in textures count as solid.");
     _aovPosition = makeBool(this, aovp, "aov_position", "position", false, "position.XYZ: world position.");
     _aovNormal = makeBool(this, aovp, "aov_normal", "normal", false, "normal.XYZ: world normal, facing the camera.");
     _aovUV = makeBool(this, aovp, "aov_uv", "uv", false, "uv.UV: texture coordinates.");
@@ -4436,7 +4571,7 @@ Solv3DScanline::initializeKnobs()
     static const char* const pn[7][2] = {
         { "aov_base", "base: diffuse light of the base layer (and the unlit part)" },
         { "aov_specular", "specular: highlights of the lights" },
-        { "aov_reflection", "reflection: environment reflection (env input)" },
+        { "aov_reflection", "reflection: the scene and the environment seen in the surface" },
         { "aov_coat", "coat: highlights and reflection of the coat layer" },
         { "aov_emission", "emission: light given off by the surface" },
         { "aov_albedo", "albedo: base colour x texture, no light (not part of the sum)" },
@@ -4480,6 +4615,15 @@ Solv3DScanline::shadowPlane()
 {
     static const char* ch[1] = { "A" };
     static const ImagePlaneDesc p("shadow", "shadow", "A", ch, 1);
+
+    return p;
+}
+
+const ImagePlaneDesc&
+Solv3DScanline::aoPlane()
+{
+    static const char* ch[1] = { "A" };
+    static const ImagePlaneDesc p("ao", "ao", "A", ch, 1);
 
     return p;
 }
@@ -4531,6 +4675,7 @@ Solv3DScanline::getComponentsNeededAndProduced(double time, ViewIdx view, Effect
     outp.push_back( ImagePlaneDesc::getRGBAComponents() );
     if ( _aovDepth.lock()->getValue() ) { outp.push_back( depthPlane() ); }
     if ( _aovShadow.lock()->getValue() ) { outp.push_back( shadowPlane() ); }
+    if ( _aovAO.lock()->getValue() ) { outp.push_back( aoPlane() ); }
     if ( _aovPosition.lock()->getValue() ) { outp.push_back( positionPlane() ); }
     if ( _aovNormal.lock()->getValue() ) { outp.push_back( normalPlane() ); }
     if ( _aovUV.lock()->getValue() ) { outp.push_back( uvPlane() ); }
@@ -4749,13 +4894,24 @@ Solv3DScanline::render(const RenderActionArgs& args)
     st.zBuffer = _zBuffer.lock()->getValueAtTime(t);
     st.projectionMode = _projMode.lock()->getValueAtTime(t);
     st.timeSamples = mbSamples;
+    st.sceneReflections = _sceneRefl.lock()->getValueAtTime(t);
+    st.reflectionBounces = std::max( 1, _reflBounces.lock()->getValueAtTime(t) );
+    st.reflectionSamples = std::max( 1, _reflSamples.lock()->getValueAtTime(t) );
+    st.aoSamples = std::max( 1, _aoSamples.lock()->getValueAtTime(t) );
+    st.aoDistance = std::max( 0., _aoDistance.lock()->getValueAtTime(t) );
+    st.displacementEdge = std::max( 0.5, _dispDetail.lock()->getValueAtTime(t) );
+    NodeRaster gpu;
+    if ( _useGpu.lock()->getValueAtTime(t) && NodeRaster::usable() ) {
+        st.raster = &gpu;
+    }
     // which planes are asked for
-    bool wantDepth = false, wantShadow = false, wantP = false, wantN = false, wantUV = false, wantMV = false;
+    bool wantDepth = false, wantShadow = false, wantAO = false, wantP = false, wantN = false, wantUV = false, wantMV = false;
     bool wantPass[7] = { false, false, false, false, false, false, false };
     for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator it = args.outputPlanes.begin(); it != args.outputPlanes.end(); ++it) {
         const std::string id = it->first.getPlaneID();
         wantDepth = wantDepth || ( id == depthPlane().getPlaneID() );
         wantShadow = wantShadow || ( id == shadowPlane().getPlaneID() );
+        wantAO = wantAO || ( id == aoPlane().getPlaneID() );
         wantP = wantP || ( id == positionPlane().getPlaneID() );
         wantN = wantN || ( id == normalPlane().getPlaneID() );
         wantUV = wantUV || ( id == uvPlane().getPlaneID() );
@@ -4765,11 +4921,12 @@ Solv3DScanline::render(const RenderActionArgs& args)
         }
     }
     std::vector<float> passBuf[7];
-    std::vector<float> buf, depthBuf, shadowBuf, posBuf, nrmBuf, uvBuf, mvBuf;
+    std::vector<float> buf, depthBuf, shadowBuf, aoBuf, posBuf, nrmBuf, uvBuf, mvBuf;
     ScanlineAOV aov;
     aov.depth = wantDepth ? &depthBuf : 0;
     aov.depthInverse = _depthMode.lock()->getValueAtTime(t) == 0;
     aov.shadow = wantShadow ? &shadowBuf : 0;
+    aov.ao = wantAO ? &aoBuf : 0;
     aov.position = wantP ? &posBuf : 0;
     aov.normal = wantN ? &nrmBuf : 0;
     aov.uv = wantUV ? &uvBuf : 0;
@@ -4890,6 +5047,10 @@ Solv3DScanline::render(const RenderActionArgs& args)
         };
         resample(&buf, 4, true);
         resample(&shadowBuf, 1, true);
+        // (nothing there = open)
+        for (float& v : aoBuf) { v = 1.f - v; }
+        resample(&aoBuf, 1, true);
+        for (float& v : aoBuf) { v = 1.f - v; }
         resample(&depthBuf, 1, false);
         resample(&posBuf, 3, false);
         resample(&nrmBuf, 3, false);
@@ -4916,8 +5077,9 @@ Solv3DScanline::render(const RenderActionArgs& args)
         Image::WriteAccess wa( dst.get() );
         const bool isDepth = it->first.getPlaneID() == depthPlane().getPlaneID();
         const bool isShadow = it->first.getPlaneID() == shadowPlane().getPlaneID();
-        if (isDepth || isShadow) {
-            const std::vector<float>& src = isDepth ? depthBuf : shadowBuf;
+        const bool isAO = it->first.getPlaneID() == aoPlane().getPlaneID();
+        if (isDepth || isShadow || isAO) {
+            const std::vector<float>& src = isDepth ? depthBuf : (isAO ? aoBuf : shadowBuf);
             for (int y = args.roi.y1; y < args.roi.y2; ++y) {
                 float* d = (float*)wa.pixelAt(args.roi.x1, y);
                 if (!d) {

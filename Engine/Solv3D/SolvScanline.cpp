@@ -8,9 +8,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <list>
 #include <map>
+#include <mutex>
 #include <thread>
+#include <unordered_map>
+
+#include "SolvBvh.h"
 
 namespace Solv3D {
 
@@ -365,7 +371,16 @@ edgeDistance(const Tri& t, double px, double py)
     return best;
 }
 
+// pixel of a coordinate, inside lo..hi: a surface that passes under the camera reaches coordinates far larger than
+// an int can hold
+static inline int
+pixelIn(double v, int lo, int hi)
+{
+    return v <= lo ? lo : (v >= hi ? hi : (int)v);
+}
+
 static const double kLineHalfWidth = 0.6; // pixels
+static const size_t kRasterFrom = 30000;  // triangles from which the graphics card is worth the round trip
 
 struct ClipVert
 {
@@ -426,10 +441,10 @@ struct OcclusionMap
             if (std::fabs(area) < 1e-12) {
                 continue;
             }
-            const int xa = std::max( 0, (int)std::floor( std::min( sx[0], std::min(sx[1], sx[2]) ) ) );
-            const int xb = std::min( W - 1, (int)std::ceil( std::max( sx[0], std::max(sx[1], sx[2]) ) ) );
-            const int ya = std::max( 0, (int)std::floor( std::min( sy[0], std::min(sy[1], sy[2]) ) ) );
-            const int yb = std::min( H - 1, (int)std::ceil( std::max( sy[0], std::max(sy[1], sy[2]) ) ) );
+            const int xa = pixelIn(std::floor( std::min( sx[0], std::min(sx[1], sx[2]) ) ), 0, W);
+            const int xb = pixelIn(std::ceil( std::max( sx[0], std::max(sx[1], sx[2]) ) ), -1, W - 1);
+            const int ya = pixelIn(std::floor( std::min( sy[0], std::min(sy[1], sy[2]) ) ), 0, H);
+            const int yb = pixelIn(std::ceil( std::max( sy[0], std::max(sy[1], sy[2]) ) ), -1, H - 1);
             const double ia = 1. / area;
             for (int y = ya; y <= yb; ++y) {
                 for (int x = xa; x <= xb; ++x) {
@@ -477,6 +492,22 @@ struct OcclusionMap
     }
 };
 
+template <typename F>
+void
+parallelRange(int n, int grain, int threads, const F& f)
+{
+    const int hw = threads > 0 ? threads : (int)std::max(1u, std::thread::hardware_concurrency() );
+    const int t = std::max( 1, std::min(hw, n / std::max(1, grain)) );
+    std::vector<std::thread> pool;
+    for (int i = 1; i < t; ++i) {
+        pool.emplace_back( f, (int)( (long long)n * i / t ), (int)( (long long)n * (i + 1) / t ), i );
+    }
+    f( 0, (int)( (long long)n / t ), 0 );
+    for (std::thread& th : pool) {
+        th.join();
+    }
+}
+
 // ---------------------------------------------------------------- lights and shadows
 // shadow map seen from a light: linear depth per texel (perspective: distance along the light axis,
 // orthographic: distance from the front plane)
@@ -498,57 +529,66 @@ struct ShadowView
         return c[3];
     }
 
-    void build(const std::vector<std::array<Vec3, 3> >& world)
+    void build(const std::vector<std::array<Vec3, 3> >& world, int threads)
     {
         z.assign( (size_t)R * R, std::numeric_limits<float>::max() );
-        for (const std::array<Vec3, 3>& t : world) {
-            double c[3][4];
-            bool behind = false;
-            for (int q = 0; q < 3; ++q) {
-                toClip(vp, t[q], c[q]);
-                if (c[q][3] <= 1e-6) {
-                    behind = true;
+        const int count = (int)world.size();
+        struct Flat { float x[3], y[3]; double z[3]; bool ok; };
+        std::vector<Flat> flat(count);
+        parallelRange(count, 20000, threads, [&](int a, int b, int) {
+            for (int i = a; i < b; ++i) {
+                Flat& t = flat[i];
+                t.ok = true;
+                for (int q = 0; q < 3 && t.ok; ++q) {
+                    double c[4];
+                    toClip(vp, world[i][q], c);
+                    t.ok = c[3] > 1e-6;
+                    t.x[q] = (float)( (c[0] / c[3] * 0.5 + 0.5) * R );
+                    t.y[q] = (float)( (c[1] / c[3] * 0.5 + 0.5) * R );
+                    t.z[q] = lin(c);
                 }
             }
-            if (behind) {
-                continue;
-            }
-            double sx[3], sy[3], sz[3];
-            for (int q = 0; q < 3; ++q) {
-                sx[q] = (c[q][0] / c[q][3] * 0.5 + 0.5) * R;
-                sy[q] = (c[q][1] / c[q][3] * 0.5 + 0.5) * R;
-                sz[q] = lin(c[q]);
-            }
-            const double area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
-            if (std::fabs(area) < 1e-12) {
-                continue;
-            }
-            const int xa = std::max( 0, (int)std::floor( std::min( sx[0], std::min(sx[1], sx[2]) ) ) );
-            const int xb = std::min( R - 1, (int)std::ceil( std::max( sx[0], std::max(sx[1], sx[2]) ) ) );
-            const int ya = std::max( 0, (int)std::floor( std::min( sy[0], std::min(sy[1], sy[2]) ) ) );
-            const int yb = std::min( R - 1, (int)std::ceil( std::max( sy[0], std::max(sy[1], sy[2]) ) ) );
-            if ( (xa > xb) || (ya > yb) ) {
-                continue;
-            }
-            const double ia = 1. / area;
-            for (int y = ya; y <= yb; ++y) {
-                for (int x = xa; x <= xb; ++x) {
-                    const double px = x + 0.5, py = y + 0.5;
-                    const double w0 = ( (sx[1] - px) * (sy[2] - py) - (sx[2] - px) * (sy[1] - py) ) * ia;
-                    const double w1 = ( (sx[2] - px) * (sy[0] - py) - (sx[0] - px) * (sy[2] - py) ) * ia;
-                    const double w2 = 1. - w0 - w1;
-                    if ( (w0 < 0) || (w1 < 0) || (w2 < 0) ) {
-                        continue;
-                    }
-                    const float zz = (float)( ortho ? (w0 * sz[0] + w1 * sz[1] + w2 * sz[2])
-                                                    : 1. / (w0 / sz[0] + w1 / sz[1] + w2 / sz[2]) );
-                    float& d = z[(size_t)y * R + x];
-                    if (zz < d) {
-                        d = zz;
+        });
+        parallelRange(R, 64, threads, [&](int row0, int row1, int) {
+            for (const Flat& t : flat) {
+                if (!t.ok) {
+                    continue;
+                }
+                const int ya = pixelIn(std::floor( std::min( t.y[0], std::min(t.y[1], t.y[2]) ) ), row0, row1);
+                const int yb = pixelIn(std::ceil( std::max( t.y[0], std::max(t.y[1], t.y[2]) ) ), row0 - 1, row1 - 1);
+                if (ya > yb) {
+                    continue;
+                }
+                const int xa = pixelIn(std::floor( std::min( t.x[0], std::min(t.x[1], t.x[2]) ) ), 0, R);
+                const int xb = pixelIn(std::ceil( std::max( t.x[0], std::max(t.x[1], t.x[2]) ) ), -1, R - 1);
+                if (xa > xb) {
+                    continue;
+                }
+                const double sx[3] = { t.x[0], t.x[1], t.x[2] }, sy[3] = { t.y[0], t.y[1], t.y[2] };
+                const double area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+                if (std::fabs(area) < 1e-12) {
+                    continue;
+                }
+                const double ia = 1. / area;
+                for (int y = ya; y <= yb; ++y) {
+                    for (int x = xa; x <= xb; ++x) {
+                        const double px = x + 0.5, py = y + 0.5;
+                        const double w0 = ( (sx[1] - px) * (sy[2] - py) - (sx[2] - px) * (sy[1] - py) ) * ia;
+                        const double w1 = ( (sx[2] - px) * (sy[0] - py) - (sx[0] - px) * (sy[2] - py) ) * ia;
+                        const double w2 = 1. - w0 - w1;
+                        if ( (w0 < 0) || (w1 < 0) || (w2 < 0) ) {
+                            continue;
+                        }
+                        const float zz = (float)( ortho ? (w0 * t.z[0] + w1 * t.z[1] + w2 * t.z[2])
+                                                        : 1. / (w0 / t.z[0] + w1 / t.z[1] + w2 / t.z[2]) );
+                        float& d = z[(size_t)y * R + x];
+                        if (zz < d) {
+                            d = zz;
+                        }
                     }
                 }
             }
-        }
+        });
     }
 
     // where P lands: texel position and linear depth. false when outside the map
@@ -595,6 +635,16 @@ hash01(unsigned int a, unsigned int b, unsigned int c)
     h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
 
     return (h & 0xffffff) / 16777216.;
+}
+
+// noise that is even between neighbours (interleaved gradient noise): the pixel filter averages it well
+static inline double
+pixelNoise(int x, int y)
+{
+    const double v = 0.06711056 * x + 0.00583715 * y;
+    const double w = 52.9829189 * (v - std::floor(v));
+
+    return w - std::floor(w);
 }
 
 struct LightEval
@@ -702,17 +752,700 @@ perspMatrix(double fovDeg, double n, double f)
     return m;
 }
 
+// a visible mesh in the world: gives any of its triangles
+struct Geo
+{
+    const Mesh* look = 0;              // material, textures, projections
+    std::shared_ptr<Mesh> displaced;   // displaced copy of the points (look keeps the rest)
+    const Mesh* mesh = 0;              // points
+    Mat4 world, nrm;
+    std::vector<std::array<int, 3> > t3, fv;
+    bool hasN = false, hasUV = false, receiveShadow = true, castShadow = true, textured = true;
+    int lineMode = 0;
+
+    // world space part of a triangle; lodArea = uv area per world area
+    void triangle(int i, Tri* t) const
+    {
+        t->mesh = look;
+        t->receiveShadow = receiveShadow;
+        t->hasUV = hasUV;
+        t->textured = textured;
+        t->lineMode = lineMode;
+        for (int k = 0; k < 3; ++k) {
+            t->P[k] = world.point(mesh->points[t3[i][k]]);
+            t->N[k] = hasN ? normalize( nrm.vector(mesh->normals[fv[i][k]]) ) : Vec3();
+            if (hasUV) {
+                t->T[k] = mesh->st[fv[i][k]];
+            }
+        }
+        const Vec3 e1 = t->P[1] - t->P[0], e2 = t->P[2] - t->P[0];
+        const Vec3 cr = cross(e1, e2);
+        if (!hasN) {
+            t->N[0] = t->N[1] = t->N[2] = normalize(cr);
+        }
+        // tangent frame of the triangle from its uvs (normal maps)
+        t->hasTangent = false;
+        t->lodArea = 0.;
+        if (hasUV) {
+            const double du1 = t->T[1].x - t->T[0].x, dv1 = t->T[1].y - t->T[0].y;
+            const double du2 = t->T[2].x - t->T[0].x, dv2 = t->T[2].y - t->T[0].y;
+            const double r = du1 * dv2 - du2 * dv1;
+            if (std::fabs(r) > 1e-14) {
+                const double ir = 1. / r;
+                t->tg = (e1 * dv2 - e2 * dv1) * ir;
+                t->bt = (e2 * du1 - e1 * du2) * ir;
+                t->hasTangent = true;
+            }
+            const double wa = std::sqrt( dot(cr, cr) );
+            t->lodArea = wa > 1e-20 ? std::fabs(r) / wa : 0.;
+        }
+    }
+};
+
+// every triangle of the scene for the rays, also those outside of the picture (built the first time a ray needs it)
+struct RayScene
+{
+    std::shared_ptr<const Bvh> bvh;
+    std::vector<std::pair<int, int> > tris; // geo, triangle
+
+    void build(const std::vector<Geo>& geos, int threads)
+    {
+        size_t n = 0;
+        for (const Geo& g : geos) {
+            n += (g.lineMode == 1) ? 0 : g.t3.size();
+        }
+        tris.reserve(n);
+        std::vector<Bvh::Triangle> soup(n);
+        for (size_t gi = 0; gi < geos.size(); ++gi) {
+            const Geo& g = geos[gi];
+            if (g.lineMode == 1) {
+                continue; // wireframe: nothing to meet
+            }
+            const size_t base = tris.size();
+            for (size_t i = 0; i < g.t3.size(); ++i) {
+                tris.push_back( std::make_pair( (int)gi, (int)i ) );
+            }
+            parallelRange( (int)g.t3.size(), 20000, threads, [&](int a, int b, int) {
+                for (int i = a; i < b; ++i) {
+                    for (int k = 0; k < 3; ++k) {
+                        const Vec3 p = g.world.point(g.mesh->points[g.t3[i][k]]);
+                        float* v = soup[base + i].v[k];
+                        v[0] = (float)p.x; v[1] = (float)p.y; v[2] = (float)p.z;
+                    }
+                }
+            } );
+        }
+        // the same surfaces as in a recent render (moving camera, new material): the same tree
+        unsigned long long key = 1469598103934665603ULL ^ n;
+        const unsigned int* w = n ? (const unsigned int*)&soup[0] : 0;
+        for (size_t i = 0; i < n * 9; ++i) {
+            key = (key ^ w[i]) * 1099511628211ULL;
+        }
+        static std::mutex mutex;
+        static std::list<std::pair<unsigned long long, std::shared_ptr<const Bvh> > > recent;
+        {
+            std::lock_guard<std::mutex> l(mutex);
+            for (const auto& e : recent) {
+                if (e.first == key) {
+                    bvh = e.second;
+
+                    return;
+                }
+            }
+        }
+        std::shared_ptr<Bvh> made = std::make_shared<Bvh>();
+        made->build( soup, threads > 0 ? threads : (int)std::max(1u, std::thread::hardware_concurrency() ) );
+        bvh = made;
+        std::lock_guard<std::mutex> l(mutex);
+        recent.push_front( std::make_pair(key, bvh) );
+        while (recent.size() > 3) {
+            recent.pop_back();
+        }
+    }
+};
+
+// Displacement map: cuts the triangles so that their sides are about 'edge' pixels and moves the points along the
+// normal. The cuts per side are the same for the whole mesh and points at the same place move the same way, so
+// there are no cracks (as long as the map agrees on both sides of a uv seam).
+static std::shared_ptr<Mesh>
+displaceMesh(const Geo& g, const TexImage& map, double scale, int cuts, int threads)
+{
+    const Mesh& m = *g.mesh;
+    // one normal per place
+    struct Key { double x, y, z; bool operator==(const Key& o) const { return x == o.x && y == o.y && z == o.z; } };
+    struct Hash { size_t operator()(const Key& k) const { const std::hash<double> h; return h(k.x) * 73856093u ^ h(k.y) * 19349663u ^ h(k.z) * 83492791u; } };
+    std::unordered_map<Key, int, Hash> places;
+    std::vector<int> place( m.points.size() );
+    std::vector<Vec3> smooth;
+    for (size_t i = 0; i < m.points.size(); ++i) {
+        const Key k = { m.points[i].x + 0., m.points[i].y + 0., m.points[i].z + 0. };
+        const auto it = places.insert( std::make_pair( k, (int)smooth.size() ) );
+        if (it.second) {
+            smooth.push_back( Vec3() );
+        }
+        place[i] = it.first->second;
+    }
+    for (const std::array<int, 3>& t : g.t3) {
+        const Vec3 n = cross(m.points[t[1]] - m.points[t[0]], m.points[t[2]] - m.points[t[0]]);
+        for (int k = 0; k < 3; ++k) {
+            // weighted by the angle: quads cut in two triangles count once per corner
+            const Vec3 a = normalize(m.points[t[(k + 1) % 3]] - m.points[t[k]]), b = normalize(m.points[t[(k + 2) % 3]] - m.points[t[k]]);
+            smooth[place[t[k]]] = smooth[place[t[k]]] + normalize(n) * std::acos( std::max( -1., std::min( 1., dot(a, b) ) ) );
+        }
+    }
+    for (Vec3& n : smooth) {
+        n = normalize(n);
+    }
+    const double tw = map.fx2 - map.fx1, th = map.fy2 - map.fy1;
+    const int nt = (int)g.t3.size(), perV = (cuts + 1) * (cuts + 2) / 2, perF = cuts * cuts;
+    std::shared_ptr<Mesh> out = std::make_shared<Mesh>();
+    out->points.resize( (size_t)nt * perV );
+    out->faceVertexCounts.assign( (size_t)nt * perF, 3 );
+    out->faceVertexIndices.resize( (size_t)nt * perF * 3 );
+    out->normals.resize( (size_t)nt * perF * 3 );
+    out->st.resize( (size_t)nt * perF * 3 );
+    parallelRange(nt, std::max(1, 20000 / perF), threads, [&](int ta, int tb, int) {
+        std::vector<Vec3> vn(perV);
+        std::vector<Vec2> vt(perV);
+        for (int i = ta; i < tb; ++i) {
+            Vec3 p[3], n[3], sn[3];
+            Vec2 uv[3];
+            for (int k = 0; k < 3; ++k) {
+                p[k] = m.points[g.t3[i][k]];
+                n[k] = smooth[place[g.t3[i][k]]];
+                sn[k] = g.hasN ? m.normals[g.fv[i][k]] : n[k];
+                uv[k] = m.st[g.fv[i][k]];
+            }
+            const Vec3 e1 = p[1] - p[0], e2 = p[2] - p[0];
+            const double du1 = uv[1].x - uv[0].x, dv1 = uv[1].y - uv[0].y, du2 = uv[2].x - uv[0].x, dv2 = uv[2].y - uv[0].y;
+            const double det = du1 * dv2 - du2 * dv1;
+            const bool flat = std::fabs(det) < 1e-14;
+            const Vec3 pu = flat ? Vec3() : (e1 * dv2 - e2 * dv1) * (1. / det), pv = flat ? Vec3() : (e2 * du1 - e1 * du2) * (1. / det);
+            // map detail that the new triangles can hold
+            const double step = std::sqrt( std::fabs(det) * tw * th ) / cuts;
+            const double lod = std::log2( std::max(1., step) );
+            const double pxStep = std::max(1., step);
+            const auto height = [&](double u, double v) {
+                float c[4];
+                map.sampleLod( std::max( map.fx1 + 0.5, std::min(map.fx2 - 0.5, map.fx1 + u * tw) ), std::max( map.fy1 + 0.5, std::min(map.fy2 - 0.5, map.fy1 + v * th) ), lod, c );
+
+                return (double)c[0] * scale;
+            };
+            int q = 0;
+            for (int a = 0; a <= cuts; ++a) {
+                for (int b = 0; a + b <= cuts; ++b, ++q) {
+                    const double w1 = (double)a / cuts, w2 = (double)b / cuts, w0 = 1. - w1 - w2;
+                    vt[q].x = uv[0].x * w0 + uv[1].x * w1 + uv[2].x * w2;
+                    vt[q].y = uv[0].y * w0 + uv[1].y * w1 + uv[2].y * w2;
+                    const Vec3 dir = normalize(n[0] * w0 + n[1] * w1 + n[2] * w2);
+                    const double u = vt[q].x, v = vt[q].y;
+                    out->points[(size_t)i * perV + q] = p[0] * w0 + p[1] * w1 + p[2] * w2 + dir * height(u, v);
+                    // the normal leans against the slope of the map
+                    Vec3 N = normalize(sn[0] * w0 + sn[1] * w1 + sn[2] * w2);
+                    const double vol = dot( N, cross(pu, pv) );
+                    if (!flat && (std::fabs(vol) > 1e-20) ) {
+                        const double hu = ( height(u + pxStep / tw, v) - height(u - pxStep / tw, v) ) / (2. * pxStep / tw);
+                        const double hv = ( height(u, v + pxStep / th) - height(u, v - pxStep / th) ) / (2. * pxStep / th);
+                        N = normalize( N - ( cross(pv, N) * hu + cross(N, pu) * hv ) * (1. / vol) );
+                    }
+                    vn[q] = N;
+                }
+            }
+            // rows of small triangles
+            const auto at = [&](int a, int b) { return a * (cuts + 1) - a * (a - 1) / 2 + b; };
+            size_t f = (size_t)i * perF * 3;
+            const auto corner = [&](int k) {
+                out->faceVertexIndices[f] = (int)( (size_t)i * perV + k );
+                out->normals[f] = vn[k];
+                out->st[f] = vt[k];
+                ++f;
+            };
+            for (int a = 0; a < cuts; ++a) {
+                for (int b = 0; a + b < cuts; ++b) {
+                    corner( at(a, b) ); corner( at(a + 1, b) ); corner( at(a, b + 1) );
+                    if (a + b < cuts - 1) {
+                        corner( at(a + 1, b) ); corner( at(a + 1, b + 1) ); corner( at(a, b + 1) );
+                    }
+                }
+            }
+        }
+    });
+
+    return out;
+}
+
 // per motion-blur step: camera, triangles, projector occlusion maps, lights + shadow maps
 struct Step
 {
     Mat4 view, viewProj;
-    Vec3 camPos;
+    Vec3 camPos, forward;
+    bool orthographic = false;
     std::vector<Tri> tris;
     std::map<const Projection*, std::shared_ptr<OcclusionMap> > occMaps;
     std::vector<LightEval> lights;
     std::vector<DomeEval> domes;
     Vec3 ambientLight;
     bool anyLight = false;
+    // for the rays
+    std::vector<Geo> geos;
+    double pixelAngle = 0., pixelFixed = 0.; // size of a pixel: at distance 1 (perspective), anywhere (orthographic)
+    Vec3 lo, hi;                             // bounds of the surfaces
+
+    const RayScene& rayScene(int threads) const
+    {
+        std::call_once(*_raysOnce, [&]() { _rays->build(geos, threads); });
+
+        return *_rays;
+    }
+
+private:
+    std::shared_ptr<std::once_flag> _raysOnce = std::make_shared<std::once_flag>();
+    std::shared_ptr<RayScene> _rays = std::make_shared<RayScene>();
+};
+
+// ---------------------------------------------------------------- shading
+// the shading of a surface point, for the pixels and for what the rays find (reflections, behind transparency)
+struct Shader
+{
+    const ScanlineSettings& s;
+    const TextureResolver& textures;
+    const EnvMips& env;
+
+    // the env image + every dome light (rotated, tinted)
+    void environmentAt(const Step& stp, const Vec3& R, double rough, float* e) const
+    {
+        e[0] = e[1] = e[2] = 0.f;
+        if ( !env.lv.empty() ) {
+            env.sample(R, rough, e);
+        }
+        for (const DomeEval& de : stp.domes) {
+            if (de.specular <= 0.) {
+                continue;
+            }
+            float d[3];
+            de.data->env.sample( normalize( de.toLocal.vector(R) ), rough, d );
+            de.tint(d);
+            for (int ch = 0; ch < 3; ++ch) {
+                e[ch] += (float)(d[ch] * de.specular);
+            }
+        }
+    }
+
+    // what a surface reflects: the scene where the rays meet it, the environment elsewhere
+    void reflected(const Step& stp, const Tri& t, const Vec3& P, const Vec3& N, const Vec3& V, const Vec3& R, double rough, bool rays,
+                   double travelled, int x, int y, int si, int nS, int bounce, float* e) const
+    {
+        environmentAt(stp, R, rough, e);
+        if (!rays) {
+            return;
+        }
+        // the face as it is (N can be smoothed or come from a normal map)
+        Vec3 G = normalize( cross(t.P[1] - t.P[0], t.P[2] - t.P[0]) );
+        if (dot(G, V) < 0.) {
+            G = G * -1.;
+        }
+        const double spread = rough * rough; // width of the reflection lobe
+        // the samples of the pixel share the rays; a second bounce uses one
+        const int n = ( (spread < 1e-4) || (bounce > 0) ) ? 1 : std::max(1, (s.reflectionSamples + nS - 1) / nS);
+        const Vec3 up = std::fabs(R.y) < 0.9 ? Vec3(0, 1, 0) : Vec3(1, 0, 0);
+        const Vec3 tx = normalize( cross(up, R) ), ty = cross(R, tx);
+        // at the first bounce the anti-aliasing samples share one even set of rays
+        const int set = (bounce == 0) ? nS : 1, own = (bounce == 0) ? si : 0;
+        const double rot = (bounce == 0 ? pixelNoise(x, y) : hash01( (unsigned)x, (unsigned)y, (unsigned)si + 101u )) * 6.283185307;
+        double sum[3] = { 0., 0., 0. };
+        for (int i = 0; i < n; ++i) {
+            Vec3 d = R;
+            if (spread >= 1e-4) {
+                // GGX-like: many rays near the mirror direction, a few far from it
+                const int k = i * set + own;
+                const double u = (k + hash01( (unsigned)x + 7u, (unsigned)y, 53u )) / ( (double)n * set );
+                const double r = 2. * spread * std::sqrt( std::min( 25., u / std::max(1e-3, 1. - u) ) );
+                const double a = k * 2.39996322972865332 + rot;
+                d = normalize( R + tx * (r * std::cos(a)) + ty * (r * std::sin(a)) );
+            }
+            const double below = dot(d, G);
+            if (below < 0.01) {
+                d = normalize( d + G * (0.02 - below) );
+            }
+            float c[4];
+            double pv[eScanlinePassCount][3];
+            trace(stp, P + G * rayGap(P), d, travelled, x, y, si * 16 + i, nS, bounce + 1, rough, c, pv);
+            for (int ch = 0; ch < 3; ++ch) {
+                sum[ch] += c[ch] + (1. - c[3]) * e[ch];
+            }
+        }
+        for (int ch = 0; ch < 3; ++ch) {
+            e[ch] = (float)(sum[ch] / n);
+        }
+    }
+
+    // distance that keeps a ray from meeting the surface it starts on (coordinates are floats)
+    static double rayGap(const Vec3& P)
+    {
+        return 1e-5 * ( 1. + std::fabs(P.x) + std::fabs(P.y) + std::fabs(P.z) );
+    }
+
+    // colour (premultiplied) and passes seen along a ray, through the transparent surfaces
+    void trace(const Step& stp, const Vec3& from, const Vec3& d, double travelled, int x, int y, int si, int nS, int bounce, double rough,
+               float* c, double pv[][3]) const
+    {
+        c[0] = c[1] = c[2] = c[3] = 0.f;
+        std::memset( pv, 0, sizeof(double) * 3 * eScanlinePassCount );
+        const RayScene& rs = stp.rayScene(s.threads);
+        if ( rs.bvh->empty() ) {
+            return;
+        }
+        const float o[3] = { (float)from.x, (float)from.y, (float)from.z }, dir[3] = { (float)d.x, (float)d.y, (float)d.z };
+        float start = (float)rayGap(from);
+        for (int layer = 0; layer < 24 && c[3] < 0.999f; ++layer) {
+            Bvh::Hit hit;
+            if ( !rs.bvh->closest(o, dir, start, &hit) ) {
+                break;
+            }
+            start = hit.t + (float)std::max( rayGap(from), hit.t * 1e-6 );
+            Tri t;
+            const std::pair<int, int>& ref = rs.tris[hit.tri];
+            stp.geos[ref.first].triangle(ref.second, &t);
+            const double b1 = hit.b1, b2 = hit.b2, b0 = 1. - b1 - b2;
+            const Vec3 P = t.P[0] * b0 + t.P[1] * b1 + t.P[2] * b2;
+            Vec3 N = normalize(t.N[0] * b0 + t.N[1] * b1 + t.N[2] * b2);
+            if (dot(N, d) > 0.) {
+                N = N * -1.;
+            }
+            Vec2 uv;
+            uv.x = t.T[0].x * b0 + t.T[1].x * b1 + t.T[2].x * b2;
+            uv.y = t.T[0].y * b0 + t.T[1].y * b1 + t.T[2].y * b2;
+            // texture detail: size of the pixel's cone where it meets the surface
+            const double far = travelled + hit.t;
+            const double cone = stp.pixelFixed + stp.pixelAngle * far + hit.t * rough * rough;
+            const double lod = t.lodArea * cone * cone / std::max( 0.1, std::fabs( dot(N, d) ) );
+            float lc[4] = { 0, 0, 0, 0 };
+            double lp[eScanlinePassCount][3] = {};
+            double op = 1.;
+            surface(stp, t, b0, b1, P, N, d * -1., uv, lod, far, x, y, si, nS, bounce, lc, lp, &op, 0);
+            op = std::max( 0., std::min(1., op * t.mesh->material.opacity) );
+            const double under = 1. - c[3];
+            for (int ch = 0; ch < 4; ++ch) {
+                c[ch] += (float)(lc[ch] * op * under);
+            }
+            for (int q = 0; q < eScanlinePassCount; ++q) {
+                for (int ch = 0; ch < 3; ++ch) {
+                    pv[q][ch] += lp[q][ch] * op * under;
+                }
+            }
+        }
+    }
+
+    // part of the hemisphere closed by something nearer than 'dist': 0 open .. 1 closed
+    double occlusion(const Step& stp, const Tri& t, const Vec3& P, const Vec3& N, const Vec3& V, int rays, double dist, int x, int y, int si, int nS) const
+    {
+        const RayScene& rs = stp.rayScene(s.threads);
+        Vec3 G = normalize( cross(t.P[1] - t.P[0], t.P[2] - t.P[0]) );
+        if (dot(G, V) < 0.) {
+            G = G * -1.;
+        }
+        const Vec3 from = P + G * rayGap(P);
+        const float o[3] = { (float)from.x, (float)from.y, (float)from.z };
+        const Vec3 up = std::fabs(N.y) < 0.9 ? Vec3(0, 1, 0) : Vec3(1, 0, 0);
+        const Vec3 tx = normalize( cross(up, N) ), ty = cross(N, tx);
+        const double rot = pixelNoise(x, y) * 6.283185307, jit = hash01( (unsigned)x + 3u, (unsigned)y + 5u, 31u );
+        int closed = 0;
+        for (int i = 0; i < rays; ++i) {
+            const int k = i * nS + si;
+            const double r2 = (k + jit) / ( (double)rays * nS ), r = std::sqrt(r2), a = k * 2.39996322972865332 + rot;
+            const Vec3 d = tx * (r * std::cos(a)) + ty * (r * std::sin(a)) + N * std::sqrt( std::max(0., 1. - r2) );
+            if (dot(d, G) <= 0.) {
+                continue;
+            }
+            const float dir[3] = { (float)d.x, (float)d.y, (float)d.z };
+            if ( rs.bvh->any(o, dir, (float)rayGap(from), (float)dist) ) {
+                ++closed;
+            }
+        }
+
+        return (double)closed / rays;
+    }
+
+    // N: facing the viewer. c: premultiplied by the texture alpha, not by the opacity.
+    // lodArea: uv area per pixel. travelled: length of the path from the camera
+    void surface(const Step& stp, const Tri& t, double b0, double b1, const Vec3& P, Vec3 N, const Vec3& V, const Vec2& uv, double lodArea,
+                 double travelled, int x, int y, int si, int nS, int bounce, float* c, double pv[][3], double* opacityMap, float* shadow) const
+    {
+        const double b2 = 1. - b0 - b1;
+        const Material& mat = t.mesh->material;
+        ShadeParams mt(mat);
+        // texture maps of the material (multiply their value; single values use the red channel)
+        if ( t.textured && t.hasUV && mat.hasMaps() ) {
+            for (int mi = 0; mi < Material::eMapCount; ++mi) {
+                if ( !mat.maps[mi] || (mi == Material::eMapDisplacement) ) {
+                    continue;
+                }
+                const TexImage* tex = textures(mat.maps[mi]);
+                if (!tex) {
+                    continue;
+                }
+                const double tw = tex->fx2 - tex->fx1, thh = tex->fy2 - tex->fy1;
+                double lod = 0.;
+                if ( s.textureFiltering && (lodArea > 0.) ) {
+                    lod = 0.5 * std::log2( std::max(1e-12, lodArea * tw * thh) );
+                }
+                float mv[4];
+                tex->sampleLod( tex->fx1 + uv.x * tw, tex->fy1 + uv.y * thh, lod, mv );
+                // colour maps are premultiplied images: un-premultiply
+                if ( (mv[3] > 1e-6f) && (mv[3] < 0.999f) ) {
+                    mv[0] /= mv[3]; mv[1] /= mv[3]; mv[2] /= mv[3];
+                }
+                const double r = mv[0];
+                switch (mi) {
+                case Material::eMapBaseWeight: mt.baseWeight *= r; break;
+                case Material::eMapMetalness: mt.metalness *= r; break;
+                case Material::eMapSpecular: mt.specular *= r; break;
+                case Material::eMapSpecularColor: mt.specularColor = Vec3(mt.specularColor.x * mv[0], mt.specularColor.y * mv[1], mt.specularColor.z * mv[2]); break;
+                case Material::eMapRoughness: mt.roughness *= r; break;
+                case Material::eMapCoat: mt.coat *= r; break;
+                case Material::eMapCoatRoughness: mt.coatRoughness *= r; break;
+                case Material::eMapEmissionColor: mt.emissionColor = Vec3(mt.emissionColor.x * mv[0], mt.emissionColor.y * mv[1], mt.emissionColor.z * mv[2]); break;
+                case Material::eMapEmissionWeight: mt.emissionWeight *= r; break;
+                case Material::eMapOpacity: mt.opacity *= r; break;
+                case Material::eMapNormal:
+                    if (t.hasTangent) {
+                        // tangent-space normal map (OpenGL convention, +Y up)
+                        const double st = mat.normalStrength;
+                        const double nx = (mv[0] * 2. - 1.) * st, ny = (mv[1] * 2. - 1.) * st, nz = mv[2] * 2. - 1.;
+                        Vec3 tg = t.tg - N * dot(N, t.tg);
+                        const double tl = std::sqrt( dot(tg, tg) );
+                        if (tl > 1e-12) {
+                            tg = tg * (1. / tl);
+                            Vec3 bt = cross(N, tg);
+                            if (dot(bt, t.bt) < 0.) {
+                                bt = bt * -1.;
+                            }
+                            const Vec3 nn = normalize(tg * nx + bt * ny + N * std::max(0.05, nz) );
+                            if ( dot(nn, nn) > 0.5 ) {
+                                N = nn;
+                            }
+                        }
+                    }
+                    break;
+                default: break;
+                }
+            }
+            mt.roughness = std::max( 0., std::min(1., mt.roughness) );
+            mt.coatRoughness = std::max( 0., std::min(1., mt.coatRoughness) );
+        }
+        *opacityMap = mt.opacity;
+        float base[4] = { 1.f, 1.f, 1.f, 1.f };
+        bool textured = false;
+        if (t.textured && t.mesh->texture && t.hasUV) {
+            const TexImage* tex = textures(t.mesh->texture);
+            if (tex) {
+                const double tw = tex->fx2 - tex->fx1, thh = tex->fy2 - tex->fy1;
+                double lod = 0.;
+                if ( s.textureFiltering && (lodArea > 0.) ) {
+                    lod = 0.5 * std::log2( std::max(1e-12, lodArea * tw * thh) );
+                }
+                tex->sampleLod( tex->fx1 + uv.x * tw, tex->fy1 + uv.y * thh, lod, base );
+                textured = true;
+            }
+        }
+        // projections (Project3D): later ones go over earlier ones; a projected surface
+        // without its own texture starts transparent (only the projections show)
+        if ( !textured && t.textured && !t.mesh->projections.empty() ) {
+            base[0] = base[1] = base[2] = base[3] = 0.f;
+            textured = true;
+        }
+        for (const Projection& pr : t.mesh->projections) {
+            if (!t.textured) {
+                break;
+            }
+            const TexImage* tex = textures(pr.texture);
+            if (!tex) {
+                continue;
+            }
+            if (pr.projectOn != 0) {
+                // front / back as seen from the projector (geometric normal, not the flipped one)
+                const Vec3 gN = normalize(t.N[0] * b0 + t.N[1] * b1 + t.N[2] * b2);
+                const Vec3 toProj = pr.orthographic ? pr.forward * -1. : pr.origin - P;
+                const bool front = dot(gN, toProj) >= 0.;
+                if ( front != (pr.projectOn == 1) ) {
+                    continue;
+                }
+            }
+            if (pr.occlusion) {
+                std::map<const Projection*, std::shared_ptr<OcclusionMap> >::const_iterator om = stp.occMaps.find(&pr);
+                if ( (om != stp.occMaps.end()) && om->second->occluded(P) ) {
+                    continue;
+                }
+            }
+            double cc[4];
+            toClip(pr.viewProj, P, cc);
+            if (cc[3] <= 1e-9) {
+                continue;
+            }
+            const double nx = cc[0] / cc[3], ny = cc[1] / cc[3];
+            if ( pr.crop && ( (nx < -1) || (nx > 1) || (ny < -1) || (ny > 1) ) ) {
+                continue;
+            }
+            float pc[4];
+            tex->sample( tex->fx1 + (nx * 0.5 + 0.5) * (tex->fx2 - tex->fx1), tex->fy1 + (ny * 0.5 + 0.5) * (tex->fy2 - tex->fy1), pc );
+            if (!textured) {
+                base[0] = base[1] = base[2] = base[3] = 0.f;
+                textured = true;
+            }
+            for (int ch = 0; ch < 4; ++ch) {
+                base[ch] = pc[ch] + base[ch] * (1.f - pc[3]);
+            }
+        }
+        if (!s.transparency && textured) {
+            // opaque: un-premultiply the texture, alpha 1
+            const float ta = base[3];
+            for (int ch = 0; ch < 3; ++ch) {
+                base[ch] = ta > 1e-6f ? base[ch] / ta : 0.f;
+            }
+            base[3] = 1.f;
+        }
+        const float a = textured ? base[3] : 1.f;
+        // MaterialX / OpenPBR-shaped layers: base (diffuse), specular, reflection, coat, emission.
+        // Each layer is kept apart (passes); their sum is the rgba.
+        double albedo[3];
+        for (int ch = 0; ch < 3; ++ch) {
+            albedo[ch] = base[ch] * mt.baseColor[ch] * mt.baseWeight;   // premultiplied by alpha
+        }
+        double* L_base = pv[eScanlinePassBase];
+        double* L_spec = pv[eScanlinePassSpecular];
+        double* L_refl = pv[eScanlinePassReflection];
+        double* L_coat = pv[eScanlinePassCoat];
+        for (int ch = 0; ch < 3; ++ch) {
+            pv[eScanlinePassAlbedo][ch] = albedo[ch];
+            pv[eScanlinePassEmission][ch] = mt.emissionColor[ch] * mt.emissionWeight * a;
+        }
+        const double cosT = std::max( 0., dot(N, V) );
+        const double coatF = (mt.coat > 0.) ? mt.coat * ( 0.04 + 0.96 * std::pow(1. - cosT, 5.) ) : 0.;
+        if (!stp.anyLight || mt.emission >= 1.) {
+            // no lights: headlight lambert for the lit part
+            const double lam = std::max( s.ambient, dot(N, V) );
+            const double lit = mt.emission + (1. - mt.emission) * lam;
+            for (int ch = 0; ch < 3; ++ch) {
+                L_base[ch] = albedo[ch] * lit;
+            }
+        } else {
+            // lights: lambert + normalised Blinn-Phong (specular and coat lobes), soft shadows
+            Vec3 dif = stp.ambientLight, spc, cspc;
+            for (const DomeEval& de : stp.domes) {
+                if (de.diffuse <= 0.) {
+                    continue;
+                }
+                float ir[3];
+                de.data->irradiance( normalize( de.toLocal.vector(N) ), ir );
+                de.tint(ir);
+                dif = dif + Vec3(ir[0], ir[1], ir[2]) * de.diffuse;
+            }
+            double litLum = 0., unlitLum = 0.;
+            const double rough = std::max(0.02, mt.roughness);
+            const double shin = std::max( 1., 2. / std::pow(rough, 4.) - 2. );
+            const double crough = std::max(0.02, mt.coatRoughness);
+            const double cshin = std::max( 1., 2. / std::pow(crough, 4.) - 2. );
+            const bool wantSpec = (mt.specular > 0.) || (mt.metalness > 0.);
+            const double rot = hash01( (unsigned)x, (unsigned)y, (unsigned)si ) * 6.283185307;
+            for (const LightEval& le : stp.lights) {
+                Vec3 L;
+                double att = 1.;
+                if (le.kind == 2) {
+                    L = le.dir * -1.;
+                } else {
+                    const Vec3 d = le.pos - P;
+                    const double dist = std::max( 1e-6, std::sqrt( dot(d, d) ) );
+                    L = d * (1. / dist);
+                    att = (le.falloff == 1) ? 1. / dist : (le.falloff == 2) ? 1. / (dist * dist) : 1.;
+                    if (le.kind == 1) {
+                        const double ca = dot(L * -1., le.dir);
+                        const double tt = (ca - le.cosOuter) / std::max(1e-6, le.cosInner - le.cosOuter);
+                        const double sm = std::max( 0., std::min(1., tt) );
+                        att *= sm * sm * (3. - 2. * sm);
+                    }
+                }
+                const double ndl = dot(N, L);
+                if ( (ndl <= 0.) || (att <= 0.) ) {
+                    continue;
+                }
+                const double vis = t.receiveShadow ? le.visibility(P, ndl, rot) : 1.;
+                const double w = ndl * att;
+                const double lum = (le.col.x + le.col.y + le.col.z) * w;
+                unlitLum += lum;
+                litLum += lum * vis;
+                dif = dif + le.col * (w * vis);
+                if ( wantSpec || (mt.coat > 0.) ) {
+                    const Vec3 Hh = normalize(L + V);
+                    const double nh = std::max( 0., dot(N, Hh) );
+                    if (wantSpec) {
+                        spc = spc + le.col * (std::pow(nh, shin) * (shin + 8.) / 25.1327 * att * vis * ndl);
+                    }
+                    if (mt.coat > 0.) {
+                        cspc = cspc + le.col * (std::pow(nh, cshin) * (cshin + 8.) / 25.1327 * att * vis * ndl);
+                    }
+                }
+            }
+            if ( shadow && (unlitLum > 1e-12) ) {
+                *shadow = (float)( 1. - litLum / unlitLum );
+            }
+            const double em = mt.emission, kd = (1. - em) * (1. - mt.metalness);
+            const double ks = (1. - em) * std::max(mt.specular, mt.metalness);
+            const double dl[3] = { dif.x, dif.y, dif.z }, sl[3] = { spc.x, spc.y, spc.z }, cl[3] = { cspc.x, cspc.y, cspc.z };
+            for (int ch = 0; ch < 3; ++ch) {
+                L_base[ch] = albedo[ch] * (em + kd * dl[ch]);
+                // metals tint the highlight with their colour (premultiplied by alpha)
+                const double sc = (1. - mt.metalness) * a * mt.specularColor[ch] + mt.metalness * albedo[ch];
+                L_spec[ch] = ks * sl[ch] * sc;
+                L_coat[ch] = (1. - em) * mt.coat * 0.04 * cl[ch] * a;
+            }
+        }
+        // environment reflection (split-sum style, Schlick Fresnel)
+        const double reflW = std::max(mt.specular, mt.metalness);
+        const bool rays = s.sceneReflections && (bounce < s.reflectionBounces);
+        if ( ( rays || !env.lv.empty() || !stp.domes.empty() ) && ( (reflW > 0.) || (mt.coat > 0.) ) ) {
+            const Vec3 R = normalize(N * (2. * cosT) - V);
+            const double sch = std::pow(1. - cosT, 5.);
+            if (reflW > 0.) {
+                float e[3];
+                reflected(stp, t, P, N, V, R, mt.roughness, rays, travelled, x, y, si, nS, bounce, e);
+                const double f0d = std::pow( (mt.ior - 1.) / (mt.ior + 1.), 2. );
+                const double gloss = (1. - mt.roughness) * (1. - mt.roughness);
+                for (int ch = 0; ch < 3; ++ch) {
+                    // metals tint the reflection with the base colour (premultiplied: divide by alpha)
+                    const double alb = a > 1e-6f ? albedo[ch] / a : 0.;
+                    const double f0 = f0d + (alb - f0d) * mt.metalness;
+                    const double F = f0 + (std::max(f0, gloss) - f0) * sch;
+                    const double tint = (1. - mt.metalness) * mt.specularColor[ch] + mt.metalness;
+                    L_refl[ch] = e[ch] * F * reflW * tint * a;
+                    const double keep = 1. - F * mt.metalness;
+                    L_base[ch] *= keep;
+                    L_spec[ch] *= keep;
+                }
+            }
+            if (mt.coat > 0.) {
+                float e[3];
+                reflected(stp, t, P, N, V, R, mt.coatRoughness, rays, travelled, x, y, si, nS, bounce, e);
+                const double g = (1. - mt.coatRoughness) * (1. - mt.coatRoughness);
+                const double F = 0.04 + (std::max(0.04, g) - 0.04) * sch;
+                for (int ch = 0; ch < 3; ++ch) {
+                    L_coat[ch] += e[ch] * F * mt.coat * a;
+                }
+            }
+        }
+        // the coat dims what is under it
+        if (coatF > 0.) {
+            const double under = 1. - coatF;
+            for (int ch = 0; ch < 3; ++ch) {
+                L_base[ch] *= under;
+                L_spec[ch] *= under;
+                L_refl[ch] *= under;
+            }
+        }
+        for (int ch = 0; ch < 3; ++ch) {
+            c[ch] = (float)( L_base[ch] + L_spec[ch] + L_refl[ch] + L_coat[ch] + pv[eScanlinePassEmission][ch] );
+        }
+        c[3] = a;
+    }
 };
 } // anon
 
@@ -745,6 +1478,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
     if (aov.shadow) {
         aov.shadow->assign( (size_t)std::max(0, W) * std::max(0, H), 0.f );
     }
+    if (aov.ao) {
+        aov.ao->assign( (size_t)std::max(0, W) * std::max(0, H), 1.f );
+    }
     const size_t npx = (size_t)std::max(0, W) * std::max(0, H);
     if (aov.position) { aov.position->assign(npx * 3, 0.f); }
     if (aov.normal) { aov.normal->assign(npx * 3, 0.f); }
@@ -762,6 +1498,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
 
     std::map<const TexImage*, std::shared_ptr<DomeData> > domeCache; // one per environment image
 
+    std::map<std::string, int> displacementCuts; // by prim path
     auto buildStep = [&](const Scene& scene, Step& stp) {
     // camera
     Camera cam;
@@ -822,13 +1559,66 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         if (hidden) {
             continue;
         }
-        const Mesh& m = *p.mesh;
-        const Mat4 world = scene.worldMatrix(kv.first);
-        const Mat4 nrmM = world.inverse().transposed();
-        std::vector<std::array<int, 3> > t3, fv;
-        m.triangulate(&t3, &fv);
-        const bool hasN = m.normals.size() == m.faceVertexIndices.size();
-        const bool hasUV = m.st.size() == m.faceVertexIndices.size();
+        Geo g;
+        g.look = p.mesh.get();
+        g.mesh = g.look;
+        g.world = scene.worldMatrix(kv.first);
+        g.nrm = g.world.inverse().transposed();
+        g.receiveShadow = p.receiveShadow;
+        g.castShadow = p.castShadow;
+        g.textured = p.render >= 4;
+        g.lineMode = (p.render == 1) ? 1 : ( (p.render == 3) || (p.render == 5) ) ? 2 : 0;
+        g.look->triangulate(&g.t3, &g.fv);
+        g.hasN = g.look->normals.size() == g.look->faceVertexIndices.size();
+        g.hasUV = g.look->st.size() == g.look->faceVertexIndices.size();
+        // displacement map
+        const Material& dm = g.look->material;
+        if ( dm.maps[Material::eMapDisplacement] && (dm.displacementScale != 0.) && g.textured && g.hasUV && !g.t3.empty() && (s.projectionMode != 3) ) {
+            const TexImage* map = textures(dm.maps[Material::eMapDisplacement]);
+            if ( map && (map->w > 0) && (map->h > 0) ) {
+                std::map<std::string, int>::const_iterator known = displacementCuts.find(kv.first);
+                int cuts;
+                if ( known != displacementCuts.end() ) {
+                    cuts = known->second; // the same for all the motion blur steps: their triangles must match
+                } else {
+                    // longest side on screen among the triangles near the picture
+                    double longest = 0.;
+                    for (const std::array<int, 3>& tr : g.t3) {
+                        double q[3][2];
+                        bool in = true;
+                        double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
+                        for (int k = 0; k < 3; ++k) {
+                            double cc[4];
+                            toClip(viewProj, g.world.point(g.look->points[tr[k]]), cc);
+                            in = in && (cc[3] > 1e-5);
+                            q[k][0] = cc[0] / cc[3] * 0.5 * fw; q[k][1] = cc[1] / cc[3] * 0.5 * fh;
+                            x0 = std::min(x0, q[k][0]); x1 = std::max(x1, q[k][0]); y0 = std::min(y0, q[k][1]); y1 = std::max(y1, q[k][1]);
+                        }
+                        if ( !in || (x1 < -fw * 0.6) || (x0 > fw * 0.6) || (y1 < -fh * 0.6) || (y0 > fh * 0.6) ) {
+                            longest = in ? longest : std::max(longest, fw);
+                            continue;
+                        }
+                        for (int k = 0; k < 3; ++k) {
+                            longest = std::max( longest, std::hypot(q[k][0] - q[(k + 1) % 3][0], q[k][1] - q[(k + 1) % 3][1]) );
+                        }
+                    }
+                    const double most = std::floor( std::sqrt( 4e6 / g.t3.size() ) );
+                    cuts = (int)std::max( 1., std::min( std::min(most, 1024.), std::ceil( longest / std::max(0.5, s.displacementEdge) ) ) );
+                    displacementCuts[kv.first] = cuts;
+                }
+                g.displaced = displaceMesh(g, *map, dm.displacementScale, cuts, s.threads);
+                g.mesh = g.displaced.get();
+                g.mesh->triangulate(&g.t3, &g.fv);
+                g.hasN = true;
+            }
+        }
+        stp.geos.push_back( Geo() );
+        std::swap(stp.geos.back(), g);
+    }
+    stp.lo = Vec3(1e30, 1e30, 1e30);
+    stp.hi = Vec3(-1e30, -1e30, -1e30);
+    for (const Geo& g : stp.geos) {
+        const Mesh& m = *g.mesh;
         std::vector<int> faceEnd( m.faceVertexIndices.size(), 0 );
         {
             size_t base = 0;
@@ -839,15 +1629,25 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 base += n;
             }
         }
-        const int lineMode = (p.render == 1) ? 1 : ( (p.render == 3) || (p.render == 5) ) ? 2 : 0;
-        for (size_t t = 0; t < t3.size(); ++t) {
+        // pieces made by the threads, put together in order (the same order at every motion blur step)
+        struct Piece { std::vector<Tri> tris; std::vector<std::array<Vec3, 3> > world; Vec3 lo = Vec3(1e30, 1e30, 1e30), hi = Vec3(-1e30, -1e30, -1e30); };
+        const int hw = s.threads > 0 ? s.threads : (int)std::max(1u, std::thread::hardware_concurrency() );
+        std::vector<Piece> pieces( std::max(1, hw) );
+        parallelRange( (int)g.t3.size(), 2000, hw, [&](int from, int to, int slot) {
+        Piece& piece = pieces[slot];
+        piece.lo = Vec3(1e30, 1e30, 1e30);
+        piece.hi = Vec3(-1e30, -1e30, -1e30);
+        piece.tris.reserve(to - from);
+        for (int t = from; t < to; ++t) {
+            Tri base;
+            g.triangle(t, &base);
             ClipVert v[3];
             for (int k = 0; k < 3; ++k) {
-                v[k].P = world.point(m.points[t3[t][k]]);
-                v[k].N = hasN ? normalize( nrmM.vector(m.normals[fv[t][k]]) ) : Vec3();
-                if (hasUV) {
-                    v[k].T = m.st[fv[t][k]];
-                }
+                v[k].P = base.P[k];
+                v[k].N = base.N[k];
+                v[k].T = base.T[k];
+                piece.lo = Vec3( std::min(piece.lo.x, v[k].P.x), std::min(piece.lo.y, v[k].P.y), std::min(piece.lo.z, v[k].P.z) );
+                piece.hi = Vec3( std::max(piece.hi.x, v[k].P.x), std::max(piece.hi.y, v[k].P.y), std::max(piece.hi.z, v[k].P.z) );
                 double c[4];
                 if (s.projectionMode == 3) {
                     // uv unwrap: the 0..1 uv square fills the format
@@ -865,13 +1665,10 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 }
                 v[k].cx = c[0]; v[k].cy = c[1]; v[k].cz = c[2]; v[k].cw = c[3];
             }
-            if (needOccluders) {
-                occluders.push_back( { { v[0].P, v[1].P, v[2].P } } );
+            if ( needOccluders || (needCasters && g.castShadow) ) {
+                piece.world.push_back( { { v[0].P, v[1].P, v[2].P } } );
             }
-            if (needCasters && p.castShadow) {
-                casters.push_back( { { v[0].P, v[1].P, v[2].P } } );
-            }
-            if (s.projectionMode == 3 && !hasUV) {
+            if (s.projectionMode == 3 && !g.hasUV) {
                 continue;
             }
             if (s.projectionMode == 4) {
@@ -881,59 +1678,33 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     continue;
                 }
             }
-            if (!hasN) {
-                const Vec3 n = normalize( cross(v[1].P - v[0].P, v[2].P - v[0].P) );
-                v[0].N = v[1].N = v[2].N = n;
-            }
-            // tangent frame of the triangle from its uvs (normal maps)
-            Vec3 triTg, triBt;
-            bool triHasTan = false;
-            if (hasUV) {
-                const Vec3 e1 = v[1].P - v[0].P, e2 = v[2].P - v[0].P;
-                const double du1 = v[1].T.x - v[0].T.x, dv1 = v[1].T.y - v[0].T.y;
-                const double du2 = v[2].T.x - v[0].T.x, dv2 = v[2].T.y - v[0].T.y;
-                const double r = du1 * dv2 - du2 * dv1;
-                if (std::fabs(r) > 1e-14) {
-                    const double ir = 1. / r;
-                    triTg = (e1 * dv2 - e2 * dv1) * ir;
-                    triBt = (e2 * du1 - e1 * du2) * ir;
-                    triHasTan = true;
-                }
-            }
             // face edges of this fan triangle (no lines on the diagonals of quads / polygons)
             unsigned char edges = 2; // 1-2 is always a face edge
-            if (fv[t][1] == fv[t][0] + 1) {
+            if (g.fv[t][1] == g.fv[t][0] + 1) {
                 edges |= 1;
             }
-            if ( (fv[t][2] + 1) == faceEnd[fv[t][0]] ) {
+            if ( (g.fv[t][2] + 1) == faceEnd[g.fv[t][0]] ) {
                 edges |= 4;
             }
             // clip against the near plane (w > eps)
             const double eps = 1e-5;
-            std::vector<ClipVert> poly(v, v + 3), outp;
-            for (size_t i = 0; i < poly.size(); ++i) {
-                const ClipVert& a = poly[i];
-                const ClipVert& b = poly[(i + 1) % poly.size()];
+            ClipVert outp[4];
+            int nOut = 0;
+            for (int i = 0; i < 3; ++i) {
+                const ClipVert& a = v[i];
+                const ClipVert& b = v[(i + 1) % 3];
                 const double da = a.cw - eps, db = b.cw - eps;
                 if (da >= 0) {
-                    outp.push_back(a);
+                    outp[nOut++] = a;
                 }
                 if ( (da >= 0) != (db >= 0) ) {
-                    outp.push_back( lerpV( a, b, da / (da - db) ) );
+                    outp[nOut++] = lerpV( a, b, da / (da - db) );
                 }
             }
-            for (size_t i = 1; i + 1 < outp.size(); ++i) {
+            for (int i = 1; i + 1 < nOut; ++i) {
                 const ClipVert* q[3] = { &outp[0], &outp[i], &outp[i + 1] };
-                Tri tr;
-                tr.mesh = &m;
-                tr.receiveShadow = p.receiveShadow;
-                tr.hasUV = hasUV;
-                tr.textured = p.render >= 4;
-                tr.lineMode = lineMode;
-                tr.tg = triTg;
-                tr.bt = triBt;
-                tr.hasTangent = triHasTan;
-                tr.edges = (outp.size() == 3) ? edges : 0;
+                Tri tr = base;
+                tr.edges = (nOut == 3) ? edges : 0;
                 for (int k = 0; k < 3; ++k) {
                     const double iw = 1. / q[k]->cw;
                     // NDC -> format pixels -> output buffer pixels
@@ -950,9 +1721,39 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     const double ua = std::fabs( (tr.T[1].x - tr.T[0].x) * (tr.T[2].y - tr.T[0].y) - (tr.T[2].x - tr.T[0].x) * (tr.T[1].y - tr.T[0].y) );
                     tr.lodArea = sa > 1e-12 ? ua / sa : 0.;
                 }
-                tris.push_back(tr);
+                piece.tris.push_back(tr);
             }
         }
+        } );
+        {
+            std::vector<size_t> start(1, tris.size() );
+            for (const Piece& piece : pieces) {
+                start.push_back( start.back() + piece.tris.size() );
+            }
+            tris.resize( start.back() );
+            parallelRange( (int)pieces.size(), 1, hw, [&](int a, int b, int) {
+                for (int i = a; i < b; ++i) {
+                    std::copy( pieces[i].tris.begin(), pieces[i].tris.end(), tris.begin() + start[i] );
+                    std::vector<Tri>().swap(pieces[i].tris);
+                }
+            } );
+        }
+        for (Piece& piece : pieces) {
+            if (needOccluders) {
+                occluders.insert( occluders.end(), piece.world.begin(), piece.world.end() );
+            }
+            if (needCasters && g.castShadow) {
+                casters.insert( casters.end(), piece.world.begin(), piece.world.end() );
+            }
+            stp.lo = Vec3( std::min(stp.lo.x, piece.lo.x), std::min(stp.lo.y, piece.lo.y), std::min(stp.lo.z, piece.lo.z) );
+            stp.hi = Vec3( std::max(stp.hi.x, piece.hi.x), std::max(stp.hi.y, piece.hi.y), std::max(stp.hi.z, piece.hi.z) );
+        }
+    }
+    {
+        // pixel size for the texture detail of the rays
+        const double k = 2. / std::max( 1e-12, std::fabs(cam.projection(aspect).m[0][0]) * fw );
+        stp.pixelAngle = (s.projectionMode == 4) ? 2. * kPi / std::max(1., fw) : (cam.projectionMode == 1) ? 0. : k;
+        stp.pixelFixed = ( (cam.projectionMode == 1) && (s.projectionMode != 4) ) ? k : 0.;
     }
 
     // projector depth maps (one per occluding projection)
@@ -1001,6 +1802,40 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             casHi = Vec3( std::max(casHi.x, t[q].x), std::max(casHi.y, t[q].y), std::max(casHi.z, t[q].z) );
         }
     }
+    // shadow maps: heavy scenes on the graphics card
+    std::vector<float> casterXyz;
+    double farthest = 0.;
+    bool casterUpload = true;
+    const auto shadowMap = [&](ShadowView& sv) {
+        if ( s.raster && (casters.size() >= kRasterFrom) ) {
+            if ( casterXyz.empty() ) {
+                casterXyz.resize(casters.size() * 9);
+                for (size_t i = 0; i < casters.size(); ++i) {
+                    for (int q = 0; q < 3; ++q) {
+                        casterXyz[i * 9 + q * 3] = (float)casters[i][q].x;
+                        casterXyz[i * 9 + q * 3 + 1] = (float)casters[i][q].y;
+                        casterXyz[i * 9 + q * 3 + 2] = (float)casters[i][q].z;
+                    }
+                }
+            }
+            float m[16];
+            double c8[4];
+            farthest = 1e-3;
+            for (int i = 0; i < 8; ++i) {
+                toClip( sv.vp, Vec3( (i & 1) ? casHi.x : casLo.x, (i & 2) ? casHi.y : casLo.y, (i & 4) ? casHi.z : casLo.z ), c8 );
+                farthest = std::max(farthest, c8[3]);
+            }
+            for (int i = 0; i < 16; ++i) {
+                m[i] = (float)sv.vp.m[i / 4][i % 4];
+            }
+            const bool ok = s.raster->depthMap(casterXyz, casterUpload, m, sv.R, sv.ortho, sv.n, sv.f, farthest, &sv.z);
+            casterUpload = false;
+            if ( ok && ( sv.z.size() == (size_t)sv.R * sv.R ) ) {
+                return;
+            }
+        }
+        sv.build(casters, s.threads);
+    };
     for (const auto& kv : scene.prims()) {
         const Prim& lp = kv.second;
         if ( (lp.type != PrimType::Light) || !lp.light || !lp.visible ) {
@@ -1106,7 +1941,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 const Mat4 P = orthoMatrix(lo.x - mx, hi.x + mx, lo.y - mx, hi.y + mx, sv.n, sv.f);
                 sv.vp = P * v2;
                 sv.k = P.m[0][0] * R * 0.5;
-                sv.build(casters);
+                shadowMap(sv);
                 le.views.push_back(sv);
             } else if (le.kind == 1) {
                 ShadowView sv;
@@ -1116,7 +1951,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 sv.vp = P * frame(le.pos, xAx, yAx, zAx).inverse();
                 sv.n = nearC; sv.f = farC2;
                 sv.k = P.m[0][0] * R * 0.5;
-                sv.build(casters);
+                shadowMap(sv);
                 le.views.push_back(sv);
             } else {
                 // point: cube of 6 perspective maps (+x -x +y -y +z -z)
@@ -1132,7 +1967,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     sv.vp = P * frame(le.pos, xx, yy, zz).inverse();
                     sv.n = nearC; sv.f = farC2;
                     sv.k = P.m[0][0] * Rp * 0.5;
-                    sv.build(casters);
+                    shadowMap(sv);
                     le.views.push_back(sv);
                 }
             }
@@ -1143,6 +1978,8 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
     stp.view = view;
     stp.viewProj = viewProj;
     stp.camPos = camPos;
+    stp.orthographic = cam.projectionMode == 1;
+    stp.forward = normalize( camWorld.vector( Vec3(0, 0, -1) ) );
     stp.tris.swap(tris);
     stp.occMaps.swap(occMaps);
     }; // buildStep
@@ -1208,6 +2045,12 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         shadowAcc.assign( (size_t)W * H, 0.f );
         shadowSample.assign( (size_t)W * H, 0.f );
     }
+    std::vector<float> aoAcc, aoSample; // closed part
+    if (aov.ao) {
+        aoAcc.assign( (size_t)W * H, 0.f );
+        aoSample.assign( (size_t)W * H, 0.f );
+    }
+    const Shader shader = { s, textures, env };
     const int nThreads = s.threads > 0 ? s.threads : std::max(1u, std::thread::hardware_concurrency() );
 
     const double fr = std::max( 0.5, s.filterWidth * 0.5 );   // filter radius (pixels)
@@ -1238,6 +2081,15 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
     };
 
+    std::vector<float> xyzw;
+    std::vector<std::pair<float, float> > rows;
+    const std::vector<Tri>* rowsOf = 0;
+    bool wire = false; // wireframe needs the distance to the edges
+    for (const Step& st : stepsData) {
+        for (const Geo& g : st.geos) {
+            wire = wire || (g.lineMode == 1);
+        }
+    }
     for (int si = 0; si < nS; ++si) {
         const double ox = ( (si % grid) + 0.5 ) / grid, oy = ( (si / grid) + 0.5 ) / grid;
         const Step& stp = stepsData[ sampleStep[si] ];
@@ -1280,23 +2132,64 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
         const std::vector<Tri>& tris = *trisPtr;
         const Vec3& camPos = stp.camPos;
-        const std::map<const Projection*, std::shared_ptr<OcclusionMap> >& occMaps = stp.occMaps;
         if (aov.shadow) {
             std::fill(shadowSample.begin(), shadowSample.end(), 0.f);
         }
+        std::fill(aoSample.begin(), aoSample.end(), 0.f);
+        const Vec3 span = stp.hi - stp.lo;
+        const double aoDist = s.aoDistance > 0. ? s.aoDistance : 0.1 * std::sqrt( std::max( 0., dot(span, span) ) );
+        const int aoRays = std::max( 1, (s.aoSamples + nS - 1) / nS );
         std::fill(triId.begin(), triId.end(), -1);
         std::fill( depth.begin(), depth.end(), std::numeric_limits<float>::max() );
         // raster pass
-        runRows([&](int y0, int y1) {
+        const bool newTris = (&tris != rowsOf) || (trisPtr == &lerpTris);
+        bool drawn = false;
+        if ( s.raster && (tris.size() >= kRasterFrom) && !wire ) {
+            if (newTris) {
+                xyzw.resize(tris.size() * 12);
+                parallelRange( (int)tris.size(), 20000, s.threads, [&](int a, int b, int) {
+                    for (int i = a; i < b; ++i) {
+                        for (int v = 0; v < 3; ++v) {
+                            float* o = &xyzw[( (size_t)i * 3 + v ) * 4];
+                            o[0] = (float)tris[i].sx[v]; o[1] = (float)tris[i].sy[v]; o[2] = (float)tris[i].zw[v]; o[3] = (float)(1. / tris[i].iw[v]);
+                        }
+                    }
+                } );
+            }
+            drawn = s.raster->visibility(xyzw, newTris, W, H, ox, oy, s.zBuffer, &triId, &depth, &bary);
+            if (drawn) {
+                rowsOf = &tris;
+                rows.clear();
+            } else {
+                std::fill(triId.begin(), triId.end(), -1);
+                std::fill( depth.begin(), depth.end(), std::numeric_limits<float>::max() );
+            }
+        }
+        if ( !drawn && ( newTris || rows.empty() ) ) {
+            // rows of each triangle, small enough to go through quickly
+            rows.resize( tris.size() );
+            parallelRange( (int)tris.size(), 20000, s.threads, [&](int a, int b, int) {
+                for (int i = a; i < b; ++i) {
+                    const Tri& t = tris[i];
+                    rows[i].first = (float)std::min( t.sy[0], std::min(t.sy[1], t.sy[2]) ) - 0.01f;
+                    rows[i].second = (float)std::max( t.sy[0], std::max(t.sy[1], t.sy[2]) ) + 0.01f;
+                }
+            } );
+            rowsOf = &tris;
+        }
+        if (!drawn) runRows([&](int y0, int y1) {
             for (size_t ti = 0; ti < tris.size(); ++ti) {
+                if ( (rows[ti].second < y0 - 1) || (rows[ti].first > y1 + 1) ) {
+                    continue;
+                }
                 const Tri& t = tris[ti];
                 const double minY = std::min( t.sy[0], std::min(t.sy[1], t.sy[2]) ), maxY = std::max( t.sy[0], std::max(t.sy[1], t.sy[2]) );
-                const int ya = std::max( y0, (int)std::floor(minY - oy) ), yb = std::min( y1 - 1, (int)std::ceil(maxY - oy) );
+                const int ya = pixelIn(std::floor(minY - oy), y0, y1), yb = pixelIn(std::ceil(maxY - oy), y0 - 1, y1 - 1);
                 if (ya > yb) {
                     continue;
                 }
                 const double minX = std::min( t.sx[0], std::min(t.sx[1], t.sx[2]) ), maxX = std::max( t.sx[0], std::max(t.sx[1], t.sx[2]) );
-                const int xa = std::max( 0, (int)std::floor(minX - ox) ), xb = std::min( W - 1, (int)std::ceil(maxX - ox) );
+                const int xa = pixelIn(std::floor(minX - ox), 0, W), xb = pixelIn(std::ceil(maxX - ox), -1, W - 1);
                 const double area = (t.sx[1] - t.sx[0]) * (t.sy[2] - t.sy[0]) - (t.sx[2] - t.sx[0]) * (t.sy[1] - t.sy[0]);
                 if (std::fabs(area) < 1e-12) {
                     continue;
@@ -1397,6 +2290,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                             }
                         }
                     }
+                    if ( !aoSample.empty() ) {
+                        aoSample[k] = (float)shader.occlusion(stp, t, P, N, V, aoRays, aoDist, x, y, si, nS);
+                    }
                     float c[4] = { 0, 0, 0, 0 };
                     double opacityMap = 1.;                  // opacity map of the material
                     double pv[eScanlinePassCount][3] = {};   // shading passes of this sample
@@ -1416,296 +2312,8 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                         c[0] = (float)uv.x; c[1] = (float)uv.y; c[2] = 0.f; c[3] = 1.f;
                         break;
                     default: {
-                        const Material& mat = t.mesh->material;
-                        ShadeParams mt(mat);
-                        // texture maps of the material (multiply their value; single values use the red channel)
-                        if ( t.textured && t.hasUV && mat.hasMaps() ) {
-                            for (int mi = 0; mi < Material::eMapCount; ++mi) {
-                                if ( !mat.maps[mi] || (mi == Material::eMapDisplacement) ) {
-                                    continue;
-                                }
-                                const TexImage* tex = textures(mat.maps[mi]);
-                                if (!tex) {
-                                    continue;
-                                }
-                                const double tw = tex->fx2 - tex->fx1, thh = tex->fy2 - tex->fy1;
-                                double lod = 0.;
-                                if ( s.textureFiltering && (t.lodArea > 0.) ) {
-                                    lod = 0.5 * std::log2( std::max(1e-12, t.lodArea * tw * thh) );
-                                }
-                                float mv[4];
-                                tex->sampleLod( tex->fx1 + uv.x * tw, tex->fy1 + uv.y * thh, lod, mv );
-                                // colour maps are premultiplied images: un-premultiply
-                                if ( (mv[3] > 1e-6f) && (mv[3] < 0.999f) ) {
-                                    mv[0] /= mv[3]; mv[1] /= mv[3]; mv[2] /= mv[3];
-                                }
-                                const double r = mv[0];
-                                switch (mi) {
-                                case Material::eMapBaseWeight: mt.baseWeight *= r; break;
-                                case Material::eMapMetalness: mt.metalness *= r; break;
-                                case Material::eMapSpecular: mt.specular *= r; break;
-                                case Material::eMapSpecularColor: mt.specularColor = Vec3(mt.specularColor.x * mv[0], mt.specularColor.y * mv[1], mt.specularColor.z * mv[2]); break;
-                                case Material::eMapRoughness: mt.roughness *= r; break;
-                                case Material::eMapCoat: mt.coat *= r; break;
-                                case Material::eMapCoatRoughness: mt.coatRoughness *= r; break;
-                                case Material::eMapEmissionColor: mt.emissionColor = Vec3(mt.emissionColor.x * mv[0], mt.emissionColor.y * mv[1], mt.emissionColor.z * mv[2]); break;
-                                case Material::eMapEmissionWeight: mt.emissionWeight *= r; break;
-                                case Material::eMapOpacity: mt.opacity *= r; break;
-                                case Material::eMapNormal:
-                                    if (t.hasTangent) {
-                                        // tangent-space normal map (OpenGL convention, +Y up)
-                                        const double st = mat.normalStrength;
-                                        const double nx = (mv[0] * 2. - 1.) * st, ny = (mv[1] * 2. - 1.) * st, nz = mv[2] * 2. - 1.;
-                                        Vec3 tg = t.tg - N * dot(N, t.tg);
-                                        const double tl = std::sqrt( dot(tg, tg) );
-                                        if (tl > 1e-12) {
-                                            tg = tg * (1. / tl);
-                                            Vec3 bt = cross(N, tg);
-                                            if (dot(bt, t.bt) < 0.) {
-                                                bt = bt * -1.;
-                                            }
-                                            const Vec3 nn = normalize(tg * nx + bt * ny + N * std::max(0.05, nz) );
-                                            if ( dot(nn, nn) > 0.5 ) {
-                                                N = nn;
-                                            }
-                                        }
-                                    }
-                                    break;
-                                default: break;
-                                }
-                            }
-                            mt.roughness = std::max( 0., std::min(1., mt.roughness) );
-                            mt.coatRoughness = std::max( 0., std::min(1., mt.coatRoughness) );
-                        }
-                        opacityMap = mt.opacity;
-                        float base[4] = { 1.f, 1.f, 1.f, 1.f };
-                        bool textured = false;
-                        if (t.textured && t.mesh->texture && t.hasUV) {
-                            const TexImage* tex = textures(t.mesh->texture);
-                            if (tex) {
-                                const double tw = tex->fx2 - tex->fx1, thh = tex->fy2 - tex->fy1;
-                                double lod = 0.;
-                                if ( s.textureFiltering && (t.lodArea > 0.) ) {
-                                    lod = 0.5 * std::log2( std::max(1e-12, t.lodArea * tw * thh) );
-                                }
-                                tex->sampleLod( tex->fx1 + uv.x * tw, tex->fy1 + uv.y * thh, lod, base );
-                                textured = true;
-                            }
-                        }
-                        // projections (Project3D): later ones go over earlier ones; a projected surface
-                        // without its own texture starts transparent (only the projections show)
-                        if ( !textured && t.textured && !t.mesh->projections.empty() ) {
-                            base[0] = base[1] = base[2] = base[3] = 0.f;
-                            textured = true;
-                        }
-                        for (const Projection& pr : t.mesh->projections) {
-                            if (!t.textured) {
-                                break;
-                            }
-                            const TexImage* tex = textures(pr.texture);
-                            if (!tex) {
-                                continue;
-                            }
-                            if (pr.projectOn != 0) {
-                                // front / back as seen from the projector (geometric normal, not the flipped one)
-                                const Vec3 gN = normalize(t.N[0] * b0 + t.N[1] * b1 + t.N[2] * b2);
-                                const Vec3 toProj = pr.orthographic ? pr.forward * -1. : pr.origin - P;
-                                const bool front = dot(gN, toProj) >= 0.;
-                                if ( front != (pr.projectOn == 1) ) {
-                                    continue;
-                                }
-                            }
-                            if (pr.occlusion) {
-                                std::map<const Projection*, std::shared_ptr<OcclusionMap> >::const_iterator om = occMaps.find(&pr);
-                                if ( (om != occMaps.end()) && om->second->occluded(P) ) {
-                                    continue;
-                                }
-                            }
-                            double cc[4];
-                            toClip(pr.viewProj, P, cc);
-                            if (cc[3] <= 1e-9) {
-                                continue;
-                            }
-                            const double nx = cc[0] / cc[3], ny = cc[1] / cc[3];
-                            if ( pr.crop && ( (nx < -1) || (nx > 1) || (ny < -1) || (ny > 1) ) ) {
-                                continue;
-                            }
-                            float pc[4];
-                            tex->sample( tex->fx1 + (nx * 0.5 + 0.5) * (tex->fx2 - tex->fx1), tex->fy1 + (ny * 0.5 + 0.5) * (tex->fy2 - tex->fy1), pc );
-                            if (!textured) {
-                                base[0] = base[1] = base[2] = base[3] = 0.f;
-                                textured = true;
-                            }
-                            for (int ch = 0; ch < 4; ++ch) {
-                                base[ch] = pc[ch] + base[ch] * (1.f - pc[3]);
-                            }
-                        }
-                        if (!s.transparency && textured) {
-                            // opaque: un-premultiply the texture, alpha 1
-                            const float ta = base[3];
-                            for (int ch = 0; ch < 3; ++ch) {
-                                base[ch] = ta > 1e-6f ? base[ch] / ta : 0.f;
-                            }
-                            base[3] = 1.f;
-                        }
-                        const float a = textured ? base[3] : 1.f;
-                        // MaterialX / OpenPBR-shaped layers: base (diffuse), specular, reflection, coat, emission.
-                        // Each layer is kept apart (passes); their sum is the rgba.
-                        double albedo[3];
-                        for (int ch = 0; ch < 3; ++ch) {
-                            albedo[ch] = base[ch] * mt.baseColor[ch] * mt.baseWeight;   // premultiplied by alpha
-                        }
-                        double* L_base = pv[eScanlinePassBase];
-                        double* L_spec = pv[eScanlinePassSpecular];
-                        double* L_refl = pv[eScanlinePassReflection];
-                        double* L_coat = pv[eScanlinePassCoat];
-                        for (int ch = 0; ch < 3; ++ch) {
-                            pv[eScanlinePassAlbedo][ch] = albedo[ch];
-                            pv[eScanlinePassEmission][ch] = mt.emissionColor[ch] * mt.emissionWeight * a;
-                        }
-                        const double cosT = std::max( 0., dot(N, V) );
-                        const double coatF = (mt.coat > 0.) ? mt.coat * ( 0.04 + 0.96 * std::pow(1. - cosT, 5.) ) : 0.;
-                        if (!stp.anyLight || mt.emission >= 1.) {
-                            // no lights: headlight lambert for the lit part
-                            const double lam = std::max( s.ambient, dot(N, V) );
-                            const double lit = mt.emission + (1. - mt.emission) * lam;
-                            for (int ch = 0; ch < 3; ++ch) {
-                                L_base[ch] = albedo[ch] * lit;
-                            }
-                        } else {
-                            // lights: lambert + normalised Blinn-Phong (specular and coat lobes), soft shadows
-                            Vec3 dif = stp.ambientLight, spc, cspc;
-                            for (const DomeEval& de : stp.domes) {
-                                if (de.diffuse <= 0.) {
-                                    continue;
-                                }
-                                float ir[3];
-                                de.data->irradiance( normalize( de.toLocal.vector(N) ), ir );
-                                de.tint(ir);
-                                dif = dif + Vec3(ir[0], ir[1], ir[2]) * de.diffuse;
-                            }
-                            double litLum = 0., unlitLum = 0.;
-                            const double rough = std::max(0.02, mt.roughness);
-                            const double shin = std::max( 1., 2. / std::pow(rough, 4.) - 2. );
-                            const double crough = std::max(0.02, mt.coatRoughness);
-                            const double cshin = std::max( 1., 2. / std::pow(crough, 4.) - 2. );
-                            const bool wantSpec = (mt.specular > 0.) || (mt.metalness > 0.);
-                            const double rot = hash01( (unsigned)x, (unsigned)y, (unsigned)si ) * 6.283185307;
-                            for (const LightEval& le : stp.lights) {
-                                Vec3 L;
-                                double att = 1.;
-                                if (le.kind == 2) {
-                                    L = le.dir * -1.;
-                                } else {
-                                    const Vec3 d = le.pos - P;
-                                    const double dist = std::max( 1e-6, std::sqrt( dot(d, d) ) );
-                                    L = d * (1. / dist);
-                                    att = (le.falloff == 1) ? 1. / dist : (le.falloff == 2) ? 1. / (dist * dist) : 1.;
-                                    if (le.kind == 1) {
-                                        const double ca = dot(L * -1., le.dir);
-                                        const double tt = (ca - le.cosOuter) / std::max(1e-6, le.cosInner - le.cosOuter);
-                                        const double sm = std::max( 0., std::min(1., tt) );
-                                        att *= sm * sm * (3. - 2. * sm);
-                                    }
-                                }
-                                const double ndl = dot(N, L);
-                                if ( (ndl <= 0.) || (att <= 0.) ) {
-                                    continue;
-                                }
-                                const double vis = t.receiveShadow ? le.visibility(P, ndl, rot) : 1.;
-                                const double w = ndl * att;
-                                const double lum = (le.col.x + le.col.y + le.col.z) * w;
-                                unlitLum += lum;
-                                litLum += lum * vis;
-                                dif = dif + le.col * (w * vis);
-                                if ( wantSpec || (mt.coat > 0.) ) {
-                                    const Vec3 Hh = normalize(L + V);
-                                    const double nh = std::max( 0., dot(N, Hh) );
-                                    if (wantSpec) {
-                                        spc = spc + le.col * (std::pow(nh, shin) * (shin + 8.) / 25.1327 * att * vis * ndl);
-                                    }
-                                    if (mt.coat > 0.) {
-                                        cspc = cspc + le.col * (std::pow(nh, cshin) * (cshin + 8.) / 25.1327 * att * vis * ndl);
-                                    }
-                                }
-                            }
-                            if ( !shadowSample.empty() && (unlitLum > 1e-12) ) {
-                                shadowSample[k] = (float)( 1. - litLum / unlitLum );
-                            }
-                            const double em = mt.emission, kd = (1. - em) * (1. - mt.metalness);
-                            const double ks = (1. - em) * std::max(mt.specular, mt.metalness);
-                            const double dl[3] = { dif.x, dif.y, dif.z }, sl[3] = { spc.x, spc.y, spc.z }, cl[3] = { cspc.x, cspc.y, cspc.z };
-                            for (int ch = 0; ch < 3; ++ch) {
-                                L_base[ch] = albedo[ch] * (em + kd * dl[ch]);
-                                // metals tint the highlight with their colour (premultiplied by alpha)
-                                const double sc = (1. - mt.metalness) * a * mt.specularColor[ch] + mt.metalness * albedo[ch];
-                                L_spec[ch] = ks * sl[ch] * sc;
-                                L_coat[ch] = (1. - em) * mt.coat * 0.04 * cl[ch] * a;
-                            }
-                        }
-                        // environment reflection (split-sum style, Schlick Fresnel)
-                        const double reflW = std::max(mt.specular, mt.metalness);
-                        // reflected environment: the env image + every dome light (rotated, tinted)
-                        auto envSample = [&](const Vec3& R, double rough, float* e) {
-                            e[0] = e[1] = e[2] = 0.f;
-                            if ( !env.lv.empty() ) {
-                                env.sample(R, rough, e);
-                            }
-                            for (const DomeEval& de : stp.domes) {
-                                if (de.specular <= 0.) {
-                                    continue;
-                                }
-                                float d[3];
-                                de.data->env.sample( normalize( de.toLocal.vector(R) ), rough, d );
-                                de.tint(d);
-                                for (int ch = 0; ch < 3; ++ch) {
-                                    e[ch] += (float)(d[ch] * de.specular);
-                                }
-                            }
-                        };
-                        if ( ( !env.lv.empty() || !stp.domes.empty() ) && ( (reflW > 0.) || (mt.coat > 0.) ) ) {
-                            const Vec3 R = normalize(N * (2. * cosT) - V);
-                            const double sch = std::pow(1. - cosT, 5.);
-                            if (reflW > 0.) {
-                                float e[3];
-                                envSample(R, mt.roughness, e);
-                                const double f0d = std::pow( (mt.ior - 1.) / (mt.ior + 1.), 2. );
-                                const double gloss = (1. - mt.roughness) * (1. - mt.roughness);
-                                for (int ch = 0; ch < 3; ++ch) {
-                                    // metals tint the reflection with the base colour (premultiplied: divide by alpha)
-                                    const double alb = a > 1e-6f ? albedo[ch] / a : 0.;
-                                    const double f0 = f0d + (alb - f0d) * mt.metalness;
-                                    const double F = f0 + (std::max(f0, gloss) - f0) * sch;
-                                    const double tint = (1. - mt.metalness) * mt.specularColor[ch] + mt.metalness;
-                                    L_refl[ch] = e[ch] * F * reflW * tint * a;
-                                    const double keep = 1. - F * mt.metalness;
-                                    L_base[ch] *= keep;
-                                    L_spec[ch] *= keep;
-                                }
-                            }
-                            if (mt.coat > 0.) {
-                                float e[3];
-                                envSample(R, mt.coatRoughness, e);
-                                const double g = (1. - mt.coatRoughness) * (1. - mt.coatRoughness);
-                                const double F = 0.04 + (std::max(0.04, g) - 0.04) * sch;
-                                for (int ch = 0; ch < 3; ++ch) {
-                                    L_coat[ch] += e[ch] * F * mt.coat * a;
-                                }
-                            }
-                        }
-                        // the coat dims what is under it
-                        if (coatF > 0.) {
-                            const double under = 1. - coatF;
-                            for (int ch = 0; ch < 3; ++ch) {
-                                L_base[ch] *= under;
-                                L_spec[ch] *= under;
-                                L_refl[ch] *= under;
-                            }
-                        }
-                        for (int ch = 0; ch < 3; ++ch) {
-                            c[ch] = (float)( L_base[ch] + L_spec[ch] + L_refl[ch] + L_coat[ch] + pv[eScanlinePassEmission][ch] );
-                        }
-                        c[3] = a;
+                        shader.surface(stp, t, b0, b1, P, N, V, uv, t.lodArea, std::sqrt( dot(P - camPos, P - camPos) ), x, y, si, nS, 0,
+                                       c, pv, &opacityMap, shadowSample.empty() ? 0 : &shadowSample[k]);
                         break;
                     }
                     }
@@ -1737,6 +2345,27 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                         for (int ch = 0; ch < 4; ++ch) {
                             c[ch] *= op;
                         }
+                        for (int q = 0; q < eScanlinePassCount; ++q) {
+                            for (int ch = 0; ch < 3; ++ch) {
+                                pv[q][ch] *= op;
+                            }
+                        }
+                    }
+                    // what is seen through a transparent surface (holes and soft edges of cards, opacity)
+                    if ( (s.output == ScanlineOutput::RGBA) && (c[3] < 0.999f) && s.zBuffer && (s.projectionMode != 3) ) {
+                        const Vec3 d = (s.projectionMode == 4) || !stp.orthographic ? V * -1. : stp.forward;
+                        float bc[4];
+                        double bp[eScanlinePassCount][3];
+                        shader.trace(stp, P, d, std::sqrt( dot(P - camPos, P - camPos) ), x, y, si, nS, 0, 0., bc, bp);
+                        const float under = 1.f - c[3];
+                        for (int ch = 0; ch < 4; ++ch) {
+                            c[ch] += bc[ch] * under;
+                        }
+                        for (int q = 0; q < eScanlinePassCount; ++q) {
+                            for (int ch = 0; ch < 3; ++ch) {
+                                pv[q][ch] += bp[q][ch] * under;
+                            }
+                        }
                     }
                     float* o = &sampleCol[k * C];
                     for (int ch = 0; ch < 4; ++ch) {
@@ -1745,7 +2374,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     for (int q = 0; q < eScanlinePassCount; ++q) {
                         if (passSlot[q] >= 0) {
                             float* pd = o + 4 + 3 * passSlot[q];
-                            pd[0] = (float)pv[q][0] * op; pd[1] = (float)pv[q][1] * op; pd[2] = (float)pv[q][2] * op;
+                            pd[0] = (float)pv[q][0]; pd[1] = (float)pv[q][1]; pd[2] = (float)pv[q][2];
                         }
                     }
                 }
@@ -1866,7 +2495,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             for (int y = y0; y < y1; ++y) {
                 for (int x = 0; x < W; ++x) {
                     float acc[4 + 3 * eScanlinePassCount] = {};
-                    float accS = 0.f;
+                    float accS = 0.f, accO = 0.f;
                     float ws = 0.f;
                     for (int j = -fri; j <= fri; ++j) {
                         const int yy = y + j;
@@ -1893,6 +2522,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                             if (!shadowSample.empty()) {
                                 accS += (float)w * shadowSample[(size_t)yy * W + xx];
                             }
+                            if ( !aoSample.empty() ) {
+                                accO += (float)w * aoSample[(size_t)yy * W + xx];
+                            }
                             ws += (float)w;
                         }
                     }
@@ -1907,6 +2539,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     if (!shadowAcc.empty()) {
                         shadowAcc[k] += accS;
                     }
+                    if ( !aoAcc.empty() ) {
+                        aoAcc[k] += accO;
+                    }
                     wsum[k] += ws;
                 }
             }
@@ -1920,6 +2555,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
         if (aov.shadow) {
             (*aov.shadow)[k] = w != 0.f ? shadowAcc[k] / w : 0.f;
+        }
+        if (aov.ao) {
+            (*aov.ao)[k] = w != 0.f ? std::max( 0.f, std::min(1.f, 1.f - aoAcc[k] / w) ) : 1.f;
         }
     }
     for (int q = 0; q < eScanlinePassCount; ++q) {

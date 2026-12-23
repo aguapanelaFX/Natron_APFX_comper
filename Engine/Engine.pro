@@ -87,6 +87,7 @@ SOURCES += \
     SolvRotoTrack.cpp \
     Solv3D/SolvScene.cpp \
     Solv3D/SolvScanline.cpp \
+    Solv3D/SolvGpuRaster.cpp \
     Solv3D/SolvAlembic.cpp \
     Solv3D/SolvUsd.cpp \
     Solv3D/SolvTexFile.cpp \
@@ -258,6 +259,8 @@ HEADERS += \
     SolvRotoTrack.h \
     Solv3D/SolvScene.h \
     Solv3D/SolvScanline.h \
+    Solv3D/SolvGpuRaster.h \
+    Solv3D/SolvBvh.h \
     Solv3D/SolvCameraPresets.h \
     Solv3D/SolvLineAlign.h \
     Solv3D/SolvAlembic.h \

@@ -723,6 +723,7 @@ public:
                                                 double* passThroughTime, int* passThroughView, int* passThroughInput) OVERRIDE FINAL;
     static const ImagePlaneDesc& depthPlane();
     static const ImagePlaneDesc& shadowPlane();
+    static const ImagePlaneDesc& aoPlane();
     static const ImagePlaneDesc& positionPlane();
     static const ImagePlaneDesc& normalPlane();
     static const ImagePlaneDesc& uvPlane();
@@ -731,6 +732,9 @@ public:
 
 private:
     KnobChoiceWPtr _samples, _filter, _projMode, _shutterOffset, _depthMode;
+    KnobBoolWPtr _useGpu, _sceneRefl, _aovAO;
+    KnobIntWPtr _reflBounces, _reflSamples, _aoSamples;
+    KnobDoubleWPtr _aoDistance, _dispDetail;
     KnobBoolWPtr _aovDepth, _aovShadow, _aovPosition, _aovNormal, _aovUV, _aovMotion;
     KnobBoolWPtr _aovPass[7]; // base, specular, reflection, coat, emission, albedo, material
     KnobDoubleWPtr _filterWidth, _ambient, _shutter, _shutterCustom;
