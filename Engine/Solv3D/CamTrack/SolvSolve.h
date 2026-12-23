@@ -128,6 +128,20 @@ struct SurveyPoint
 bool solveSurvey(TrackSet& set, int first, int last, const std::vector<SurveyPoint>& survey, const SolveSettings& s,
                  SolveResult* io, const ProgressFn& progress);
 
+// a line drawn on the plate of one frame along an edge whose place in the scene is known
+struct SurveyLine
+{
+    int frame = 0;
+    double u0 = 0, v0 = 0, u1 = 0, v1 = 0;  // plate (y down)
+    bool matched = false;                   // A, B are set
+    double A[3] = { 0, 0, 0 }, B[3] = { 0, 0, 0 };  // two points of the edge, scene, host axes (Y up)
+};
+
+// camera of one frame from its known points and lines (4 together with a known focal, 6 without). The lens is the one of the
+// settings when it is known, else none.
+bool lineUpFrame(TrackSet& set, int frame, const std::vector<SurveyPoint>& survey, const std::vector<SurveyLine>& lines,
+                 const SolveSettings& s, SolveResult* io);
+
 // errors of every track / frame from the current solve
 void computeErrors(TrackSet& set, SolveResult* r);
 

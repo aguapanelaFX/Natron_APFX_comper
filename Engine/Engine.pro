@@ -98,6 +98,7 @@ SOURCES += \
     Solv3D/CamTrack/SolvTrack2D.cpp \
     Solv3D/CamTrack/SolvSolve.cpp \
     Solv3D/CamTrack/SolvBundle.cpp \
+    Solv3D/CamTrack/SolvLineUp.cpp \
     SolvfxPathVars.cpp \
     EffectInstance.cpp \
     EffectInstancePrivate.cpp \

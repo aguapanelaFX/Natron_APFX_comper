@@ -79,6 +79,18 @@ public:
     Solv3D::SurveyGeo::Snap surveySnap() const;
     void placeSelectedTrack(const Solv3D::Vec3& p);                         // it becomes a survey point there
     bool solvedCamera(double time, Solv3D::Mat4* world, Solv3D::Camera* cam) const; // scene setup applied
+    // line drawn on the plate that is selected (1, 2, ...), 0 = none: a click on an edge of the model gives it that edge
+    int surveyLineSelected() const { return _svLineSel; }
+    void matchSelectedLine(const Solv3D::Vec3& a, const Solv3D::Vec3& b);
+    const std::vector<SolvTrack::SurveyLine>& surveyLines() const { return _svLines; }
+    // undo: puts back tracks (by id; without 'track': removed) and the survey
+    struct TrackState
+    {
+        int id;
+        std::shared_ptr<SolvTrack::Track> track;
+    };
+    void restoreTracks(const std::vector<TrackState>& states);
+    void restoreSurvey(const std::string& points, const std::string& lines);
     U64 surveyState() const;                                                // changes with anything above
 
 private:
@@ -132,6 +144,14 @@ private:
     void setSurveyFromFields(bool remove);
     void showSurveyOf(int track);
     void projectOntoModel(bool all);
+    void loadSurveyLines();
+    void saveSurveyLines();
+    void deleteSurveyLines(bool all);
+    void importSurvey();
+    void exportSurvey();
+    void pushTracksUndo(const std::vector<TrackState>& before, const std::string& what);
+    std::vector<TrackState> trackStates(const std::set<int>& ids) const;   // _setLock taken by the caller
+    void selectInBox(bool add);
     void liveLineUp();
     bool cameraFrame(int* frame) const;     // frame of the solve to use there (a single camera serves every frame)
     void drawModel(int frame);
@@ -168,6 +188,14 @@ private:
     int _dragTrack;         // user track being moved
     bool _ctrl, _alt;
     bool _saving;           // saveData() is writing the data knob
+    // box selection (canonical coordinates)
+    bool _box = false;
+    double _boxX0 = 0, _boxY0 = 0, _boxX1 = 0, _boxY1 = 0;
+    std::vector<TrackState> _dragBefore;    // the track before a drag, or none for a new one
+    // survey lines
+    std::vector<SolvTrack::SurveyLine> _svLines;
+    int _svLineSel = 0;
+    bool _svLineDrag = false;
     bool _liveAgain = false;    // something changed while the live line up was running
     // the model
     std::shared_ptr<Solv3D::SurveyGeo> _geo;
@@ -216,7 +244,10 @@ private:
     KnobStringWPtr _svPoints, _svStatus;
     KnobChoiceWPtr _svSnap, _svModel;
     KnobButtonWPtr _btnSvProject, _btnSvProjectAll;
-    KnobBoolWPtr _svLive;
+    KnobBoolWPtr _svLive, _svDrawLines;
+    KnobButtonWPtr _btnSvLineDelete, _btnSvLineClear, _btnSvImport, _btnSvExport;
+    KnobStringWPtr _svLinesData, _svName;
+    KnobOutputFileWPtr _svFile;
     KnobBoolWPtr _svUsed;       // the current solve comes from the survey: refine keeps it there
     KnobPathWPtr _colmapFolder;
     KnobStringWPtr _colmapNames;

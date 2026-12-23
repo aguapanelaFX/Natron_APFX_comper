@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -36,7 +37,9 @@
 #include "Engine/Project.h"
 #include "Engine/RenderScale.h"
 #include "Engine/TimeLine.h"
+#include "Engine/UndoCommand.h"
 #include "Engine/Solv3D/Solv3DKnobHelpers.h"
+#include "Global/StrUtils.h"
 
 #include <Eigen/Dense>
 
@@ -197,6 +200,7 @@ Solv3DCameraTracker::getPluginDescription() const
            "2. User tracks (optional): Ctrl+Alt+click on the plate adds one; track it forward / backward. Click selects a track, "
            "Delete removes it. "
            "3. Solve, refine with the error tools, re-solve and create the camera / scene. "
+           "Drag beside the tracks to select with a rectangle, Shift adds. "
            "Survey tab (optional): tracks placed on a model (geo input) or at measured positions; line up of a single frame. "
            "Works without camera information or survey: focal length and lens are estimated. "
            "The plate passes through unchanged.";
@@ -484,6 +488,43 @@ Solv3DCameraTracker::initializeKnobs()
             _svModel.lock()->setEvaluateOnChange(false);
             _svModel.lock()->setAnimationEnabled(false);
         }
+        _svDrawLines = makeBool(this, vp, "survey_draw_lines", "draw lines", false, "On: drag on the plate draws a line along an edge you see. Then "
+                                "click that edge on the model in the 3D view. A click on a line selects it again. Lines and points "
+                                "together line up the frame.", false);
+        _svDrawLines.lock()->setEvaluateOnChange(false);
+        _btnSvLineDelete = makeButton(this, vp, "survey_line_delete", "delete line", "Deletes the selected line.", false);
+        _btnSvLineClear = makeButton(this, vp, "survey_line_clear", "clear lines", "Deletes the lines of this frame.");
+        {
+            KnobStringPtr ld = AppManager::createKnob<KnobString>( this, std::string("survey lines") );
+            ld->setName("survey_lines");
+            ld->setSecretByDefault(true);
+            ld->setEvaluateOnChange(false);
+            ld->setAnimationEnabled(false);
+            vp->addKnob(ld);
+            _svLinesData = ld;
+        }
+        makeDivider(this, vp, "survey_file_divider");
+        {
+            KnobStringPtr nm = AppManager::createKnob<KnobString>( this, std::string("track name") );
+            nm->setName("survey_track_name");
+            nm->setEvaluateOnChange(false);
+            nm->setAnimationEnabled(false);
+            nm->setIsPersistent(false);
+            nm->setHintToolTip( std::string("Name of the selected track. A survey file finds its tracks by name or number.") );
+            vp->addKnob(nm);
+            _svName = nm;
+            KnobOutputFilePtr sf = AppManager::createKnob<KnobOutputFile>( this, std::string("survey file") );
+            sf->setName("survey_file");
+            sf->turnOffSequences();
+            sf->setEvaluateOnChange(false);
+            sf->setAnimationEnabled(false);
+            sf->setHintToolTip( std::string("Text file, one point per line: name or number of the track, x, y, z, tolerance (optional). "
+                                            "Spaces, tabs, commas or semicolons between the values, # starts a comment.") );
+            vp->addKnob(sf);
+            _svFile = sf;
+        }
+        _btnSvImport = makeButton(this, vp, "survey_import", "import", "Reads the file: the tracks with these names become survey points.", false);
+        _btnSvExport = makeButton(this, vp, "survey_export", "export", "Writes the survey points and the solved tracks (scene setup applied).");
         makeDivider(this, vp, "survey_solve_divider");
         _btnSvSolve = makeButton(this, vp, "survey_solve", "solve with survey", "Solves the shot in the space of the survey: position, "
                                  "orientation and scale come from the known points. An existing solve is used as the start. "
@@ -630,6 +671,7 @@ Solv3DCameraTracker::onKnobsLoaded()
     loadData();
     loadSolve();
     loadLensLines();
+    loadSurveyLines();
 }
 
 void
@@ -814,7 +856,7 @@ Solv3DCameraTracker::startJob(JobKind kind)
             std::lock_guard<std::mutex> g(_setLock);
             work = _set;
         }
-        if ( work.tracks.empty() ) {
+        if ( work.tracks.empty() && !( (kind == eJobLineUp) && !_svLines.empty() ) ) {
             setStatus("no tracks: press track first");
 
             return;
@@ -841,7 +883,18 @@ Solv3DCameraTracker::startJob(JobKind kind)
             first = last = (int)std::floor(getApp()->getTimeLine()->currentFrame() + 0.5);
         }
         // a solve that sits on the survey stays on it
-        const bool onSurvey = (kind == eJobSurvey) || (kind == eJobLineUp) ||
+        // lines count for the line up of one frame, also when it is refined
+        std::vector<SolvTrack::SurveyLine> lines;
+        int lineFrame = first;
+        if ( (kind == eJobLineUp) || ( (kind == eJobRefine) && _svUsed.lock()->getValue() && (cur.cams.size() == 1) ) ) {
+            lineFrame = kind == eJobLineUp ? first : cur.cams.begin()->first;
+            for (const SolvTrack::SurveyLine& l : _svLines) {
+                if (l.matched && l.frame == lineFrame) {
+                    lines = _svLines;
+                }
+            }
+        }
+        const bool onSurvey = !lines.empty() || (kind == eJobSurvey) || (kind == eJobLineUp) ||
                               ( (kind == eJobRefine) && _svUsed.lock()->getValue() && (survey.size() >= 3) );
         if ( (kind == eJobRefine) && onSurvey && !cur.cams.empty() ) {
             first = cur.cams.begin()->first;
@@ -851,7 +904,7 @@ Solv3DCameraTracker::startJob(JobKind kind)
         _running = true;
         setStatus(kind == eJobRefine ? "refining..." : "solving...");
         Solv3DCameraTracker* me = this;
-        _worker = std::thread([me, kind, work, cur, ss, first, last, survey, onSurvey]() mutable {
+        _worker = std::thread([me, kind, work, cur, ss, first, last, survey, onSurvey, lines, lineFrame]() mutable {
             int lastReported = -1;
             SolvTrack::ProgressFn progress = [&](double p, const std::string& what) -> bool {
                 const int pct = (int)std::floor(p * 100.);
@@ -864,7 +917,8 @@ Solv3DCameraTracker::startJob(JobKind kind)
                 return !me->_abort;
             };
             SolvTrack::SolveResult r = kind == eJobLineUp ? SolvTrack::SolveResult() : cur;
-            const bool ok = onSurvey ? SolvTrack::solveSurvey(work, first, last, survey, ss, &r, progress)
+            const bool ok = !lines.empty() ? SolvTrack::lineUpFrame(work, lineFrame, survey, lines, ss, &r)
+                            : onSurvey ? SolvTrack::solveSurvey(work, first, last, survey, ss, &r, progress)
                                      : ( (kind == eJobSolve) ? SolvTrack::solveCamera(work, first, last, ss, &r, progress)
                                                              : SolvTrack::refineSolve(work, ss, &r, progress) );
             const QString msg = QString::fromUtf8( r.message.c_str() );
@@ -1122,14 +1176,24 @@ Solv3DCameraTracker::onJobDone(TrackSet result, QString message)
 void
 Solv3DCameraTracker::clearTracks()
 {
+    std::vector<TrackState> before;
     {
         std::lock_guard<std::mutex> g(_setLock);
+        std::set<int> ids;
+        for (const Track& t : _set.tracks) {
+            if (t.type == SolvTrack::eTrackAuto) {
+                ids.insert(t.id);
+            }
+        }
+        before = trackStates(ids);
         _set.tracks.erase(std::remove_if(_set.tracks.begin(), _set.tracks.end(), [](const Track& t) {
             return t.type == SolvTrack::eTrackAuto;
         }), _set.tracks.end());
     }
     _selTrack = 0;
+    _selSet.clear();
     saveData();
+    pushTracksUndo(before, "clear tracks");
     setStatus("automatic tracks cleared");
     redrawOverlayInteract();
 }
@@ -1140,9 +1204,13 @@ Solv3DCameraTracker::deleteSelected()
     if ( !_selTrack && _selSet.empty() ) {
         return;
     }
+    std::vector<TrackState> before;
     {
         std::lock_guard<std::mutex> g(_setLock);
-        _selSet.insert(_selTrack);
+        if (_selTrack) {
+            _selSet.insert(_selTrack);
+        }
+        before = trackStates(_selSet);
         _set.tracks.erase(std::remove_if(_set.tracks.begin(), _set.tracks.end(), [this](const Track& t) {
             return _selSet.count(t.id) != 0;
         }), _set.tracks.end());
@@ -1150,6 +1218,7 @@ Solv3DCameraTracker::deleteSelected()
     _selTrack = 0;
     _selSet.clear();
     saveData();
+    pushTracksUndo(before, "delete tracks");
     redrawOverlayInteract();
 }
 
@@ -1175,7 +1244,13 @@ Solv3DCameraTracker::addUserTrack(double canonX, double canonY, int frame)
     m.key = true;
     t.markers[frame] = m;
     _selTrack = t.id;
+    _selSet.clear();
+    _selSet.insert(t.id);
     _dragTrack = t.id;
+    TrackState none;
+    none.id = t.id;
+    _dragBefore.assign(1, none);    // undo removes it
+    _svLineSel = 0;                 // the next click in the 3D view is for this track
 }
 
 // ---------------------------------------------------------------------------- solve
@@ -1376,21 +1451,22 @@ Solv3DCameraTracker::deleteRejected(bool unsolvedOnly)
     }
     const double maxErr = _maxTrackError.lock()->getValue();
     const int minLen = _refineMinLength.lock()->getValue();
+    std::vector<TrackState> before;
     int n = 0;
     {
         std::lock_guard<std::mutex> g(_setLock);
-        const size_t before = _set.tracks.size();
-        _set.tracks.erase(std::remove_if(_set.tracks.begin(), _set.tracks.end(), [&](const Track& t) {
-            if (t.type != SolvTrack::eTrackAuto) {
-                return false;   // user tracks are never deleted automatically
+        std::set<int> ids;
+        for (const Track& t : _set.tracks) {
+            // user tracks are never deleted automatically
+            if ( (t.type == SolvTrack::eTrackAuto) &&
+                 ( !t.solved || ( !unsolvedOnly && ( (t.rmsError > maxErr) || (t.length() < minLen) ) ) ) ) {
+                ids.insert(t.id);
             }
-            if (!t.solved) {
-                return true;
-            }
-
-            return !unsolvedOnly && ( (t.rmsError > maxErr) || (t.length() < minLen) );
-        }), _set.tracks.end());
-        n = (int)(before - _set.tracks.size());
+        }
+        before = trackStates(ids);
+        n = (int)ids.size();
+        _set.tracks.erase( std::remove_if( _set.tracks.begin(), _set.tracks.end(), [&ids](const Track& t) { return ids.count(t.id) != 0; } ),
+                           _set.tracks.end() );
         SolvTrack::computeErrors(_set, &_solve);
     }
     _selTrack = 0;
@@ -1398,6 +1474,7 @@ Solv3DCameraTracker::deleteRejected(bool unsolvedOnly)
     saveData();
     saveSolve();
     writeOutputs();
+    pushTracksUndo(before, "delete tracks");
     std::stringstream ss;
     ss << "deleted " << n << " tracks: press refine to update the solve";
     setStatus( ss.str() );
@@ -1601,6 +1678,80 @@ Solv3DCameraTracker::selectedSolved(std::vector<Solv3D::Vec3>* rawPts)
 
 // ---------------------------------------------------------------------------- survey
 
+namespace {
+
+Solv3DCameraTracker*
+trackerOf(const NodeWPtr& node)
+{
+    NodePtr n = node.lock();
+
+    return n ? dynamic_cast<Solv3DCameraTracker*>( n->getEffectInstance().get() ) : 0;
+}
+
+// both are pushed when the change is done already: the first redo does nothing
+class TracksUndo
+    : public UndoCommand
+{
+public:
+    typedef std::vector<Solv3DCameraTracker::TrackState> States;
+
+    TracksUndo(const NodePtr& node, const States& before, const States& after, const std::string& what)
+        : UndoCommand(what), _node(node), _before(before), _after(after), _first(true) {}
+
+    virtual void redo() OVERRIDE FINAL
+    {
+        if (_first) {
+            _first = false;
+        } else if ( Solv3DCameraTracker* t = trackerOf(_node) ) {
+            t->restoreTracks(_after);
+        }
+    }
+
+    virtual void undo() OVERRIDE FINAL
+    {
+        if ( Solv3DCameraTracker* t = trackerOf(_node) ) {
+            t->restoreTracks(_before);
+        }
+    }
+
+private:
+    NodeWPtr _node;
+    States _before, _after;
+    bool _first;
+};
+
+class SurveyUndo
+    : public UndoCommand
+{
+public:
+    SurveyUndo(const NodePtr& node, const std::string& points0, const std::string& lines0, const std::string& points1,
+               const std::string& lines1, const std::string& what)
+        : UndoCommand(what), _node(node), _points0(points0), _lines0(lines0), _points1(points1), _lines1(lines1), _first(true) {}
+
+    virtual void redo() OVERRIDE FINAL
+    {
+        if (_first) {
+            _first = false;
+        } else if ( Solv3DCameraTracker* t = trackerOf(_node) ) {
+            t->restoreSurvey(_points1, _lines1);
+        }
+    }
+
+    virtual void undo() OVERRIDE FINAL
+    {
+        if ( Solv3DCameraTracker* t = trackerOf(_node) ) {
+            t->restoreSurvey(_points0, _lines0);
+        }
+    }
+
+private:
+    NodeWPtr _node;
+    std::string _points0, _lines0, _points1, _lines1;
+    bool _first;
+};
+
+} // namespace
+
 std::vector<SolvTrack::SurveyPoint>
 Solv3DCameraTracker::surveyPoints() const
 {
@@ -1645,8 +1796,332 @@ Solv3DCameraTracker::writeSurveyPoints(const std::vector<SolvTrack::SurveyPoint>
         }
         o << "\n";
     }
-    _svPoints.lock()->setValue( o.str() );
+    const std::string before = _svPoints.lock()->getValue(), after = o.str();
+    if (before == after) {
+        return;
+    }
+    _svPoints.lock()->setValue(after);
+    const std::string lines = _svLinesData.lock()->getValue();
+    pushUndoCommand( new SurveyUndo(getNode(), before, lines, after, lines, "survey points") );
     redrawOverlayInteract();
+}
+
+// ---------------------------------------------------------------------------- undo of track edits
+
+std::vector<Solv3DCameraTracker::TrackState>
+Solv3DCameraTracker::trackStates(const std::set<int>& ids) const
+{
+    std::vector<TrackState> r;
+    for (int id : ids) {
+        TrackState s;
+        s.id = id;
+        for (const Track& t : _set.tracks) {
+            if (t.id == id) {
+                s.track = std::make_shared<Track>(t);
+                break;
+            }
+        }
+        r.push_back(s);
+    }
+
+    return r;
+}
+
+// the tracks have changed already: remembers how they were and how they are now
+void
+Solv3DCameraTracker::pushTracksUndo(const std::vector<TrackState>& before, const std::string& what)
+{
+    if ( before.empty() ) {
+        return;
+    }
+    std::set<int> ids;
+    for (const TrackState& s : before) {
+        ids.insert(s.id);
+    }
+    std::vector<TrackState> after;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        after = trackStates(ids);
+    }
+    pushUndoCommand( new TracksUndo(getNode(), before, after, what) );
+}
+
+void
+Solv3DCameraTracker::restoreTracks(const std::vector<TrackState>& states)
+{
+    if (_running) {
+        return; // the job works on its own copy and writes all the tracks at the end
+    }
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        std::set<int> ids;
+        for (const TrackState& s : states) {
+            ids.insert(s.id);
+        }
+        _set.tracks.erase( std::remove_if( _set.tracks.begin(), _set.tracks.end(), [&ids](const Track& t) { return ids.count(t.id) != 0; } ),
+                           _set.tracks.end() );
+        for (const TrackState& s : states) {
+            if (s.track) {
+                _set.tracks.push_back(*s.track);
+                _set.nextId = std::max(_set.nextId, s.id + 1);
+            }
+        }
+        std::sort( _set.tracks.begin(), _set.tracks.end(), [](const Track& a, const Track& b) { return a.id < b.id; } );
+        if (_solve.ok) {
+            SolvTrack::computeErrors(_set, &_solve);
+        }
+    }
+    _selTrack = 0;
+    _dragTrack = 0;
+    _selSet.clear();
+    saveData();
+    if (_solve.ok) {
+        saveSolve();
+        writeOutputs();
+    }
+    setStatus("tracks restored");
+    redrawOverlayInteract();
+}
+
+void
+Solv3DCameraTracker::restoreSurvey(const std::string& points, const std::string& lines)
+{
+    _svPoints.lock()->setValue(points);
+    _svLinesData.lock()->setValue(lines);
+    loadSurveyLines();
+    redrawOverlayInteract();
+    liveLineUp();
+}
+
+// ---------------------------------------------------------------------------- survey lines
+
+void
+Solv3DCameraTracker::loadSurveyLines()
+{
+    _svLines.clear();
+    std::istringstream in( _svLinesData.lock()->getValue() );
+    in.imbue( std::locale::classic() );
+    std::string row;
+    while ( std::getline(in, row) ) {
+        std::istringstream l(row);
+        l.imbue( std::locale::classic() );
+        SolvTrack::SurveyLine s;
+        int matched = 0;
+        if (l >> s.frame >> s.u0 >> s.v0 >> s.u1 >> s.v1 >> matched >> s.A[0] >> s.A[1] >> s.A[2] >> s.B[0] >> s.B[1] >> s.B[2]) {
+            s.matched = matched != 0;
+            _svLines.push_back(s);
+        }
+    }
+    if ( _svLineSel > (int)_svLines.size() ) {
+        _svLineSel = 0;
+    }
+}
+
+void
+Solv3DCameraTracker::saveSurveyLines()
+{
+    std::ostringstream o;
+    o.imbue( std::locale::classic() );
+    o.precision(12);
+    for (const SolvTrack::SurveyLine& s : _svLines) {
+        o << s.frame << " " << s.u0 << " " << s.v0 << " " << s.u1 << " " << s.v1 << " " << (s.matched ? 1 : 0);
+        for (int i = 0; i < 3; ++i) {
+            o << " " << s.A[i];
+        }
+        for (int i = 0; i < 3; ++i) {
+            o << " " << s.B[i];
+        }
+        o << "\n";
+    }
+    const std::string before = _svLinesData.lock()->getValue(), after = o.str();
+    if (before == after) {
+        return;
+    }
+    _saving = true;
+    _svLinesData.lock()->setValue(after);
+    _saving = false;
+    const std::string points = _svPoints.lock()->getValue();
+    pushUndoCommand( new SurveyUndo(getNode(), points, before, points, after, "survey lines") );
+}
+
+void
+Solv3DCameraTracker::deleteSurveyLines(bool all)
+{
+    if (all) {
+        const int frame = (int)std::floor(getApp()->getTimeLine()->currentFrame() + 0.5);
+        _svLines.erase( std::remove_if( _svLines.begin(), _svLines.end(), [frame](const SolvTrack::SurveyLine& l) { return l.frame == frame; } ),
+                        _svLines.end() );
+    } else if ( (_svLineSel > 0) && ( _svLineSel <= (int)_svLines.size() ) ) {
+        _svLines.erase(_svLines.begin() + _svLineSel - 1);
+    } else {
+        setStatus("select a line first (draw lines on, click it)");
+
+        return;
+    }
+    _svLineSel = 0;
+    saveSurveyLines();
+    redrawOverlayInteract();
+    liveLineUp();
+}
+
+void
+Solv3DCameraTracker::matchSelectedLine(const Solv3D::Vec3& a, const Solv3D::Vec3& b)
+{
+    if ( (_svLineSel <= 0) || ( _svLineSel > (int)_svLines.size() ) ) {
+        return;
+    }
+    SolvTrack::SurveyLine& l = _svLines[_svLineSel - 1];
+    for (int i = 0; i < 3; ++i) {
+        l.A[i] = a[i];
+        l.B[i] = b[i];
+    }
+    l.matched = true;
+    std::stringstream ss;
+    ss << "line " << _svLineSel << " has its edge";
+    saveSurveyLines();
+    setStatus( ss.str() );
+    redrawOverlayInteract();
+    liveLineUp();
+}
+
+// ---------------------------------------------------------------------------- survey file
+
+void
+Solv3DCameraTracker::importSurvey()
+{
+    std::string file = _svFile.lock()->getValue();
+    getApp()->getProject()->canonicalizePath(file);
+#ifdef __NATRON_WIN32__
+    std::ifstream in( StrUtils::utf8_to_utf16(file).c_str() );
+#else
+    std::ifstream in( file.c_str() );
+#endif
+    if ( file.empty() || !in ) {
+        setStatus("can not read the survey file");
+
+        return;
+    }
+    std::map<std::string, int> names;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        for (const Track& t : _set.tracks) {
+            names[std::to_string(t.id)] = t.id;
+        }
+        for (const Track& t : _set.tracks) {
+            if ( !t.name.empty() ) {
+                names[t.name] = t.id;   // a name counts more than a number
+            }
+        }
+    }
+    std::vector<SolvTrack::SurveyPoint> pts = surveyPoints();
+    int found = 0, unknown = 0;
+    std::string line, firstUnknown;
+    while ( std::getline(in, line) ) {
+        line = line.substr( 0, line.find('#') );
+        for (char& c : line) {
+            if ( (c == ',') || (c == ';') || (c == '\t') || (c == '\r') ) {
+                c = ' ';
+            }
+        }
+        std::istringstream l(line);
+        l.imbue( std::locale::classic() );
+        std::string name;
+        SolvTrack::SurveyPoint p;
+        if ( !(l >> name >> p.X >> p.Y >> p.Z) || !std::isfinite(p.X + p.Y + p.Z) ) {
+            continue;
+        }
+        double tol = 0;
+        if ( (l >> tol) && std::isfinite(tol) ) {
+            p.tolerance = std::max(0., tol);
+        }
+        const std::map<std::string, int>::const_iterator it = names.find(name);
+        if ( it == names.end() ) {
+            ++unknown;
+            if ( firstUnknown.empty() ) {
+                firstUnknown = name;
+            }
+            continue;
+        }
+        p.track = it->second;
+        pts.erase( std::remove_if( pts.begin(), pts.end(), [&p](const SolvTrack::SurveyPoint& q) { return q.track == p.track; } ), pts.end() );
+        pts.push_back(p);
+        ++found;
+    }
+    if (found) {
+        writeSurveyPoints(pts);
+    }
+    std::stringstream ss;
+    ss << found << " survey points read";
+    if (unknown) {
+        ss << ", " << unknown << " names have no track (the first: " << firstUnknown << ")";
+    }
+    setStatus( ss.str() );
+    liveLineUp();
+}
+
+void
+Solv3DCameraTracker::exportSurvey()
+{
+    std::string file = _svFile.lock()->getValue();
+    getApp()->getProject()->canonicalizePath(file);
+    std::ostringstream o;
+    o.imbue( std::locale::classic() );
+    o.precision(10);
+    o << "# track x y z tolerance (scene units, Y up)\n";
+    std::set<int> known;
+    int n = 0;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        std::map<int, std::string> names;
+        for (const Track& t : _set.tracks) {
+            // names with spaces can not be read back: the number then
+            const bool plain = !t.name.empty() && t.name.find_first_of(" \t,;#") == std::string::npos;
+            names[t.id] = plain ? t.name : std::to_string(t.id);
+        }
+        for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
+            if ( names.count(p.track) ) {
+                o << names[p.track] << " " << p.X << " " << p.Y << " " << p.Z << " " << p.tolerance << "\n";
+                known.insert(p.track);
+                ++n;
+            }
+        }
+        Solv3D::Mat4 R;
+        Solv3D::Vec3 T;
+        double sc = 1;
+        sceneTransform(&R, &sc, &T);
+        // solved tracks: their error in pixels at the first camera as tolerance
+        for (const Track& t : _set.tracks) {
+            if ( !_solve.ok || !t.solved || known.count(t.id) || _solve.cams.empty() ) {
+                continue;
+            }
+            double h[3];
+            SolvTrack::hostPoint(t.X, t.Y, t.Z, h);
+            const Solv3D::Vec3 p = R.vector( Solv3D::Vec3(h[0], h[1], h[2]) * sc ) + T;
+            const SolvTrack::SolvedCamera& c = _solve.cams.begin()->second;
+            const double dist = std::sqrt( (t.X - c.C[0]) * (t.X - c.C[0]) + (t.Y - c.C[1]) * (t.Y - c.C[1]) + (t.Z - c.C[2]) * (t.Z - c.C[2]) ) * sc;
+            o << names[t.id] << " " << p.x << " " << p.y << " " << p.z << " " << std::max(0.5, t.rmsError) * dist / std::max(1., c.f) << "\n";
+            ++n;
+        }
+    }
+    if (n == 0) {
+        setStatus("nothing to export: no survey points and no solved tracks");
+
+        return;
+    }
+#ifdef __NATRON_WIN32__
+    std::ofstream out( StrUtils::utf8_to_utf16(file).c_str() );
+#else
+    std::ofstream out( file.c_str() );
+#endif
+    out << o.str();
+    out.close();
+    std::stringstream ss;
+    if ( file.empty() || !out ) {
+        ss << "can not write the survey file";
+    } else {
+        ss << n << " points written";
+    }
+    setStatus( ss.str() );
 }
 
 void
@@ -1767,6 +2242,14 @@ Solv3DCameraTracker::surveyState() const
         mix( (U64)i );
     }
     mix( (U64)_svSnap.lock()->getValue() );
+    mix( (U64)_svLineSel );
+    for (const SolvTrack::SurveyLine& l : _svLines) {
+        mix(l.matched);
+        for (int i = 0; i < 3; ++i) {
+            mixD(l.A[i]);
+            mixD(l.B[i]);
+        }
+    }
     mix( _solve.cams.size() );
     mixD(_solve.rms);
     mixD(_solve.k1);
@@ -2001,10 +2484,13 @@ Solv3DCameraTracker::liveLineUp()
             here += t.enabled && t.at(frame) && known.count(t.id);
         }
     }
+    for (const SolvTrack::SurveyLine& l : _svLines) {
+        here += l.matched && (l.frame == frame);
+    }
     const int need = _focalMode.lock()->getValue() >= 2 ? 4 : 6;    // approximate / known, or unknown focal
     if (here < need) {
         std::stringstream ss;
-        ss << here << " survey points on this frame: " << need - here << " more to line up";
+        ss << here << " survey points and lines on this frame: " << need - here << " more to line up";
         setStatus( ss.str() );
 
         return;
@@ -2490,6 +2976,44 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
         startJob(eJobSurvey);
     } else if ( k == _btnSvLineUp.lock().get() ) {
         startJob(eJobLineUp);
+    } else if ( k == _btnSvLineDelete.lock().get() ) {
+        deleteSurveyLines(false);
+    } else if ( k == _btnSvLineClear.lock().get() ) {
+        deleteSurveyLines(true);
+    } else if ( k == _btnSvImport.lock().get() ) {
+        importSurvey();
+    } else if ( k == _btnSvExport.lock().get() ) {
+        exportSurvey();
+    } else if ( k == _svDrawLines.lock().get() ) {
+        if ( !_svDrawLines.lock()->getValue() ) {
+            _svLineSel = 0;
+        }
+        redrawOverlayInteract();
+    } else if ( k == _svLinesData.lock().get() ) {
+        if (!_saving) {
+            loadSurveyLines();
+            redrawOverlayInteract();
+        }
+    } else if ( k == _svName.lock().get() ) {
+        if ( ( (reason == eValueChangedReasonUserEdited) || (reason == eValueChangedReasonNatronGuiEdited) ) && !_running ) {
+            const int id = surveyTrack();
+            std::vector<TrackState> before;
+            {
+                std::lock_guard<std::mutex> g(_setLock);
+                for (Track& t : _set.tracks) {
+                    if (t.id == id) {
+                        before = trackStates( std::set<int>{ id } );
+                        t.name = _svName.lock()->getValue();
+                    }
+                }
+            }
+            if ( before.empty() ) {
+                setStatus("select one track first");
+            } else {
+                saveData();
+                pushTracksUndo(before, "track name");
+            }
+        }
     } else if ( k == _btnSvProject.lock().get() ) {
         projectOntoModel(false);
     } else if ( k == _btnSvProjectAll.lock().get() ) {
@@ -2614,6 +3138,44 @@ Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*
     std::set<int> known;
     for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
         known.insert(p.track);
+    }
+    if ( !_svLines.empty() || _box ) {
+        GLProtectAttrib sa(GL_ENABLE_BIT | GL_LINE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_LINE_SMOOTH);
+        for (size_t i = 0; i < _svLines.size(); ++i) {
+            // survey lines: yellow selected, green with their edge, red without
+            const SolvTrack::SurveyLine& l = _svLines[i];
+            if (l.frame != frame) {
+                continue;
+            }
+            if ( (int)i + 1 == _svLineSel ) {
+                glColor4f(1.f, 0.82f, 0.34f, 1.f);
+            } else if (l.matched) {
+                glColor4f(0.35f, 0.9f, 0.45f, 0.95f);
+            } else {
+                glColor4f(0.95f, 0.35f, 0.3f, 0.95f);
+            }
+            glLineWidth(2.f);
+            double x0, y0, x1, y1;
+            toCanon(l.u0, l.v0, &x0, &y0);
+            toCanon(l.u1, l.v1, &x1, &y1);
+            glBegin(GL_LINES);
+            glVertex2d(x0, y0);
+            glVertex2d(x1, y1);
+            glEnd();
+        }
+        if (_box) {
+            glLineWidth(1.f);
+            glColor4f(1.f, 0.82f, 0.34f, 0.9f);
+            glBegin(GL_LINE_LOOP);
+            glVertex2d(_boxX0, _boxY0);
+            glVertex2d(_boxX1, _boxY0);
+            glVertex2d(_boxX1, _boxY1);
+            glVertex2d(_boxX0, _boxY1);
+            glEnd();
+        }
     }
     std::lock_guard<std::mutex> g(_setLock);
     if ( _set.tracks.empty() ) {
@@ -2768,6 +3330,53 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
 
         return true;
     }
+    if ( _svDrawLines.lock()->getValue() && !_ctrl && !_alt ) {
+        // a click on a line selects it, a drag draws a new one
+        double x, y;
+        fromCanon(pos.x(), pos.y(), &x, &y);
+        int hit = 0;
+        double nearest = 8. * psx;
+        for (size_t i = 0; i < _svLines.size(); ++i) {
+            const SolvTrack::SurveyLine& l = _svLines[i];
+            if (l.frame != frame) {
+                continue;
+            }
+            const double ex = l.u1 - l.u0, ey = l.v1 - l.v0, n = ex * ex + ey * ey;
+            const double u = n > 0 ? std::max( 0., std::min( 1., ( (x - l.u0) * ex + (y - l.v0) * ey ) / n ) ) : 0.;
+            const double d = std::hypot(l.u0 + u * ex - x, l.v0 + u * ey - y);
+            if (d < nearest) {
+                nearest = d;
+                hit = (int)i + 1;
+            }
+        }
+        if (!hit) {
+            RectD rod;
+            plateRect(&rod);
+            const RectI roi = rod.toPixelEnclosing(0, 1.);
+            std::lock_guard<std::mutex> g(_setLock);
+            if (_set.width == 0) {
+                _set.width = roi.width();
+                _set.height = roi.height();
+                _set.originX = roi.x1;
+                _set.originY = roi.y2;
+                fromCanon(pos.x(), pos.y(), &x, &y);
+            }
+            SolvTrack::SurveyLine l;
+            l.frame = frame;
+            l.u0 = l.u1 = x;
+            l.v0 = l.v1 = y;
+            _svLines.push_back(l);
+            hit = (int)_svLines.size();
+            _svLineDrag = true;
+        }
+        _svLineSel = hit;
+        std::stringstream ss;
+        ss << "line " << hit << ( _svLines[hit - 1].matched ? " (has its edge)" : ": click its edge on the model in the 3D view" );
+        setStatus( ss.str() );
+        redrawOverlayInteract();
+
+        return true;
+    }
     const double tol = 8. * psx;
     int best = 0;
     bool bestUser = false;
@@ -2824,6 +3433,21 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
             }
         }
         showSurveyOf(best);
+        {
+            std::string name;
+            {
+                std::lock_guard<std::mutex> g(_setLock);
+                for (const Track& t : _set.tracks) {
+                    if (t.id == best) {
+                        name = t.name;
+                    }
+                }
+                if (_dragTrack) {
+                    _dragBefore = trackStates( std::set<int>{ best } );
+                }
+            }
+            _svName.lock()->setValue(name);
+        }
         redrawOverlayInteract();
 
         return true;
@@ -2834,20 +3458,80 @@ Solv3DCameraTracker::onOverlayPenDown(double time, const RenderScale &, ViewIdx,
 
         return true;
     }
-    if ( (_selTrack || !_selSet.empty()) && !_shift ) {
-        _selTrack = 0;
-        _selSet.clear();
-        redrawOverlayInteract();
+    if ( !_ctrl && !_alt && (_display.lock()->getValue() != 0) ) {
+        bool any;
+        {
+            std::lock_guard<std::mutex> g(_setLock);
+            any = !_set.tracks.empty();
+        }
+        if (any) {
+            // beside the tracks: a rectangle selects (Shift adds), a click alone selects nothing
+            _box = true;
+            _boxX0 = _boxX1 = pos.x();
+            _boxY0 = _boxY1 = pos.y();
+            if (!_shift) {
+                _selTrack = 0;
+                _selSet.clear();
+            }
+            redrawOverlayInteract();
 
-        return true;
+            return true;
+        }
     }
 
     return false;
 }
 
+void
+Solv3DCameraTracker::selectInBox(bool add)
+{
+    const int frame = (int)std::floor(getApp()->getTimeLine()->currentFrame() + 0.5);
+    const double x1 = std::min(_boxX0, _boxX1), x2 = std::max(_boxX0, _boxX1), y1 = std::min(_boxY0, _boxY1), y2 = std::max(_boxY0, _boxY1);
+    if (!add) {
+        _selSet.clear();
+        _selTrack = 0;
+    }
+    int n = 0, last = 0;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        for (const Track& t : _set.tracks) {
+            const Marker* m = t.at(frame);
+            if (!t.enabled || !m) {
+                continue;
+            }
+            double x, y;
+            toCanon(m->x, m->y, &x, &y);
+            if ( (x >= x1) && (x <= x2) && (y >= y1) && (y <= y2) ) {
+                _selSet.insert(t.id);
+                last = t.id;
+                ++n;
+            }
+        }
+    }
+    if (n) {
+        _selTrack = last;
+        std::stringstream ss;
+        ss << _selSet.size() << " tracks selected";
+        setStatus( ss.str() );
+    }
+}
+
 bool
 Solv3DCameraTracker::onOverlayPenMotion(double time, const RenderScale &, ViewIdx, const QPointF &, const QPointF & pos, double, double)
 {
+    if (_box) {
+        _boxX1 = pos.x();
+        _boxY1 = pos.y();
+        redrawOverlayInteract();
+
+        return true;
+    }
+    if ( _svLineDrag && !_svLines.empty() ) {
+        fromCanon(pos.x(), pos.y(), &_svLines.back().u1, &_svLines.back().v1);
+        redrawOverlayInteract();
+
+        return true;
+    }
     if (!_dragTrack) {
         return false;
     }
@@ -2871,12 +3555,54 @@ Solv3DCameraTracker::onOverlayPenMotion(double time, const RenderScale &, ViewId
 bool
 Solv3DCameraTracker::onOverlayPenUp(double, const RenderScale &, ViewIdx, const QPointF &, const QPointF &, double, double)
 {
+    if (_box) {
+        _box = false;
+        if ( (_boxX0 != _boxX1) || (_boxY0 != _boxY1) ) {
+            selectInBox(_shift);
+        }
+        redrawOverlayInteract();
+
+        return true;
+    }
+    if (_svLineDrag) {
+        _svLineDrag = false;
+        if ( !_svLines.empty() && ( std::hypot( _svLines.back().u1 - _svLines.back().u0, _svLines.back().v1 - _svLines.back().v0 ) < 4 ) ) {
+            _svLines.pop_back();    // a click, not a line
+            _svLineSel = 0;
+        }
+        saveSurveyLines();
+        redrawOverlayInteract();
+
+        return true;
+    }
     if (!_dragTrack) {
         return false;
     }
     const int moved = _dragTrack;
     _dragTrack = 0;
+    // a click that only selected the track changes nothing
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        for (const Track& t : _set.tracks) {
+            if ( (t.id == moved) && (_dragBefore.size() == 1) ) {
+                const std::shared_ptr<Track>& b = _dragBefore[0].track;
+                changed = !b || ( b->markers.size() != t.markers.size() );
+                for (std::map<int, Marker>::const_iterator i = t.markers.begin(); !changed && (i != t.markers.end()); ++i) {
+                    const Marker* q = b->at(i->first);
+                    changed = !q || (q->x != i->second.x) || (q->y != i->second.y);
+                }
+            }
+        }
+    }
+    if (!changed) {
+        _dragBefore.clear();
+
+        return true;
+    }
     saveData();
+    pushTracksUndo( _dragBefore, _dragBefore[0].track ? "move track" : "add track" );
+    _dragBefore.clear();
     for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
         if (p.track == moved) {
             liveLineUp();

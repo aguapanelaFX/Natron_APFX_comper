@@ -106,6 +106,10 @@ public:
     struct SurveyMark { int track; Solv3D::Vec3 pos; bool selected; };
     void setSurvey(const std::shared_ptr<Solv3D::SurveyGeo>& geo, const std::vector<SurveyMark>& marks, int track,
                    Solv3D::SurveyGeo::Snap snap);
+    // lines of the tracker with their edge, and the one that waits for a click on its edge (0 = none)
+    struct SurveyEdge { int line; Solv3D::Vec3 a, b; };
+    void setSurveyLines(const std::vector<SurveyEdge>& edges, int line);
+    std::function<void(const Solv3D::Vec3& a, const Solv3D::Vec3& b)> onSurveyEdge;
     std::function<void(const Solv3D::Vec3& p)> onSurveyPlace;
 
 protected:
@@ -207,7 +211,9 @@ private:
     int faceUnder(const QPoint& p, std::string* path) const;
     void pickComponents(const QRect& r, bool click, bool add, bool remove);
     void drawComponents(const Solv3D::Mat4& V);
-    bool surveySnap(const QPoint& p, Solv3D::Vec3* out);
+    bool surveySnap(const QPoint& p, Solv3D::SurveyGeo::Hit* out);
+    std::vector<SurveyEdge> _svEdges;
+    int _svLine = 0;
     void drawSurvey(QPainter& p);
     std::shared_ptr<Solv3D::SurveyGeo> _svGeo;
     std::vector<SurveyMark> _svMarks;
@@ -218,7 +224,7 @@ private:
     QSize _svViewSize;
     std::shared_ptr<Solv3D::SurveyGeo> _svViewGeo;
     bool _svHot = false;                // there is something to snap to under the mouse
-    Solv3D::Vec3 _svHotPos;
+    Solv3D::SurveyGeo::Hit _svHotHit;
     int _component = 0;
     std::vector<EditMesh> _editMeshes;
     std::shared_ptr<Solv3D::Bvh> _editBvh;      // all the edited meshes, world space

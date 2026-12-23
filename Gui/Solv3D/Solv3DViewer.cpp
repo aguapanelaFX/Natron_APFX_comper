@@ -1916,11 +1916,11 @@ Solv3DGLWidget::mouseMoveEvent(QMouseEvent* e)
 
         return;
     }
-    if ( !_dragMode && _svGeo && _svTrack && (_component == eCompObject) ) {
+    if ( !_dragMode && _svGeo && (_svTrack || _svLine) && (_component == eCompObject) ) {
         const bool was = _svHot;
-        const Vec3 at = _svHotPos;
-        _svHot = surveySnap( e->pos(), &_svHotPos );
-        const Vec3 d2 = at - _svHotPos;
+        const Vec3 at = _svHotHit.pos;
+        _svHot = surveySnap( e->pos(), &_svHotHit );
+        const Vec3 d2 = at - _svHotHit.pos;
         if ( (was != _svHot) || ( _svHot && (dot(d2, d2) > 0) ) ) {
             update();
         }
@@ -1988,11 +1988,16 @@ Solv3DGLWidget::mouseReleaseEvent(QMouseEvent* e)
 
         return;
     }
-    if ( !_dragMode && !_moved && (e->button() == Qt::LeftButton) && _svGeo && _svTrack && (_component == eCompObject) ) {
-        // a click on the model places the track; beside it nothing happens (the tracker stays selected)
-        Vec3 p;
-        if ( surveySnap(e->pos(), &p) && onSurveyPlace ) {
-            onSurveyPlace(p);
+    if ( !_dragMode && !_moved && (e->button() == Qt::LeftButton) && _svGeo && (_svTrack || _svLine) && (_component == eCompObject) ) {
+        // a click on the model places the track or gives the line its edge; beside it nothing happens (the tracker
+        // stays selected)
+        SurveyGeo::Hit hit;
+        if ( surveySnap(e->pos(), &hit) ) {
+            if (_svLine && onSurveyEdge) {
+                onSurveyEdge(hit.a, hit.b);
+            } else if (!_svLine && onSurveyPlace) {
+                onSurveyPlace(hit.pos);
+            }
         }
 
         return;
@@ -2255,9 +2260,21 @@ Solv3DGLWidget::setSurvey(const std::shared_ptr<SurveyGeo>& geo,
     update();
 }
 
+void
+Solv3DGLWidget::setSurveyLines(const std::vector<SurveyEdge>& edges,
+                               int line)
+{
+    _svEdges = edges;
+    if (line != _svLine) {
+        _svHot = false;
+    }
+    _svLine = line;
+    update();
+}
+
 bool
 Solv3DGLWidget::surveySnap(const QPoint& pt,
-                           Vec3* out)
+                           SurveyGeo::Hit* out)
 {
     if ( !_svGeo || _svGeo->points().empty() ) {
         return false;
@@ -2292,13 +2309,8 @@ Solv3DGLWidget::surveySnap(const QPoint& pt,
     }
     Vec3 o, d;
     mouseRay(pt, &o, &d);
-    SurveyGeo::Hit hit;
-    if ( !_svGeo->snap(_svSnap, _svView, o, d, pt.x(), pt.y(), 14., &hit) ) {
-        return false;
-    }
-    *out = hit.pos;
 
-    return true;
+    return _svGeo->snap(_svLine ? SurveyGeo::eSnapEdge : _svSnap, _svView, o, d, pt.x(), pt.y(), 14., out);
 }
 
 void
@@ -2330,15 +2342,30 @@ Solv3DGLWidget::drawSurvey(QPainter& p)
             p.drawText( QPointF(x + 8., y - 4.), QString::number(m.track) );
         }
     }
+    const auto edge = [&](const Vec3& a, const Vec3& b, const QColor& col, const QString& name) {
+        double ax, ay, bx, by;
+        if ( screenPoint(a, &ax, &ay) && screenPoint(b, &bx, &by) ) {
+            p.setPen( QPen(col, 3.) );
+            p.drawLine( QPointF(ax, ay), QPointF(bx, by) );
+            p.drawText( QPointF( (ax + bx) / 2. + 6., (ay + by) / 2. - 4. ), name );
+        }
+    };
+    for (const SurveyEdge& e : _svEdges) {
+        edge( e.a, e.b, e.line == _svLine ? yellow : QColor(0x59, 0xe6, 0x73), tr("line %1").arg(e.line) );
+    }
     double hx, hy;
-    if ( _svHot && _svTrack && (_dragMode == 0) && screenPoint(_svHotPos, &hx, &hy) ) {
-        p.setPen( QPen(yellow, 1.5) );
-        p.setBrush(yellow);
-        diamond(hx, hy, 4.);
+    if ( _svHot && (_dragMode == 0) ) {
+        if (_svLine) {
+            edge( _svHotHit.a, _svHotHit.b, yellow, QString() );
+        } else if ( _svTrack && screenPoint(_svHotHit.pos, &hx, &hy) ) {
+            p.setPen( QPen(yellow, 1.5) );
+            p.setBrush(yellow);
+            diamond(hx, hy, 4.);
+        }
     }
     static const char* what[4] = { "a vertex", "an edge", "a face", "the centre of a face" };
     p.setPen( QColor(200, 200, 200, 200) );
-    p.drawText( QPointF( 8., height() - 24. ), _svTrack ? tr("track %1: click %2 to place it").arg(_svTrack).arg( QString::fromUtf8(what[_svSnap]) )
+    p.drawText( QPointF( 8., height() - 24. ), _svLine ? tr("line %1: click its edge").arg(_svLine) : _svTrack ? tr("track %1: click %2 to place it").arg(_svTrack).arg( QString::fromUtf8(what[_svSnap]) )
                                                         : tr("survey: select one track on the plate, then click the model") );
 }
 
@@ -2895,6 +2922,15 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
             refresh();
         }
     };
+    _gl->onSurveyEdge = [this](const Vec3& a, const Vec3& b) {
+        EffectInstancePtr e = editGeoOf(_surveyNode);
+        Solv3DCameraTracker* tk = dynamic_cast<Solv3DCameraTracker*>( e.get() );
+        if (tk) {
+            tk->matchSelectedLine(a, b);
+            _lastSig = 0;
+            refresh();
+        }
+    };
     _gl->onManipBegin = [this](Solv3DGLWidget::Xform* x) -> bool {
         if (_component != Solv3DGLWidget::eCompObject) {
             // geometry: a transform around the middle of the picked points
@@ -3198,6 +3234,18 @@ Solv3DView::refresh()
             }
         }
         _gl->setSurvey(surveyGeo, marks, surveyGeo ? tracker->surveyTrack() : 0, surveyGeo ? tracker->surveySnap() : SurveyGeo::eSnapVertex);
+        std::vector<Solv3DGLWidget::SurveyEdge> edges;
+        if (surveyGeo) {
+            const std::vector<SolvTrack::SurveyLine>& lines = tracker->surveyLines();
+            for (size_t i = 0; i < lines.size(); ++i) {
+                if ( lines[i].matched && ( lines[i].frame == (int)std::floor(t + 0.5) ) ) {
+                    const SolvTrack::SurveyLine& l = lines[i];
+                    Solv3DGLWidget::SurveyEdge e = { (int)i + 1, Vec3(l.A[0], l.A[1], l.A[2]), Vec3(l.B[0], l.B[1], l.B[2]) };
+                    edges.push_back(e);
+                }
+            }
+        }
+        _gl->setSurveyLines(edges, surveyGeo ? tracker->surveyLineSelected() : 0);
     }
     std::set<std::string> sel;
     for (NodesGuiList::const_iterator it = selection.begin(); it != selection.end(); ++it) {

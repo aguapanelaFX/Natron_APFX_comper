@@ -298,6 +298,10 @@ SurveyGeo::snap(Snap mode, const View& v, const Vec3& o, const Vec3& d, double x
             out->pos = p;
             out->normal = Vec3();
             out->face = -1;
+            if (mode == eSnapEdge) {
+                out->a = _points[_edges[c.second].a];
+                out->b = _points[_edges[c.second].b];
+            }
 
             return true;
         }

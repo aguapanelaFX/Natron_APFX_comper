@@ -41,6 +41,7 @@ public:
         Vec3 pos;
         Vec3 normal;                // of the face (unit), zero when there is none
         int face = -1;
+        Vec3 a, b;                  // ends of the edge (eSnapEdge)
     };
 
     // visible meshes of the scene (points without faces too: scans). False when there is nothing.
