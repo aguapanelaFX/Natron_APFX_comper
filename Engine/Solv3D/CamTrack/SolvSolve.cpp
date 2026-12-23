@@ -4,6 +4,7 @@
  * ***** END LICENSE BLOCK ***** */
 
 #include "SolvSolve.h"
+#include "SolvBundle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,8 @@
 #include <cstdio>
 #include <memory>
 #include <chrono>
+#include <climits>
+#include <iomanip>
 #include <array>
 #include <vector>
 #include <cstdio>
@@ -35,141 +38,6 @@ typedef Eigen::Vector2d Vec2;
 
 const double kPi = 3.14159265358979323846;
 const bool kDebug = std::getenv("SOLV_DEBUG") != nullptr;
-
-// ---------------------------------------------------------------- cost functions
-
-// lens: division model (the "Nuke" model of the LensDistortion node), radius in units of half
-// the largest plate side, around the distortion centre (offset from the plate centre):
-//   undistorted = (distorted - c) / (1 + k1 r^2 + k2 r^4) + c,   r = |distorted - c|
-// The observation is undistorted (closed form) and compared with the pinhole projection.
-struct ReprojCost
-{
-    ReprojCost(double u, double v, double w, double h)
-    {
-        hwn = std::max(w, h) * 0.5;
-        xn0 = (u - w * 0.5) / hwn;
-        yn0 = (v - h * 0.5) / hwn;
-    }
-
-    template <typename T>
-    bool operator()(const T* aa, const T* C, const T* f, const T* k1, const T* k2, const T* ctr, const T* X, T* r) const
-    {
-        T p[3] = { X[0] - C[0], X[1] - C[1], X[2] - C[2] };
-        T xc[3];
-        ceres::AngleAxisRotatePoint(aa, p, xc);
-        T z = xc[2];
-        if (z < T(1e-9)) {
-            z = T(1e-9);
-        }
-        T x = T(xn0) - ctr[0], y = T(yn0) - ctr[1];
-        T r2 = x * x + y * y;
-        T d = T(1) + k1[0] * r2 + k2[0] * r2 * r2;
-        T qxo = (x / d + ctr[0]) * T(hwn);
-        T qyo = (y / d + ctr[1]) * T(hwn);
-        // back to plate pixels (first order): the error is weighted like on the plate
-        r[0] = (f[0] * xc[0] / z - qxo) * d;
-        r[1] = (f[0] * xc[1] / z - qyo) * d;
-
-        return true;
-    }
-
-    double xn0, yn0, hwn;
-};
-
-// rolling shutter: the observation row v sees the camera at frame time + readout * (v / h - 0.5);
-// pose interpolated toward the neighbour frame (next one below the middle row, previous one above)
-struct RSReprojCost
-{
-    RSReprojCost(double u, double v, double w, double h)
-        : base(u, v, w, h)
-    {
-        frac = std::fabs(v / h - 0.5);
-    }
-
-    template <typename T>
-    bool operator()(const T* aa0, const T* C0, const T* aa1, const T* C1, const T* f, const T* k1, const T* k2, const T* ctr,
-                    const T* X, const T* rs, T* r) const
-    {
-        T tau = rs[0] * T(frac);
-        T aa[3], C[3];
-        for (int i = 0; i < 3; ++i) {
-            aa[i] = aa0[i] + tau * (aa1[i] - aa0[i]);
-            C[i] = C0[i] + tau * (C1[i] - C0[i]);
-        }
-
-        return base(aa, C, f, k1, k2, ctr, X, r);
-    }
-
-    ReprojCost base;
-    double frac;
-};
-
-// approximate focal: stay near f0 within tol
-struct FocalPrior
-{
-    FocalPrior(double f0, double tol) : f0(f0), tol(tol) {}
-
-    template <typename T>
-    bool operator()(const T* f, T* r) const
-    {
-        r[0] = (f[0] - T(f0)) / T(tol);
-
-        return true;
-    }
-
-    double f0, tol;
-};
-
-// varying focal: neighbours stay close
-struct FocalSmooth
-{
-    FocalSmooth(double w, double fref) : w(w), fref(fref) {}
-
-    template <typename T>
-    bool operator()(const T* f1, const T* f2, T* r) const
-    {
-        r[0] = T(w) * (f2[0] - f1[0]) / T(fref) * T(100);
-
-        return true;
-    }
-
-    double w, fref;
-};
-
-// gauge: distance between the two key cameras stays d0
-struct ScalePrior
-{
-    explicit ScalePrior(double d0) : d0(d0) {}
-
-    template <typename T>
-    bool operator()(const T* ca, const T* cb, T* r) const
-    {
-        T dx = cb[0] - ca[0], dy = cb[1] - ca[1], dz = cb[2] - ca[2];
-        T d = ceres::sqrt(dx * dx + dy * dy + dz * dz + T(1e-18));
-        r[0] = T(100) * (d - T(d0)) / T(d0);
-
-        return true;
-    }
-
-    double d0;
-};
-
-// tripod: points stay at distance D from the camera centre (origin)
-struct DistancePrior
-{
-    explicit DistancePrior(double D) : D(D) {}
-
-    template <typename T>
-    bool operator()(const T* X, T* r) const
-    {
-        T d = ceres::sqrt(X[0] * X[0] + X[1] * X[1] + X[2] * X[2] + T(1e-18));
-        r[0] = T(10) * (d - T(D)) / T(D);
-
-        return true;
-    }
-
-    double D;
-};
 
 // ---------------------------------------------------------------- geometry helpers
 
@@ -240,6 +108,7 @@ struct Obs
     int track;      // index in the solver's track list
     int frame;
     double u, v;
+    double weight;
     bool out;       // rejected (outlier)
 };
 
@@ -286,6 +155,7 @@ public:
                 o.frame = m.first;
                 o.u = m.second.x;
                 o.v = m.second.y;
+                o.weight = t.weight;
                 o.out = false;
                 obsOfTrack[ti].push_back((int)obs.size());
                 obsOfFrame[m.first].push_back((int)obs.size());
@@ -318,7 +188,9 @@ public:
     double keyDist = 1;
     ProgressFn progress;
     std::string lostMessage;
-    int threads = 0;    // Ceres threads (0 = all cores)
+    int threads = 0;        // 0 = all cores
+    double lossScale = 1.5; // Cauchy loss (pixels); tightened to the real noise of the tracks at the end
+    double sigma[eBASharedCount] = { 0, 0, 0, 0, 0, 0 };   // uncertainty of the shared values
 
     bool varying() const { return s.focalMode == eFocalUnknownVarying; }
 
@@ -374,11 +246,12 @@ public:
 
     double obsError(const Obs& o)
     {
-        if ( !hasPt[o.track] || !cams.count(o.frame) ) {
+        const auto itc = cams.find(o.frame);
+        if ( !hasPt[o.track] || ( itc == cams.end() ) ) {
             return -1;
         }
         double u, v;
-        SolvedCamera c = cams[o.frame];
+        SolvedCamera c = itc->second;
         if (useRS) {
             const int nb = o.frame + ( (o.v >= h * 0.5) ? 1 : -1 );
             auto itn = cams.find(nb);
@@ -390,7 +263,7 @@ public:
                 }
             }
         }
-        if ( !project(c, focalOf(o.frame), pts[o.track], &u, &v) ) {
+        if ( !project(c, varying() ? c.f : fShared, pts[o.track], &u, &v) ) {
             return 1e9;
         }
 
@@ -424,20 +297,43 @@ public:
         Mat3 Ta, Tb;
         norm(a, &Ta);
         norm(b, &Tb);
-        const int n = (int)a.size();
-        Eigen::MatrixXd A(2 * n, 9);
-        for (int i = 0; i < n; ++i) {
+        typedef Eigen::Matrix<double, 9, 1> V9;
+        Eigen::Matrix<double, 9, 9> A = Eigen::Matrix<double, 9, 9>::Zero();
+        for (size_t i = 0; i < a.size(); ++i) {
             Vec3 p = Ta * Vec3(a[i].x(), a[i].y(), 1), q = Tb * Vec3(b[i].x(), b[i].y(), 1);
-            double x = p.x() / p.z(), y = p.y() / p.z(), X = q.x() / q.z(), Y = q.y() / q.z();
-            A.row(2 * i) << -x, -y, -1, 0, 0, 0, X * x, X * y, X;
-            A.row(2 * i + 1) << 0, 0, 0, -x, -y, -1, Y * x, Y * y, Y;
+            V9 r1, r2;
+            r1 << -p.x(), -p.y(), -1, 0, 0, 0, q.x() * p.x(), q.x() * p.y(), q.x();
+            r2 << 0, 0, 0, -p.x(), -p.y(), -1, q.y() * p.x(), q.y() * p.y(), q.y();
+            A.noalias() += r1 * r1.transpose() + r2 * r2.transpose();
         }
-        Eigen::JacobiSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeFullV);
-        Eigen::VectorXd hv = svd.matrixV().col(8);
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 9, 9> > es(A);
+        const V9 hv = es.eigenvectors().col(0);
         Mat3 H;
         H << hv(0), hv(1), hv(2), hv(3), hv(4), hv(5), hv(6), hv(7), hv(8);
 
         return Tb.inverse() * H * Ta;
+    }
+
+    // exact homography of 4 points (RANSAC samples)
+    static bool homography4(const Vec2* a, const Vec2* b, Mat3* H)
+    {
+        Eigen::Matrix<double, 8, 8> A;
+        Eigen::Matrix<double, 8, 1> r;
+        const double sc = 1e-3;     // keeps the system well scaled
+        for (int i = 0; i < 4; ++i) {
+            const double x = a[i].x() * sc, y = a[i].y() * sc, X = b[i].x() * sc, Y = b[i].y() * sc;
+            A.row(2 * i) << x, y, 1, 0, 0, 0, -X * x, -X * y;
+            A.row(2 * i + 1) << 0, 0, 0, x, y, 1, -Y * x, -Y * y;
+            r[2 * i] = X;
+            r[2 * i + 1] = Y;
+        }
+        const Eigen::Matrix<double, 8, 1> h = A.partialPivLu().solve(r);
+        if ( !h.allFinite() ) {
+            return false;
+        }
+        *H << h[0], h[1], h[2] / sc, h[3], h[4], h[5] / sc, h[6] * sc, h[7] * sc, 1;
+
+        return true;
     }
 
     static double transferErr(const Mat3& H, const Vec2& a, const Vec2& b)
@@ -460,8 +356,9 @@ public:
         std::uniform_int_distribution<int> U(0, n - 1);
         int bestIn = -1;
         Mat3 best = Mat3::Identity();
-        std::vector<Vec2> sa(4), sb(4);
-        for (int it = 0; it < 200; ++it) {
+        Vec2 sa[4], sb[4];
+        int maxIt = 200;
+        for (int it = 0; it < maxIt; ++it) {
             int id[4];
             for (int j = 0; j < 4; ++j) {
                 bool dup;
@@ -475,7 +372,10 @@ public:
                 sa[j] = a[id[j]];
                 sb[j] = b[id[j]];
             }
-            Mat3 H = homographyDLT(sa, sb);
+            Mat3 H;
+            if ( !homography4(sa, sb, &H) ) {
+                continue;
+            }
             int in = 0;
             for (int i = 0; i < n; ++i) {
                 if (transferErr(H, a[i], b[i]) < thr) {
@@ -485,6 +385,9 @@ public:
             if (in > bestIn) {
                 bestIn = in;
                 best = H;
+                // enough samples to be 99.9 % sure of a clean one
+                const double w4 = std::pow( (double)in / n, 4 );
+                maxIt = std::min( maxIt, 10 + (int)( std::log(1e-3) / std::log( std::min( std::max(1 - w4, 1e-9), 1 - 1e-9 ) ) ) );
             }
         }
         std::vector<Vec2> ia, ib;
@@ -510,17 +413,36 @@ public:
 
     static Mat3 essential8(const std::vector<Vec3>& x1, const std::vector<Vec3>& x2, const std::vector<int>& ids)
     {
-        const int n = (int)ids.size();
-        Eigen::MatrixXd A(n, 9);
-        for (int i = 0; i < n; ++i) {
-            const Vec3& a = x1[ids[i]];
-            const Vec3& b = x2[ids[i]];
-            A.row(i) << b.x() * a.x(), b.x() * a.y(), b.x(), b.y() * a.x(), b.y() * a.y(), b.y(), a.x(), a.y(), 1;
+        // Hartley normalisation: without it long lenses (tiny ray angles) are badly conditioned
+        Mat3 T[2];
+        const std::vector<Vec3>* xs[2] = { &x1, &x2 };
+        for (int q = 0; q < 2; ++q) {
+            Vec2 c(0, 0);
+            for (int id : ids) {
+                c += (*xs[q])[id].head<2>();
+            }
+            c /= (double)ids.size();
+            double d = 0;
+            for (int id : ids) {
+                d += ( (*xs[q])[id].head<2>() - c ).norm();
+            }
+            d /= (double)ids.size();
+            const double sc = d > 1e-12 ? std::sqrt(2.0) / d : 1.0;
+            T[q] << sc, 0, -sc * c.x(), 0, sc, -sc * c.y(), 0, 0, 1;
         }
-        Eigen::JacobiSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeFullV);
-        Eigen::VectorXd e = svd.matrixV().col(8);
+        typedef Eigen::Matrix<double, 9, 1> V9;
+        Eigen::Matrix<double, 9, 9> A = Eigen::Matrix<double, 9, 9>::Zero();
+        for (int id : ids) {
+            const Vec3 a = T[0] * x1[id], b = T[1] * x2[id];
+            V9 r;
+            r << b.x() * a.x(), b.x() * a.y(), b.x(), b.y() * a.x(), b.y() * a.y(), b.y(), a.x(), a.y(), 1;
+            A.noalias() += r * r.transpose();
+        }
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 9, 9> > es(A);
+        const V9 e = es.eigenvectors().col(0);
         Mat3 E;
         E << e(0), e(1), e(2), e(3), e(4), e(5), e(6), e(7), e(8);
+        E = T[1].transpose() * E * T[0];
         Eigen::JacobiSVD<Mat3> s2(E, Eigen::ComputeFullU | Eigen::ComputeFullV);
         Eigen::Vector3d sv(1, 1, 0);
 
@@ -540,16 +462,17 @@ public:
     static bool triangulate(const std::vector<Mat3>& R, const std::vector<Vec3>& C, const std::vector<Vec3>& x, Vec3* X)
     {
         const int n = (int)R.size();
-        Eigen::MatrixXd A(2 * n, 4);
+        Eigen::Matrix4d A = Eigen::Matrix4d::Zero();
         for (int i = 0; i < n; ++i) {
             Eigen::Matrix<double, 3, 4> P;
             P.block<3, 3>(0, 0) = R[i];
             P.col(3) = -R[i] * C[i];
-            A.row(2 * i) = x[i].x() * P.row(2) - P.row(0);
-            A.row(2 * i + 1) = x[i].y() * P.row(2) - P.row(1);
+            const Eigen::Vector4d r1 = ( x[i].x() * P.row(2) - P.row(0) ).transpose();
+            const Eigen::Vector4d r2 = ( x[i].y() * P.row(2) - P.row(1) ).transpose();
+            A.noalias() += r1 * r1.transpose() + r2 * r2.transpose();
         }
-        Eigen::JacobiSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeFullV);
-        Eigen::Vector4d Xh = svd.matrixV().col(3);
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix4d> es(A);
+        const Eigen::Vector4d Xh = es.eigenvectors().col(0);
         if (std::fabs(Xh(3)) < 1e-12) {
             return false;
         }
@@ -619,37 +542,42 @@ public:
         }
         const int stepA = std::max(1, (int)fl.size() / 40);
         const int gaps[] = { 3, 5, 8, 12, 16, 24, 32, 48, 64, 96 };
+        std::vector<Pair> pairs;
         for (size_t ia = 0; ia < fl.size(); ia += stepA) {
-            const int a = fl[ia];
             for (int g : gaps) {
-                const int b = a + g;
-                if (b > fl.back()) {
-                    break;
+                if (fl[ia] + g <= fl.back()) {
+                    Pair p;
+                    p.a = fl[ia];
+                    p.b = fl[ia] + g;
+                    pairs.push_back(p);
                 }
-                std::vector<int> oa, ob;
-                common(a, b, &oa, &ob);
-                const int n = (int)oa.size();
-                if (n < 20) {
-                    continue;
-                }
-                std::vector<Vec2> pa(n), pb(n);
-                for (int i = 0; i < n; ++i) {
-                    pa[i] = Vec2(obs[oa[i]].u, obs[oa[i]].v);
-                    pb[i] = Vec2(obs[ob[i]].u, obs[ob[i]].v);
-                }
-                Mat3 H;
-                double med = 0;
-                if ( !ransacHomography(pa, pb, 1.5, &H, &med) ) {
-                    continue;
-                }
-                const double score = std::sqrt((double)n) * std::min(med, 6.0);
-                if (score > bestScore) {
-                    bestScore = score;
-                    best.a = a;
-                    best.b = b;
-                    best.n = n;
-                    best.parallax = med;
-                }
+            }
+        }
+        parallelFor( (int)pairs.size(), [&](int ip) {
+            Pair& p = pairs[ip];
+            std::vector<int> oa, ob;
+            common(p.a, p.b, &oa, &ob);
+            const int n = (int)oa.size();
+            if (n < 20) {
+                return;
+            }
+            std::vector<Vec2> pa(n), pb(n);
+            for (int i = 0; i < n; ++i) {
+                pa[i] = Vec2(obs[oa[i]].u, obs[oa[i]].v);
+                pb[i] = Vec2(obs[ob[i]].u, obs[ob[i]].v);
+            }
+            Mat3 H;
+            double med = 0;
+            if ( ransacHomography(pa, pb, 1.5, &H, &med) ) {
+                p.n = n;
+                p.parallax = med;
+            }
+        }, 2);
+        for (const Pair& p : pairs) {
+            const double score = std::sqrt( (double)p.n ) * std::min(p.parallax, 6.0);
+            if ( (p.n > 0) && (score > bestScore) ) {
+                bestScore = score;
+                best = p;
             }
         }
 
@@ -664,219 +592,302 @@ public:
         bool freeLens = false;
         bool freeK2 = false;
         int iterations = 30;
-        bool poseOnlyFrame = false;
-        int frame = 0;
+        double tolerance = 1e-5;
     };
 
-    void addFocalTerms(ceres::Problem& pb, const std::set<double*>& fBlocks, bool freeFocal)
+    // shared settings of a problem on the given cameras
+    void setupProblem(BAProblem* pb, std::map<int, int>* camIdx)
     {
-        for (double* fb : fBlocks) {
-            if ( !pb.HasParameterBlock(fb) ) {
-                continue;
+        pb->width = w;
+        pb->height = h;
+        pb->shared[eBAFocal] = fShared;
+        pb->shared[eBAK1] = k1b[0];
+        pb->shared[eBAK2] = k2b[0];
+        pb->shared[eBACx] = ctr[0];
+        pb->shared[eBACy] = ctr[1];
+        pb->shared[eBAReadout] = rsB[0];
+        pb->sharedMin[eBAFocal] = 0.1 * w;
+        pb->sharedMax[eBAFocal] = 30.0 * w;
+        pb->perFrameFocal = varying();
+        pb->lossScale = lossScale;
+        pb->threads = threads;
+        for (const auto& kv : cams) {
+            (*camIdx)[kv.first] = (int)pb->cams.size();
+            BACamera c;
+            for (int i = 0; i < 3; ++i) {
+                c.p[i] = kv.second.aa[i];
+                c.p[3 + i] = kv.second.C[i];
             }
-            if ( !freeFocal || (s.focalMode == eFocalKnown) ) {
-                pb.SetParameterBlockConstant(fb);
-                continue;
-            }
-            pb.SetParameterLowerBound(fb, 0, 0.1 * w);
-            pb.SetParameterUpperBound(fb, 0, 30.0 * w);
-            if ( (s.focalMode == eFocalApproximate) && (s.focalPx > 0) ) {
-                pb.AddResidualBlock(new ceres::AutoDiffCostFunction<FocalPrior, 1, 1>(
-                                        new FocalPrior( s.focalPx, std::max(1.0, s.focalTolPx) ) ), nullptr, fb);
-            }
+            c.p[6] = kv.second.f;
+            c.fixedC = tripod;
+            pb->cams.push_back(c);
+            pb->camFrame.push_back(kv.first);
         }
-        if ( varying() && freeFocal ) {
-            int prev = -1;
-            for (auto& kv : cams) {
-                if ( (prev >= 0) && (kv.first == prev + 1) && pb.HasParameterBlock(&cams[prev].f) && pb.HasParameterBlock(&kv.second.f) ) {
-                    pb.AddResidualBlock(new ceres::AutoDiffCostFunction<FocalSmooth, 1, 1, 1>(
-                                            new FocalSmooth(s.focalSmooth, kv.second.f) ), nullptr, &cams[prev].f, &kv.second.f);
-                }
-                prev = kv.first;
-            }
-        }
-    }
-
-    void solveProblem(ceres::Problem& pb, int iterations)
-    {
-        ceres::Solver::Options o;
-        o.max_num_iterations = iterations;
-        o.linear_solver_type = cams.size() <= 300 ? ceres::DENSE_SCHUR : ceres::ITERATIVE_SCHUR;
-        if (o.linear_solver_type == ceres::ITERATIVE_SCHUR) {
-            o.preconditioner_type = ceres::SCHUR_JACOBI;
-        }
-        o.num_threads = threads > 0 ? threads : std::max(1, (int)std::thread::hardware_concurrency());
-        o.minimizer_progress_to_stdout = false;
-        o.logging_type = ceres::SILENT;
-        o.function_tolerance = 1e-7;
-        o.parameter_tolerance = 1e-9;
-        ceres::Solver::Summary sum;
-        ceres::Solve(o, &pb, &sum);
     }
 
     void bundle(const BAOptions& bo)
     {
-        ceres::Problem pb;
-        std::set<double*> fBlocks;
-        int nRes = 0;
-        for (const Obs& o : obs) {
-            if ( o.out || !hasPt[o.track] || !cams.count(o.frame) ) {
+        BAProblem pb;
+        std::map<int, int> camIdx;
+        setupProblem(&pb, &camIdx);
+        std::vector<int> ptOf;
+        for (int ti = 0; ti < (int)pts.size(); ++ti) {
+            if (!hasPt[ti]) {
                 continue;
             }
-            if ( bo.poseOnlyFrame && (o.frame != bo.frame) ) {
-                continue;
-            }
-            SolvedCamera& c = cams[o.frame];
-            double* fb = &focalOf(o.frame);
-            fBlocks.insert(fb);
-            if ( useRS && !bo.poseOnlyFrame ) {
-                const int nb = o.frame + ( (o.v >= h * 0.5) ? 1 : -1 );
-                auto itn = cams.find(nb);
-                if ( itn != cams.end() ) {
-                    pb.AddResidualBlock(new ceres::AutoDiffCostFunction<RSReprojCost, 2, 3, 3, 3, 3, 1, 1, 1, 2, 3, 1>(
-                                            new RSReprojCost(o.u, o.v, w, h) ),
-                                        new ceres::CauchyLoss(1.5), c.aa, c.C, itn->second.aa, itn->second.C, fb, k1b, k2b, ctr,
-                                        pts[o.track].data(), rsB);
-                    ++nRes;
+            const size_t before = pb.obs.size();
+            for (int oi : obsOfTrack[ti]) {
+                const Obs& o = obs[oi];
+                auto it = camIdx.find(o.frame);
+                if ( o.out || ( it == camIdx.end() ) ) {
                     continue;
                 }
+                BAObs b;
+                b.cam = it->second;
+                b.pt = (int)ptOf.size();
+                b.u = o.u;
+                b.v = o.v;
+                b.weight = o.weight;
+                if (useRS) {
+                    // the row sees the camera between this frame and the next (below the middle) or previous one
+                    auto itn = camIdx.find( o.frame + ( (o.v >= h * 0.5) ? 1 : -1 ) );
+                    if ( itn != camIdx.end() ) {
+                        b.cam1 = itn->second;
+                        b.frac = std::fabs(o.v / h - 0.5);
+                    }
+                }
+                pb.obs.push_back(b);
             }
-            pb.AddResidualBlock(new ceres::AutoDiffCostFunction<ReprojCost, 2, 3, 3, 1, 1, 1, 2, 3>(
-                                    new ReprojCost(o.u, o.v, w, h) ),
-                                new ceres::CauchyLoss(1.5), c.aa, c.C, fb, k1b, k2b, ctr, pts[o.track].data());
-            ++nRes;
+            if (pb.obs.size() > before) {
+                ptOf.push_back(ti);
+                pb.pts.push_back(pts[ti]);
+            }
         }
-        if (nRes == 0) {
+        if ( pb.obs.empty() ) {
             return;
         }
-        if (bo.poseOnlyFrame) {
-            for (int i = 0; i < (int)pts.size(); ++i) {
-                if ( hasPt[i] && pb.HasParameterBlock( pts[i].data() ) ) {
-                    pb.SetParameterBlockConstant( pts[i].data() );
-                }
-            }
-            for (double* fb : fBlocks) {
-                if ( varying() && (cams.size() >= 3) ) {
-                    // zoom: the new frame finds its own focal (pose + focal from the known points)
-                    pb.SetParameterLowerBound(fb, 0, 0.1 * w);
-                    pb.SetParameterUpperBound(fb, 0, 30.0 * w);
-                } else {
-                    pb.SetParameterBlockConstant(fb);
-                }
-            }
-            pb.SetParameterBlockConstant(k1b);
-            pb.SetParameterBlockConstant(k2b);
-            pb.SetParameterBlockConstant(ctr);
-            if (tripod) {
-                pb.SetParameterBlockConstant(cams[bo.frame].C);
-            }
-            solveProblem(pb, bo.iterations);
-
-            return;
-        }
-        // gauge
-        if ( cams.count(keyA) && pb.HasParameterBlock(cams[keyA].aa) ) {
-            pb.SetParameterBlockConstant(cams[keyA].aa);
-            pb.SetParameterBlockConstant(cams[keyA].C);
+        // gauge: the first key camera is fixed, the distance to the second one too
+        if ( camIdx.count(keyA) ) {
+            pb.cams[camIdx[keyA]].fixedR = true;
+            pb.cams[camIdx[keyA]].fixedC = true;
         }
         if (tripod) {
-            for (auto& kv : cams) {
-                if ( pb.HasParameterBlock(kv.second.C) ) {
-                    pb.SetParameterBlockConstant(kv.second.C);
-                }
-            }
-            for (int i = 0; i < (int)pts.size(); ++i) {
-                if ( hasPt[i] && pb.HasParameterBlock( pts[i].data() ) ) {
-                    pb.AddResidualBlock(new ceres::AutoDiffCostFunction<DistancePrior, 1, 3>( new DistancePrior(500.0) ), nullptr, pts[i].data() );
-                }
-            }
-        } else if ( cams.count(keyB) && pb.HasParameterBlock(cams[keyB].C) && pb.HasParameterBlock(cams[keyA].C) ) {
-            pb.AddResidualBlock(new ceres::AutoDiffCostFunction<ScalePrior, 1, 3, 3>( new ScalePrior(keyDist) ), nullptr,
-                                cams[keyA].C, cams[keyB].C);
+            pb.pointDistance = 500.0;
+        } else if ( camIdx.count(keyA) && camIdx.count(keyB) ) {
+            pb.scaleA = camIdx[keyA];
+            pb.scaleB = camIdx[keyB];
+            pb.scaleDist = keyDist;
         }
-        addFocalTerms(pb, fBlocks, bo.freeFocal);
-        if ( pb.HasParameterBlock(rsB) ) {
-            if ( (s.rollingShutter == 2) && bo.freeLens ) {
-                pb.SetParameterLowerBound(rsB, 0, 0.0);
-                pb.SetParameterUpperBound(rsB, 0, 1.0);
-            } else {
-                pb.SetParameterBlockConstant(rsB);
-            }
+        const bool freeF = bo.freeFocal && (s.focalMode != eFocalKnown);
+        pb.sharedFree[eBAFocal] = freeF && !varying();
+        pb.freeFrameFocal = freeF && varying();
+        pb.focalSmooth = s.focalSmooth;
+        if ( (s.focalMode == eFocalApproximate) && (s.focalPx > 0) ) {
+            pb.focalPrior = s.focalPx;
+            pb.focalPriorTol = std::max(1.0, s.focalTolPx);
         }
         const bool lensFree = bo.freeLens && (s.lens == eLensSolve);
-        if (lensFree) {
-            pb.SetParameterLowerBound(k1b, 0, -0.8);
-            pb.SetParameterUpperBound(k1b, 0, 0.8);
-        } else {
-            pb.SetParameterBlockConstant(k1b);
+        pb.sharedFree[eBAK1] = lensFree;
+        pb.sharedFree[eBAK2] = lensFree && bo.freeK2;
+        pb.sharedFree[eBACx] = pb.sharedFree[eBACy] = lensFree && s.solveCenter;
+        pb.sharedFree[eBAReadout] = useRS && bo.freeLens && (s.rollingShutter == 2);
+        pb.maxIterations = bo.iterations;
+        pb.tolerance = bo.tolerance;
+        if ( !solveBundle(pb) ) {
+            return;
         }
-        if (lensFree && bo.freeK2) {
-            pb.SetParameterLowerBound(k2b, 0, -0.8);
-            pb.SetParameterUpperBound(k2b, 0, 0.8);
-        } else {
-            pb.SetParameterBlockConstant(k2b);
+        if (kDebug) {
+            std::fprintf(stderr, "  ba %zu cams %zu pts %zu obs: %d it, cost %.1f -> %.1f\n", pb.cams.size(), pb.pts.size(), pb.obs.size(),
+                         pb.iterations, pb.initialCost, pb.finalCost);
         }
-        if (lensFree && s.solveCenter) {
-            for (int j = 0; j < 2; ++j) {
-                pb.SetParameterLowerBound(ctr, j, -0.15);
-                pb.SetParameterUpperBound(ctr, j, 0.15);
+        fShared = pb.shared[eBAFocal];
+        k1b[0] = pb.shared[eBAK1];
+        k2b[0] = pb.shared[eBAK2];
+        ctr[0] = pb.shared[eBACx];
+        ctr[1] = pb.shared[eBACy];
+        rsB[0] = pb.shared[eBAReadout];
+        for (int g = 0; g < eBASharedCount; ++g) {
+            sigma[g] = pb.sharedSigma[g];
+        }
+        for (const auto& kv : camIdx) {
+            SolvedCamera& c = cams[kv.first];
+            const BACamera& b = pb.cams[kv.second];
+            for (int i = 0; i < 3; ++i) {
+                c.aa[i] = b.p[i];
+                c.C[i] = b.p[3 + i];
+            }
+            if ( varying() ) {
+                c.f = b.p[6];
+            }
+        }
+        for (size_t i = 0; i < ptOf.size(); ++i) {
+            pts[ptOf[i]] = pb.pts[i];
+        }
+    }
+
+    // pose of one frame from the known points; returns the robust cost per marker
+    double solveFramePose(int t, int iterations)
+    {
+        BAProblem pb;
+        pb.width = w;
+        pb.height = h;
+        pb.shared[eBAFocal] = fShared;
+        pb.shared[eBAK1] = k1b[0];
+        pb.shared[eBAK2] = k2b[0];
+        pb.shared[eBACx] = ctr[0];
+        pb.shared[eBACy] = ctr[1];
+        pb.sharedMin[eBAFocal] = 0.1 * w;
+        pb.sharedMax[eBAFocal] = 30.0 * w;
+        pb.perFrameFocal = varying();
+        pb.lossScale = 1.5;
+        SolvedCamera& c = cams[t];
+        BACamera b;
+        for (int i = 0; i < 3; ++i) {
+            b.p[i] = c.aa[i];
+            b.p[3 + i] = c.C[i];
+        }
+        b.p[6] = c.f;
+        b.fixedC = tripod;
+        pb.cams.push_back(b);
+        std::vector<int> ids;
+        for (int oi : obsOfFrame[t]) {
+            const Obs& o = obs[oi];
+            if ( o.out || !hasPt[o.track] ) {
+                continue;
+            }
+            BAObs ob;
+            ob.pt = (int)pb.pts.size();
+            ob.u = o.u;
+            ob.v = o.v;
+            ob.weight = o.weight;
+            pb.pts.push_back(pts[o.track]);
+            ids.push_back( (int)pb.obs.size() );
+            pb.obs.push_back(ob);
+        }
+        if ( ids.empty() ) {
+            return 1e18;
+        }
+        // zoom: the new frame finds its own focal too
+        const double cost = solvePose(pb, 0, ids, varying() && (cams.size() >= 3) && (s.focalMode != eFocalKnown), iterations);
+        for (int i = 0; i < 3; ++i) {
+            c.aa[i] = pb.cams[0].p[i];
+            c.C[i] = pb.cams[0].p[3 + i];
+        }
+        c.f = pb.cams[0].p[6];
+
+        return cost / ids.size();
+    }
+
+    // reprojection error of every marker (-1 = no camera / point); one rotation per frame, all cores
+    std::vector<double> allErrors()
+    {
+        std::vector<double> err(obs.size(), -1.);
+        std::vector<std::pair<const std::vector<int>*, const SolvedCamera*> > fr;
+        for (const auto& kv : cams) {
+            auto it = obsOfFrame.find(kv.first);
+            if ( it != obsOfFrame.end() ) {
+                fr.push_back( std::make_pair(&it->second, &kv.second) );
+            }
+        }
+        auto one = [&](int i) {
+            const SolvedCamera& c = *fr[i].second;
+            const Mat3 R = rotOf(c);
+            const Vec3 C(c.C[0], c.C[1], c.C[2]);
+            const double f = varying() ? c.f : fShared;
+            for (int oi : *fr[i].first) {
+                const Obs& o = obs[oi];
+                if (!hasPt[o.track]) {
+                    continue;
+                }
+                if (useRS) {
+                    err[oi] = obsError(o);
+                    continue;
+                }
+                const Vec3 p = R * (pts[o.track] - C);
+                if (p.z() <= 1e-9) {
+                    err[oi] = 1e9;
+                    continue;
+                }
+                double u, v;
+                distortPx(f * p.x() / p.z(), f * p.y() / p.z(), w, h, k1b[0], k2b[0], ctr[0], ctr[1], &u, &v);
+                err[oi] = std::hypot(u - o.u, v - o.v);
+            }
+        };
+        if (threads == 1) {
+            for (int i = 0; i < (int)fr.size(); ++i) {
+                one(i);
             }
         } else {
-            pb.SetParameterBlockConstant(ctr);
+            parallelFor( (int)fr.size(), one );
         }
-        solveProblem(pb, bo.iterations);
+
+        return err;
     }
 
     // marks rejected markers; drops points with < 2 good observations. Returns rms of good markers.
-    double rejectOutliers(double thr)
+    // tight: the limit follows the real noise of the tracks instead of thr
+    double rejectOutliers(double thr, bool tight = false)
     {
-        std::vector<double> errs;
-        for (Obs& o : obs) {
-            double e = obsError(o);
+        const std::vector<double> err = allErrors();
+        std::vector<double> sorted;
+        sorted.reserve( err.size() );
+        for (double e : err) {
             if (e >= 0) {
-                errs.push_back(e);
+                sorted.push_back(e);
             }
         }
-        if ( errs.empty() ) {
+        if ( sorted.empty() ) {
             return 0;
         }
-        std::vector<double> sorted = errs;
         std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
         const double med = sorted[sorted.size() / 2];
-        const double t = std::max(thr, 4.0 * med);
-        for (Obs& o : obs) {
-            double e = obsError(o);
-            o.out = (e < 0) ? o.out : (e > t);
+        noise = med / 1.1774;       // per axis (the median of a 2D gaussian distance is 1.1774 sigma)
+        const double t = tight ? std::max( 0.3, 4.5 * noise ) : std::max(thr, 4.0 * med);
+        double se = 0;
+        int n = 0;
+        for (size_t i = 0; i < obs.size(); ++i) {
+            Obs& o = obs[i];
+            if (err[i] >= 0) {
+                o.out = err[i] > t;
+            }
         }
         for (int ti = 0; ti < (int)pts.size(); ++ti) {
             if (!hasPt[ti]) {
                 continue;
             }
-            int good = 0;
+            int good = 0, all = 0;
             for (int oi : obsOfTrack[ti]) {
-                if ( !obs[oi].out && cams.count(obs[oi].frame) ) {
-                    ++good;
+                if (err[oi] >= 0) {
+                    ++all;
+                    good += !obs[oi].out;
                 }
             }
-            if (good < 2) {
+            // tight: a track that is off on most of its frames slides: it is not used at all
+            if ( (good < 2) || ( tight && (good * 2 < all) ) ) {
                 hasPt[ti] = 0;
+                continue;
+            }
+            for (int oi : obsOfTrack[ti]) {
+                if ( (err[oi] >= 0) && !obs[oi].out ) {
+                    se += err[oi] * err[oi];
+                    ++n;
+                }
             }
         }
 
-        return rms();
+        return n ? std::sqrt(se / n) : 1e9;
     }
+
+    double noise = 1;   // noise of the markers (pixels per axis), from the last outlier pass
 
     double rms()
     {
+        const std::vector<double> err = allErrors();
         double se = 0;
         int n = 0;
-        for (Obs& o : obs) {
-            if (o.out) {
-                continue;
-            }
-            double e = obsError(o);
-            if ( (e >= 0) && (e < 1e8) ) {
-                se += e * e;
+        for (size_t i = 0; i < obs.size(); ++i) {
+            if ( !obs[i].out && (err[i] >= 0) && (err[i] < 1e8) ) {
+                se += err[i] * err[i];
                 ++n;
             }
         }
@@ -905,6 +916,29 @@ public:
         return added;
     }
 
+    // every track without a point, once (not once per frame it is on)
+    void triangulateAll(double minAngleDeg)
+    {
+        const double cosMin = std::cos(minAngleDeg * kPi / 180.0);
+        std::vector<int> todo;
+        for (int ti = 0; ti < (int)pts.size(); ++ti) {
+            if (!hasPt[ti]) {
+                todo.push_back(ti);
+            }
+        }
+        auto one = [&](int i) {
+            int added = 0;
+            tryTriangulate(todo[i], INT_MIN, cosMin, &added);
+        };
+        if (threads == 1) {
+            for (int i = 0; i < (int)todo.size(); ++i) {
+                one(i);
+            }
+        } else {
+            parallelFor( (int)todo.size(), one );
+        }
+    }
+
     void tryTriangulate(int ti, int refFrame, double cosMin, int* added)
     {
         std::vector<Mat3> R;
@@ -913,12 +947,13 @@ public:
         Vec3 refRay(0, 0, 0);
         for (int oi : obsOfTrack[ti]) {
             const Obs& o = obs[oi];
-            if ( o.out || !cams.count(o.frame) ) {
+            const auto itc = cams.find(o.frame);
+            if ( o.out || ( itc == cams.end() ) ) {
                 continue;
             }
-            const SolvedCamera& c = cams[o.frame];
+            const SolvedCamera& c = itc->second;
             Mat3 Rc = rotOf(c);
-            Vec3 r = ray(o, focalOf(o.frame));
+            Vec3 r = ray(o, varying() ? c.f : fShared);
             R.push_back(Rc);
             C.push_back( Vec3(c.C[0], c.C[1], c.C[2]) );
             x.push_back(r);
@@ -985,13 +1020,25 @@ public:
         if (known < 8) {
             return false;
         }
-        SolvedCamera c = cams[nb];
-        cams[t] = c;
-        BAOptions bo;
-        bo.poseOnlyFrame = true;
-        bo.frame = t;
-        bo.iterations = 25;
-        bundle(bo);
+        // two starts: the neighbour's pose, and its last move carried on (fast cameras)
+        cams[t] = cams[nb];
+        double best = solveFramePose(t, 25);
+        const int nb2 = 2 * nb - t;
+        if ( cams.count(nb2) ) {
+            const SolvedCamera still = cams[t], a = cams[nb2], b = cams[nb];
+            SolvedCamera g = b;
+            setRot( g, rotOf(b) * rotOf(a).transpose() * rotOf(b) );
+            for (int i = 0; i < 3; ++i) {
+                g.C[i] = 2 * b.C[i] - a.C[i];
+            }
+            if ( varying() ) {
+                g.f = b.f * b.f / std::max(1., a.f);
+            }
+            cams[t] = g;
+            if (solveFramePose(t, 25) > best) {
+                cams[t] = still;
+            }
+        }
         int good = 0;
         for (int oi : it->second) {
             double e = obsError(obs[oi]);
@@ -1156,6 +1203,28 @@ public:
         return true;
     }
 
+    const Recon* twin = nullptr;    // finished solve of another focal start
+    bool merged = false;
+
+    // same focal (every frame) and same camera turn as another solve
+    bool sameAs(const Recon& o) const
+    {
+        if (cams.size() < 12) {
+            return false;
+        }
+        double worst = 0;
+        for (const auto& kv : cams) {
+            const auto it = o.cams.find(kv.first);
+            if ( it == o.cams.end() ) {
+                return false;
+            }
+            const double a = varying() ? kv.second.f : fShared, b = varying() ? it->second.f : o.fShared;
+            worst = std::max( worst, std::fabs(a / b - 1) );
+        }
+
+        return worst < 0.02;
+    }
+
     // registers frames around the pair; maxFrames limits how many (focal search)
     bool grow(int maxFrames, double progressBase, double progressSpan)
     {
@@ -1164,6 +1233,7 @@ public:
             return false;
         }
         int lastBA = (int)cams.size();
+        bool stop = false;
         int count = (int)cams.size();
         const int total = std::min( (int)fl.size(), maxFrames );
         auto step = [&](int t, int nb) -> bool {
@@ -1174,10 +1244,6 @@ public:
                 return false;
             }
             if ( !registerFrame(t, nb) ) {
-                std::ostringstream ss;
-                ss << "lost the camera at frame " << t << " (not enough good tracks)";
-                lostMessage = ss.str();
-
                 return false;
             }
             triangulateNew(t, 0.5);
@@ -1188,34 +1254,49 @@ public:
                 bo.iterations = 15;
                 bundle(bo);
                 rejectOutliers(s.outlierPx * 2);
-                for (auto& kv : cams) {
-                    triangulateNew(kv.first, 0.5);
-                }
+                triangulateAll(0.5);
                 lastBA = (int)cams.size();
+                if ( twin && sameAs(*twin) ) {
+                    merged = true;      // on the way to a solution already found: no need to finish it twice
+
+                    return false;
+                }
             }
 
-            return !cancelled( progressBase + progressSpan * count / std::max(1, total), "solving" );
+            stop = cancelled( progressBase + progressSpan * count / std::max(1, total), "solving" );
+
+            return !stop;
         };
-        // between the keys, then forward, then backward
-        for (int t = keyA + 1; t < keyB; ++t) {
-            if ( !step(t, t - 1) ) {
-                break;
+        // between the keys, then forward, then backward. A few bad frames in a row (flash, blur, frame
+        // without tracks) are jumped over: the camera is picked up again after them
+        const int maxGap = 10;
+        auto run = [&](int from, int to, int dir) -> bool {
+            int good = from - dir;
+            for (int t = from; (to - t) * dir >= 0; t += dir) {
+                if ( obsOfFrame.count(t) && step(t, good) ) {
+                    good = t;
+                } else if ( merged || stop || ( (int)cams.size() >= maxFrames ) ) {
+                    return false;
+                } else if ( (t - good) * dir > maxGap ) {
+                    std::ostringstream ss;
+                    ss << "lost the camera at frame " << good + dir << " (not enough good tracks)";
+                    lostMessage = ss.str();
+
+                    return true;
+                }
             }
+
+            return true;
+        };
+        if ( run(keyA + 1, keyB - 1, 1) && run(keyB + 1, fl.back(), 1) ) {
+            run(keyA - 1, fl.front(), -1);
         }
-        for (int t = keyB + 1; t <= fl.back(); ++t) {
-            if ( !obsOfFrame.count(t) ) {
-                break;
-            }
-            if ( !step(t, t - 1) ) {
-                break;
-            }
-        }
-        for (int t = keyA - 1; t >= fl.front(); --t) {
-            if ( !obsOfFrame.count(t) ) {
-                break;
-            }
-            if ( !step(t, t + 1) ) {
-                break;
+        // the jumped frames, now from both sides
+        for (int pass = 0; pass < 2 && !merged && !stop && ( (int)cams.size() < maxFrames ); ++pass) {
+            for (int t : fl) {
+                if ( !cams.count(t) && ( cams.count(t - 1) || cams.count(t + 1) ) ) {
+                    registerFrame(t, cams.count(t - 1) ? t - 1 : t + 1);
+                }
             }
         }
 
@@ -1224,59 +1305,76 @@ public:
 
     double finish(bool full)
     {
-        auto pass = [&](bool freeLens, bool freeK2, int iters, double thr) {
+        auto pass = [&](bool freeLens, bool freeK2, int iters, bool tight, double tol) {
             BAOptions bo;
             bo.freeFocal = cams.size() >= 6;
             bo.freeLens = freeLens;
             bo.freeK2 = freeK2;
             bo.iterations = iters;
+            bo.tolerance = tol;
             bundle(bo);
-            rejectOutliers(thr);
-            for (auto& kv : cams) {
-                triangulateNew(kv.first, 0.3);
-            }
-        };
-        if (!full) {
-            pass(false, false, 25, s.outlierPx);
+            const double e = rejectOutliers(s.outlierPx, tight);
+            triangulateAll(0.3);
 
-            return rms();
+            return e;
+        };
+        lossScale = 1.5;
+        if (!full) {
+            return pass(false, false, 25, false, 1e-4);
         }
-        pass(false, false, 60, s.outlierPx);
-        if (s.lens != eLensSolve) {
-            if (s.rollingShutter != 0) {
-                useRS = true;
-            }
-            // (the rolling shutter readout is solved in a lens-free pass when there is no lens solve)
+        const bool lens = (s.lens == eLensSolve);
+        pass(false, false, 40, false, 1e-4);
+        useRS = (s.rollingShutter != 0);
+        if (lens || useRS) {
+            pass(true, false, 60, false, 1e-5);     // k1 + rolling shutter readout
+        }
+        // from here the limits follow the real noise of the tracks (accurate tracks: tight limits)
+        auto follow = [&]() { lossScale = std::min( 1.5, std::max(0.15, 2.4 * noise) ); };
+        rejectOutliers(s.outlierPx, true);
+        follow();
+        pass(true, false, 40, true, 1e-6);
+        follow();
+        if (lens) {
+            // k2 only when it is clearly there: its value against its own uncertainty, and a better fit
+            const std::map<int, SolvedCamera> camsKeep = cams;
+            const std::vector<Vec3> ptsKeep = pts;
+            const double f0 = fShared, k10 = k1b[0], c0[2] = { ctr[0], ctr[1] }, rs0 = rsB[0];
             BAOptions bo;
             bo.freeFocal = cams.size() >= 6;
-            bo.freeLens = (s.rollingShutter == 2);   // frees only the readout: the lens stays fixed
-            bo.iterations = 60;
+            bo.freeLens = bo.freeK2 = true;
+            bo.iterations = 40;
+            bo.tolerance = 1e-6;
+            const double e1 = rms();
             bundle(bo);
-            rejectOutliers(s.outlierPx);
+            const double e2 = rms();
+            if (kDebug) {
+            std::fprintf(stderr, "  f %.1f +- %.2f, k1 %.4f +- %.4f\n", fShared, sigma[eBAFocal], k1b[0], sigma[eBAK1]);
+        }
+        const bool keep = (std::fabs(k2b[0]) > 6 * sigma[eBAK2]) && (std::fabs(k2b[0]) > 0.002) && (e2 < e1 * 0.995);
+            if (kDebug) {
+                std::fprintf(stderr, "  k2 %.4f +- %.4f, rms %.4f -> %.4f: %s\n", k2b[0], sigma[eBAK2], e1, e2, keep ? "kept" : "dropped");
+            }
+            if (!keep) {
+                cams = camsKeep;
+                pts = ptsKeep;
+                fShared = f0;
+                k1b[0] = k10;
+                k2b[0] = 0;
+                ctr[0] = c0[0];
+                ctr[1] = c0[1];
+                rsB[0] = rs0;
+            }
+            useK2 = keep;
+        }
+        const double e = pass(true, useK2, 40, true, 1e-7);
+        if (!useK2) {
+            sigma[eBAK2] = 0;
+        }
 
-            return rms();
-        }
-        if (s.rollingShutter != 0) {
-            // rolling shutter model on the solved cameras (readout solved with the lens passes)
-            useRS = true;
-            pass(false, false, 40, s.outlierPx);
-        }
-        // lens: k1 first; k2 only when it really improves the fit (no overfitting)
-        pass(true, false, 60, s.outlierPx);
-        const double e1 = rms();
-        const double k1Keep = k1b[0], cKeep[2] = { ctr[0], ctr[1] };
-        pass(true, true, 60, s.outlierPx);
-        const double e2 = rms();
-        if (e2 > e1 * 0.97) {
-            k1b[0] = k1Keep;
-            k2b[0] = 0;
-            ctr[0] = cKeep[0];
-            ctr[1] = cKeep[1];
-            pass(true, false, 40, s.outlierPx);
-        }
-
-        return rms();
+        return e;
     }
+
+    bool useK2 = false;
 
     // ------------------------------------------------------------ tripod
 
@@ -1337,11 +1435,10 @@ public:
             cams[b] = cb;
             Rprev = Rb;
         }
-        for (auto& kv : cams) {
-            triangulateNew(kv.first, 0.0);
-        }
+        triangulateAll(0.0);
         BAOptions bo;
         bo.iterations = 30;
+        bo.freeFocal = (s.focalMode != eFocalKnown);
         bundle(bo);
         rejectOutliers(s.outlierPx * 2);
 
@@ -1399,6 +1496,7 @@ public:
         r->lensCx = ctr[0];
         r->lensCy = ctr[1];
         r->readout = useRS ? rsB[0] : 0.0;
+        r->focalSigma = varying() ? 0 : sigma[eBAFocal];
         r->keyA = keyA;
         r->keyB = keyB;
         r->tripod = tripod;
@@ -1634,7 +1732,7 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
         }
     }
     // focal search on a section of the shot: the guesses run in parallel (one core each)
-    double bestF = guesses[0], bestErr = 1e18;
+    double bestF = guesses[0], bestErr = 1e18, sectionNoise = 0;
     std::vector<double> candidates;
     if (guesses.size() > 1) {
         if ( rc.cancelled(0.05, "finding the focal length") ) {
@@ -1642,8 +1740,9 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
 
             return false;
         }
-        struct Trial { double f = 0, score = 1e18; };
+        struct Trial { double f = 0, score = 1e18, noise = 1e18; };
         std::vector<Trial> trials( guesses.size() );
+        sectionNoise = 1e18;
         parallelFor( (int)guesses.size(), [&](int gi) {
             Recon trial(set, first, last, s);
             trial.threads = 1;
@@ -1677,16 +1776,22 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
             const bool atBound = (f <= 0.1 * W * 1.01) || (f >= 30.0 * W * 0.99);
             const double cov = std::min(1.0, frameCov) * std::min(1.0, ptCov * 1.5);
             trials[gi].f = f;
+            trials[gi].noise = trial.noise;
             trials[gi].score = (e + 0.05) * (atBound ? 3.0 : 1.0) / std::max(1e-3, cov * cov);
             if (kDebug) {
                 std::fprintf(stderr, "guess %.0f -> f %.0f rms %.3f frames %zu/%d points %d score %.3f\n", guesses[gi], f, e,
                              trial.cams.size(), section, np, trials[gi].score);
             }
-        });
+        }, 2);
         for (const Trial& t : trials) {
             if (t.score < bestErr) {
                 bestErr = t.score;
                 bestF = t.f;
+            }
+        }
+        for (const Trial& t : trials) {
+            if (t.score <= bestErr * 1.15) {
+                sectionNoise = std::min(sectionNoise, t.noise);
             }
         }
         // close scores: the section cannot tell them apart (long lenses, short tracks); the full solves decide
@@ -1727,8 +1832,12 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
         } else {
             ok = r->initPair(pair, candidates[ci]);
             if (ok) {
+                r->twin = best.get();
                 ok = r->grow(1 << 30, base, span * 0.8);
             }
+        }
+        if (r->merged) {
+            continue;
         }
         if (!ok) {
             lost = r->lostMessage;
@@ -1749,6 +1858,11 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
             bestScore = sc;
             best = std::move(r);
         }
+        // the whole shot fits as well as the short section did: a wrong focal cannot do that
+        if ( (best->noise <= 1.08 * sectionNoise) && (best->cams.size() >= 0.95 * best->frameList().size()) &&
+             (best->cams.size() >= 40) ) {
+            break;
+        }
     }
     if (!best) {
         out->message = lost.empty() ? "could not start the solve: track again or change the focal settings" : lost;
@@ -1763,6 +1877,10 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
     std::ostringstream ss;
     ss.precision(2);
     ss << std::fixed << "solved " << out->cams.size() << " frames, " << out->nPoints << " points, error " << out->rms << " px" << note;
+    if ( out->focalSigma > 0.02 * rc2.medianFocal() ) {
+        ss << " - focal uncertain (+- " << std::setprecision(0) << 100 * out->focalSigma / rc2.medianFocal() << std::setprecision(2)
+           << " %): little parallax, set it to known / approximate if you can";
+    }
     if ( !rc2.lostMessage.empty() ) {
         ss << " - " << rc2.lostMessage;
     }
@@ -1812,9 +1930,7 @@ refineSolve(TrackSet& set, const SolveSettings& s, SolveResult* io, const Progre
 
         return false;
     }
-    for (auto& kv : rc.cams) {
-        rc.triangulateNew(kv.first, 0.3);
-    }
+    rc.triangulateAll(0.3);
     rc.finish(true);
     rc.write(io);
     io->ok = true;

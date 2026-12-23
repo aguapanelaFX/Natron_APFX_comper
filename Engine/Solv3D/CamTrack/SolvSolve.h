@@ -93,6 +93,7 @@ struct SolveResult
     std::map<int, SolvedCamera> cams;   // frame -> camera
     double k1 = 0, k2 = 0;               // lens (division model, see below)
     double lensCx = 0, lensCy = 0;       // distortion centre offset (half largest side units, y down)
+    double focalSigma = 0;               // uncertainty of the focal (pixels, one sigma; not saved)
     double readout = 0;                  // rolling shutter readout (0 = global shutter)
     double rms = 0;                      // whole solve (pixels)
     int keyA = 0, keyB = 0;

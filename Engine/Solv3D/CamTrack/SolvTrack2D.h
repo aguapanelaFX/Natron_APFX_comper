@@ -201,7 +201,8 @@ private:
 };
 
 // run fn(i) for i in [0, n) on all cores
-void parallelFor(int n, const std::function<void (int)>& fn);
+// (serial below minItems items)
+void parallelFor(int n, const std::function<void (int)>& fn, int minItems = 8);
 
 } // namespace SolvTrack
 

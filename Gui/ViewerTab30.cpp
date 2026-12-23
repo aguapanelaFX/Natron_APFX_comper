@@ -1042,10 +1042,6 @@ ViewerTab::onSecondInputNameChanged(const QString & text)
             _imp->infoWidget[1]->show();
             manageSlotsForInfoWidget(1, true);
             _imp->secondInputImage->setEnabled_natron(true);
-            if (_imp->compOperator == eViewerCompositingOperatorNone) {
-                //_imp->viewer->resetWipeControls();
-                setCompositingOperator(eViewerCompositingOperatorWipeUnder);
-            }
         }
     }
     abortViewersAndRefresh();
@@ -1090,20 +1086,7 @@ ViewerTab::onActiveInputsChanged()
         _imp->infoWidget[1]->show();
     }
 
-    bool autoWipe = getInternalNode()->isInputChangeRequestedFromViewer();
-
-    /*if ( ( (activeInputs[0] == -1) || (activeInputs[1] == -1) ) //only 1 input is valid
-         && ( op != eViewerCompositingOperatorNone) ) {
-        //setCompositingOperator(eViewerCompositingOperatorNone);
-        _imp->infoWidget[1]->hide();
-        manageSlotsForInfoWidget(1, false);
-        // _imp->secondInputImage->setEnabled_natron(false);
-       }
-       else*/if ( autoWipe && (activeInputs[0] != -1) && (activeInputs[1] != -1) && (activeInputs[0] != activeInputs[1])
-         && (op == eViewerCompositingOperatorNone) ) {
-        //_imp->viewer->resetWipeControls();
-        setCompositingOperator(eViewerCompositingOperatorWipeUnder);
-    }
+    // SOLVFX: changing the inputs never turns the wipe on: only its shortcut, button or menu do
 }
 
 void

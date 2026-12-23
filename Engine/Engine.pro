@@ -94,6 +94,7 @@ SOURCES += \
     Solv3D/SolvCameraTracker.cpp \
     Solv3D/CamTrack/SolvTrack2D.cpp \
     Solv3D/CamTrack/SolvSolve.cpp \
+    Solv3D/CamTrack/SolvBundle.cpp \
     SolvfxPathVars.cpp \
     EffectInstance.cpp \
     EffectInstancePrivate.cpp \
@@ -271,6 +272,7 @@ HEADERS += \
     Solv3D/SolvCameraTracker.h \
     Solv3D/CamTrack/SolvTrack2D.h \
     Solv3D/CamTrack/SolvSolve.h \
+    Solv3D/CamTrack/SolvBundle.h \
     SolvfxPathVars.h \
     SolvfxPerf.h \
     EffectInstance.h \

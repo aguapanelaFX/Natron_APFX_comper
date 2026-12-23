@@ -15,7 +15,7 @@ namespace SolvTrack {
 
 // ================================================================ helpers
 
-void parallelFor(int n, const std::function<void (int)>& fn)
+void parallelFor(int n, const std::function<void (int)>& fn, int minItems)
 {
     if (n <= 0) {
         return;
@@ -25,7 +25,7 @@ void parallelFor(int n, const std::function<void (int)>& fn)
         nt = 1;
     }
     nt = std::min(nt, n);
-    if (nt == 1 || n < 8) {
+    if (nt == 1 || n < minItems) {
         for (int i = 0; i < n; ++i) {
             fn(i);
         }

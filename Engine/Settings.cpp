@@ -1154,6 +1154,7 @@ Settings::initializeKnobsViewers()
     _autoWipe->setName("autoWipeForViewer");
     _autoWipe->setHintToolTip( tr("When checked, the wipe tool of the viewer will be automatically enabled "
                                   "when the mouse is hovering the viewer and changing an input of a viewer." ) );
+    _autoWipe->setSecretByDefault(true);    // SOLVFX: the wipe never turns on by itself
     _viewersTab->addKnob(_autoWipe);
 
     _solvfx3DInvertDolly = AppManager::createKnob<KnobBool>( this, tr("3D viewer: invert dolly") );
@@ -1668,7 +1669,7 @@ Settings::setDefaultValues()
     _checkerboardColor2->setDefaultValue(0., 1);
     _checkerboardColor2->setDefaultValue(0., 2);
     _checkerboardColor2->setDefaultValue(0., 3);
-    _autoWipe->setDefaultValue(true);
+    _autoWipe->setDefaultValue(false);
     _solvfx3DInvertDolly->setDefaultValue(false);
     _autoProxyWhenScrubbingTimeline->setDefaultValue(true);
     _autoProxyLevel->setDefaultValue(1);
