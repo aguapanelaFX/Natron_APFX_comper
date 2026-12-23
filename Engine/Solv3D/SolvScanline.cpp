@@ -1116,13 +1116,13 @@ struct Shader
             uv.x = t.T[0].x * b0 + t.T[1].x * b1 + t.T[2].x * b2;
             uv.y = t.T[0].y * b0 + t.T[1].y * b1 + t.T[2].y * b2;
             // texture detail: size of the pixel's cone where it meets the surface
-            const double far = travelled + hit.t;
-            const double cone = stp.pixelFixed + stp.pixelAngle * far + hit.t * rough * rough;
+            const double distance = travelled + hit.t;
+            const double cone = stp.pixelFixed + stp.pixelAngle * distance + hit.t * rough * rough;
             const double lod = t.lodArea * cone * cone / std::max( 0.1, std::fabs( dot(N, d) ) );
             float lc[4] = { 0, 0, 0, 0 };
             double lp[eScanlinePassCount][3] = {};
             double op = 1.;
-            surface(stp, t, b0, b1, P, N, d * -1., uv, lod, far, x, y, si, nS, bounce, lc, lp, &op, 0);
+            surface(stp, t, b0, b1, P, N, d * -1., uv, lod, distance, x, y, si, nS, bounce, lc, lp, &op, 0);
             op = std::max( 0., std::min(1., op * t.mesh->material.opacity) );
             const double under = 1. - c[3];
             for (int ch = 0; ch < 4; ++ch) {

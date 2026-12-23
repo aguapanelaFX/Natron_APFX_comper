@@ -79,13 +79,13 @@ public:
     }
 
 private:
-    static void step4(const float* __restrict__ xr, const float* __restrict__ xi, int far, float* __restrict__ yr, float* __restrict__ yi,
+    static void step4(const float* __restrict__ xr, const float* __restrict__ xi, int gap, float* __restrict__ yr, float* __restrict__ yi,
                       int s, const float* w)
     {
         const float w1r = w[0], w1i = w[1], w2r = w[2], w2i = w[3], w3r = w[4], w3i = w[5];
-        const int f2 = 2 * far, f3 = 3 * far, s2 = 2 * s, s3 = 3 * s;
+        const int f2 = 2 * gap, f3 = 3 * gap, s2 = 2 * s, s3 = 3 * s;
         for (int q = 0; q < s; ++q) {
-            const float ar = xr[q], ai = xi[q], br = xr[q + far], bi = xi[q + far];
+            const float ar = xr[q], ai = xi[q], br = xr[q + gap], bi = xi[q + gap];
             const float cr = xr[q + f2], ci = xi[q + f2], dr = xr[q + f3], di = xi[q + f3];
             const float pr = ar + cr, pi = ai + ci, mr = ar - cr, mi = ai - ci;
             const float sr = br + dr, si = bi + di, jr = -(bi - di), ji = br - dr;

@@ -100,9 +100,9 @@ public:
         const int n = freeFocal ? 7 : 6;
         for (int it = 0; it < iterations; ++it) {
             Eigen::MatrixXd J(e.size(), n);
-            const double far = std::max( 1e-6, scale(*p) );
+            const double reach = std::max( 1e-6, scale(*p) );
             for (int k = 0; k < n; ++k) {
-                const double h = k < 3 ? 1e-6 : (k < 6 ? 1e-6 * far : 1e-5 * p->f);
+                const double h = k < 3 ? 1e-6 : (k < 6 ? 1e-6 * reach : 1e-5 * p->f);
                 Eigen::VectorXd d = Eigen::VectorXd::Zero(7), a, b;
                 d[k] = h;
                 errors(moved(*p, d), &a);

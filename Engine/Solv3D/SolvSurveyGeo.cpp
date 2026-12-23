@@ -258,13 +258,13 @@ SurveyGeo::snap(Snap mode, const View& v, const Vec3& o, const Vec3& d, double x
         return true;
     }
     // the closest ones in the picture, until one is not hidden
-    std::vector<std::pair<double, int> > near;
+    std::vector<std::pair<double, int> > found;
     if (mode == eSnapVertex) {
         for (size_t i = 0; i < _points.size(); ++i) {
             if (v.front[i]) {
                 const double q = std::hypot(v.x[i] - x, v.y[i] - y);
                 if (q <= radius) {
-                    near.push_back( std::make_pair( q, (int)i ) );
+                    found.push_back( std::make_pair( q, (int)i ) );
                 }
             }
         }
@@ -278,12 +278,12 @@ SurveyGeo::snap(Snap mode, const View& v, const Vec3& o, const Vec3& d, double x
             const double u = l > 1e-12 ? std::max( 0., std::min( 1., ( (x - ax) * ex + (y - ay) * ey ) / l ) ) : 0.;
             const double q = std::hypot(ax + u * ex - x, ay + u * ey - y);
             if (q <= radius) {
-                near.push_back( std::make_pair( q, (int)i ) );
+                found.push_back( std::make_pair( q, (int)i ) );
             }
         }
     }
-    std::sort( near.begin(), near.end() );
-    for (const std::pair<double, int>& c : near) {
+    std::sort( found.begin(), found.end() );
+    for (const std::pair<double, int>& c : found) {
         Vec3 p;
         if (mode == eSnapVertex) {
             p = _points[c.second];

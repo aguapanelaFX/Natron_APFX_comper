@@ -1900,22 +1900,22 @@ public:
         fShared = cams[startAt].f;
         keyA = keyB = startAt;
         for (int dir : { 1, -1 }) {
-            int near = startAt;
+            int closest = startAt;
             for (int t = startAt + dir; (t >= frames.front()) && (t <= frames.back()); t += dir) {
                 if ( !known.count(t) || (known[t].size() < 4) ) {
                     continue;
                 }
-                cams[t] = cams[near];
+                cams[t] = cams[closest];
                 double c = fitKnown(t, known[t], varying(), 40);
                 if (c / known[t].size() > 60) {
                     // too far from the last one: look everywhere, with the focal that is known now
-                    c = lineUp(t, known[t], std::vector<double>(1, cams[near].f), varying());
+                    c = lineUp(t, known[t], std::vector<double>(1, cams[closest].f), varying());
                 }
                 if (c / known[t].size() > 9. * std::log1p( std::pow(0.05 * w, 2) / 9. )) {
                     cams.erase(t);
                     continue;
                 }
-                near = t;
+                closest = t;
                 keyB = t;
             }
         }
