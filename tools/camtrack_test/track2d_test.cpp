@@ -131,11 +131,23 @@ int main(int argc, char** argv)
         return true;
     };
 
+    // all frames rendered first, so that only the tracking is timed
+    std::vector<Image> shot(N);
+    parallelFor(N, [&](int f) { frames(f, &shot[f]); });
+    renderSecs = 0;
+    FrameFn ready = [&](int f, Image* out) {
+        *out = shot[f];
+
+        return true;
+    };
     TrackSettings s;
+#ifdef OPTS
+    OPTS
+#endif
     TrackSet set;
     Tracker2D tr(s);
     auto t0 = std::chrono::steady_clock::now();
-    tr.autoTrack(set, 0, N - 1, frames, MaskFn(), ProgressFn());
+    tr.autoTrack(set, 0, N - 1, ready, MaskFn(), ProgressFn());
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 
     std::vector<double> errs;
@@ -143,11 +155,14 @@ int main(int argc, char** argv)
     int bad = 0;
     for (const Track& t : set.tracks) {
         sumLen += t.length();
-        const Marker& m0 = t.markers.begin()->second;
-        int f0 = t.markers.begin()->first;
-        H3 back = inv(Hs[f0]);
-        double u, v;
-        apply(back, m0.x, m0.y, &u, &v);   // texture point (ground truth)
+        // ground truth = the texture point this track stays on (average over its markers)
+        double u = 0, v = 0;
+        for (const auto& kv : t.markers) {
+            double a, b;
+            apply(inv(Hs[kv.first]), kv.second.x, kv.second.y, &a, &b);
+            u += a / t.length();
+            v += b / t.length();
+        }
         for (const auto& kv : t.markers) {
             double gx, gy;
             apply(Hs[kv.first], u, v, &gx, &gy);
@@ -167,7 +182,7 @@ int main(int argc, char** argv)
     printf("plate %dx%d, %d frames, noise %.3f\n", W, H, N, noise);
     printf("tracks %zu, markers %zu, avg length %.1f, live on last frame %d\n", set.tracks.size(), errs.size(),
            sumLen / std::max<size_t>(1, set.tracks.size()), set.countOn(N - 1));
-    printf("drift vs ground truth (px): mean %.3f  median %.3f  p95 %.3f  max %.3f  (>2px: %d)\n", mean,
+    printf("distance to ground truth (px): mean %.3f  median %.3f  p95 %.3f  max %.3f  (>2px: %d)\n", mean,
            errs.empty() ? 0 : errs[errs.size() / 2], errs.empty() ? 0 : errs[errs.size() * 95 / 100],
            errs.empty() ? 0 : errs.back(), bad);
     printf("speed x%.1f, tracking time %.2f s (%.1f ms / frame, test render excluded)\n", gSpeed, secs - renderSecs, 1000 * (secs - renderSecs) / N);

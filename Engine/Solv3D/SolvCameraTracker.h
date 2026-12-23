@@ -70,6 +70,7 @@ private:
         eJobAuto = 0,
         eJobUserForward,
         eJobUserBackward,
+        eJobRetrack,
         eJobSolve,
         eJobRefine
     };
@@ -95,6 +96,7 @@ private:
     void clearSolve();
     void writeOutputs();
     void deleteRejected(bool unsolvedOnly);
+    void applyTrackPreset(int i);
     void exportCamera();
     double pxPerMm() const;
     // lens from straight lines
@@ -151,7 +153,10 @@ private:
     KnobBoolWPtr _solveCenter, _drawLensLines;
     KnobButtonWPtr _newLensLine, _clearLensLines, _calcLens;
     KnobStringWPtr _lensLinesData;
-    KnobButtonWPtr _solveBtn, _refineBtn, _clearSolveBtn;
+    KnobButtonWPtr _solveBtn, _refineBtn, _clearSolveBtn, _retrackBtn;
+    KnobChoiceWPtr _trackPreset;
+    KnobDoubleWPtr _adaptive, _merge;
+    KnobBoolWPtr _bothWays;
     KnobStringWPtr _solveData;
     // refine
     KnobDoubleWPtr _solveError, _maxTrackError, _errorCurve, _countCurve;

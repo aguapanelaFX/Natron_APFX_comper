@@ -10,6 +10,9 @@
 #include <thread>
 #include <sstream>
 #include <cstring>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
 
 namespace SolvTrack {
 
@@ -70,46 +73,51 @@ float sample(const Image& img, float x, float y)
 // separable [1 4 6 4 1]/16 blur, edges clamped
 static Image blur5(const Image& src)
 {
-    Image tmp(src.w, src.h), dst(src.w, src.h);
-    const float k[5] = { 1.f / 16, 4.f / 16, 6.f / 16, 4.f / 16, 1.f / 16 };
-    for (int y = 0; y < src.h; ++y) {
-        const float* s = &src.px[(size_t)y * src.w];
-        float* d = &tmp.px[(size_t)y * src.w];
-        for (int x = 0; x < src.w; ++x) {
-            float acc = 0;
-            for (int i = -2; i <= 2; ++i) {
-                int xx = std::min(std::max(x + i, 0), src.w - 1);
-                acc += k[i + 2] * s[xx];
-            }
-            d[x] = acc;
-        }
+    const int w = src.w, h = src.h;
+    Image tmp(w, h), dst(w, h);
+    if (w < 5 || h < 5) {
+        return src;
     }
-    for (int y = 0; y < src.h; ++y) {
-        float* d = &dst.px[(size_t)y * src.w];
-        for (int x = 0; x < src.w; ++x) {
-            float acc = 0;
-            for (int i = -2; i <= 2; ++i) {
-                int yy = std::min(std::max(y + i, 0), src.h - 1);
-                acc += k[i + 2] * tmp.px[(size_t)yy * src.w + x];
+    parallelFor((h + 31) / 32, [&](int c) {
+        for (int y = c * 32; y < std::min(h, (c + 1) * 32); ++y) {
+            // vertical, then horizontal on the finished row
+            const float* r[5];
+            for (int i = 0; i < 5; ++i) {
+                r[i] = &src.px[(size_t)std::min(std::max(y + i - 2, 0), h - 1) * w];
             }
-            d[x] = acc;
+            float* t = &tmp.px[(size_t)y * w];
+            for (int x = 0; x < w; ++x) {
+                t[x] = (r[0][x] + r[4][x] + 4.f * (r[1][x] + r[3][x]) + 6.f * r[2][x]) * (1.f / 16);
+            }
+            float* d = &dst.px[(size_t)y * w];
+            for (int x = 2; x < w - 2; ++x) {
+                d[x] = (t[x - 2] + t[x + 2] + 4.f * (t[x - 1] + t[x + 1]) + 6.f * t[x]) * (1.f / 16);
+            }
+            const int edge[4] = { 0, 1, w - 2, w - 1 };
+            for (int x : edge) {
+                auto at = [&](int i) { return t[std::min(std::max(i, 0), w - 1)]; };
+                d[x] = (at(x - 2) + at(x + 2) + 4.f * (at(x - 1) + at(x + 1)) + 6.f * t[x]) * (1.f / 16);
+            }
         }
-    }
+    }, 2);
     return dst;
 }
 
-static void gradients(const Image& img, Image* gx, Image* gy)
+void toTrackingSpace(Image* img)
 {
-    *gx = Image(img.w, img.h);
-    *gy = Image(img.w, img.h);
-    for (int y = 0; y < img.h; ++y) {
-        int ym = std::max(y - 1, 0), yp = std::min(y + 1, img.h - 1);
-        for (int x = 0; x < img.w; ++x) {
-            int xm = std::max(x - 1, 0), xp = std::min(x + 1, img.w - 1);
-            gx->at(x, y) = 0.5f * (img.at(xp, y) - img.at(xm, y));
-            gy->at(x, y) = 0.5f * (img.at(x, yp) - img.at(x, ym));
+    const int h = img->h, w = img->w;
+    parallelFor((h + 31) / 32, [&](int c) {
+        for (size_t i = (size_t)c * 32 * w; i < (size_t)std::min(h, (c + 1) * 32) * w; ++i) {
+            const float v = img->px[i];
+            if (!(v > 0.f)) {
+                img->px[i] = 0.f;                       // negative, NaN
+            } else if (v <= 1.f) {
+                img->px[i] = std::sqrt(v);
+            } else {
+                img->px[i] = 1.f + 0.5f * std::log(std::min(v, 1e6f));
+            }
         }
-    }
+    }, 2);
 }
 
 std::shared_ptr<Pyramid> buildPyramid(const Image& grey, int nLevels, int frame)
@@ -125,23 +133,23 @@ std::shared_ptr<Pyramid> buildPyramid(const Image& grey, int nLevels, int frame)
     p->levels[0].img = blur5(grey);
     for (int l = 1; l < nLevels; ++l) {
         const Image& prev = p->levels[l - 1].img;
-        if (prev.w < 16 || prev.h < 16) {
+        if (prev.w < 32 || prev.h < 32) {
             p->levels.resize(l);
             break;
         }
-        Image b = blur5(prev);
-        Image d(std::max(1, prev.w / 2), std::max(1, prev.h / 2));
+        // level 0 is already smooth: only the box average is needed on the way to level 1
+        const Image b = l == 1 ? Image() : blur5(prev);
+        const Image& s = l == 1 ? prev : b;
+        Image d(prev.w / 2, prev.h / 2);
         for (int y = 0; y < d.h; ++y) {
+            const float* r0 = &s.px[(size_t)(2 * y) * s.w];
+            const float* r1 = r0 + s.w;
+            float* o = &d.px[(size_t)y * d.w];
             for (int x = 0; x < d.w; ++x) {
-                int x0 = 2 * x, y0 = 2 * y;
-                int x1 = std::min(x0 + 1, prev.w - 1), y1 = std::min(y0 + 1, prev.h - 1);
-                d.at(x, y) = 0.25f * (b.at(x0, y0) + b.at(x1, y0) + b.at(x0, y1) + b.at(x1, y1));
+                o[x] = 0.25f * (r0[2 * x] + r0[2 * x + 1] + r1[2 * x] + r1[2 * x + 1]);
             }
         }
-        p->levels[l].img = d;
-    }
-    for (PyramidLevel& lv : p->levels) {
-        gradients(lv.img, &lv.gx, &lv.gy);
+        p->levels[l].img = std::move(d);
     }
     return p;
 }
@@ -258,25 +266,175 @@ Tracker2D::Tracker2D(const TrackSettings& s)
     if (_s.patternSize % 2 == 0) {
         _s.patternSize += 1;
     }
-    _s.patternSize = std::max(7, _s.patternSize);
+    _s.patternSize = std::min(101, std::max(7, _s.patternSize));
     _half = _s.patternSize / 2;
     _levels = pyramidLevelsFor(_s);
+    _fineAffine = _s.affine;
 }
 
-void Tracker2D::takeKey(State& st, const Pyramid& pyr, double x, double y) const
+const float kOutside = -1e9f;
+
+// patch of (2 half + 1)^2 samples around (cx, cy), warped by A; samples outside the image = kOutside
+static void samplePatch(const Image& im, double cx, double cy, const double A[4], int half, float* out)
 {
-    int L = (int)pyr.levels.size();
-    st.tmpl.assign(L, std::vector<float>());
-    for (int l = 0; l < L; ++l) {
-        double sc = std::ldexp(1.0, -l);
-        const Image& im = pyr.levels[l].img;
-        std::vector<float>& t = st.tmpl[l];
-        t.resize((size_t)(2 * _half + 1) * (2 * _half + 1));
-        size_t k = 0;
-        for (int dy = -_half; dy <= _half; ++dy) {
-            for (int dx = -_half; dx <= _half; ++dx) {
-                t[k++] = sample(im, (float)(x * sc + dx), (float)(y * sc + dy));
+    const int side = 2 * half + 1;
+    const double ex = half * (std::fabs(A[0]) + std::fabs(A[1])), ey = half * (std::fabs(A[2]) + std::fabs(A[3]));
+    const bool inside = (cx - ex >= 0.5) && (cy - ey >= 0.5) && (cx + ex < im.w - 1.5) && (cy + ey < im.h - 1.5);
+    if (inside && A[0] == 1 && A[1] == 0 && A[2] == 0 && A[3] == 1) {
+        // plain shift: the same weights everywhere
+        const double u = cx - half - 0.5, v = cy - half - 0.5;
+        const int x0 = (int)u, y0 = (int)v;
+        const float fx = (float)(u - x0), fy = (float)(v - y0);
+        const float w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        for (int y = 0; y < side; ++y) {
+            const float* a = &im.px[(size_t)(y0 + y) * im.w + x0];
+            const float* b = a + im.w;
+            float* o = out + y * side;
+            for (int x = 0; x < side; ++x) {
+                o[x] = w00 * a[x] + w10 * a[x + 1] + w01 * b[x] + w11 * b[x + 1];
             }
+        }
+        return;
+    }
+    const float ax = (float)A[0], ay = (float)A[2];
+    for (int y = 0; y < side; ++y) {
+        const int dy = y - half;
+        const float ux = (float)(cx - 0.5 + A[1] * dy - A[0] * half), uy = (float)(cy - 0.5 + A[3] * dy - A[2] * half);
+        float* o = out + y * side;
+        for (int x = 0; x < side; ++x) {
+            const float u = ux + ax * x, v = uy + ay * x;
+            if (!inside && !(u >= 0 && v >= 0 && u < im.w - 1 && v < im.h - 1)) {     // also NaN
+                o[x] = kOutside;
+                continue;
+            }
+            const int x0 = (int)u, y0 = (int)v;
+            const float fx = u - x0, fy = v - y0;
+            const float* p = &im.px[(size_t)y0 * im.w + x0];
+            const float a = p[0] + (p[1] - p[0]) * fx, b = p[im.w] + (p[im.w + 1] - p[im.w]) * fx;
+            o[x] = a + (b - a) * fy;
+        }
+    }
+}
+
+// inverse of a symmetric n x n matrix (n <= 8), Cholesky; false if singular
+static bool invertSym(const double* H, int n, double* inv)
+{
+    double L[64] = { 0 };
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j <= i; ++j) {
+            double s = H[i * n + j];
+            for (int k = 0; k < j; ++k) {
+                s -= L[i * 8 + k] * L[j * 8 + k];
+            }
+            if (i == j) {
+                if (s <= 1e-9 * H[i * n + i] || s <= 1e-14) {
+                    return false;
+                }
+                L[i * 8 + i] = std::sqrt(s);
+            } else {
+                L[i * 8 + j] = s / L[j * 8 + j];
+            }
+        }
+    }
+    for (int c = 0; c < n; ++c) {
+        double z[8];
+        for (int i = 0; i < n; ++i) {
+            double s = i == c ? 1 : 0;
+            for (int k = 0; k < i; ++k) {
+                s -= L[i * 8 + k] * z[k];
+            }
+            z[i] = s / L[i * 8 + i];
+        }
+        for (int i = n - 1; i >= 0; --i) {
+            for (int k = i + 1; k < n; ++k) {
+                z[i] -= L[k * 8 + i] * z[k];
+            }
+            z[i] /= L[i * 8 + i];
+            inv[i * n + c] = z[i];
+        }
+    }
+    return true;
+}
+
+// values solved per pixel: shift x y, [4 affine], [gain, bias]. Affine terms use offsets / half.
+static inline void rowTerms(const Tracker2D::KeyLevel& K, int half, int k, int dx, int dy, bool affine, bool gain, float* J)
+{
+    int j = 0;
+    const float gx = K.gx[k], gy = K.gy[k];
+    J[j++] = gx;
+    J[j++] = gy;
+    if (affine) {
+        const float x = (float)dx / half, y = (float)dy / half;
+        J[j++] = gx * x;
+        J[j++] = gx * y;
+        J[j++] = gy * x;
+        J[j++] = gy * y;
+    }
+    if (gain) {
+        J[j++] = K.T[k];
+        J[j++] = 1.f;
+    }
+}
+
+void Tracker2D::takeKey(State& st, const Pyramid& pyr, double x, double y, int maxLevels) const
+{
+    const int L = std::min((int)pyr.levels.size(), maxLevels), half = _half, side = 2 * half + 1, bside = side + 2;
+    const double I2[4] = { 1, 0, 0, 1 };
+    std::vector<float> big((size_t)bside * bside);
+    st.key.resize(L);
+    for (int l = 0; l < L; ++l) {
+        KeyLevel& K = st.key[l];
+        const double sc = std::ldexp(1.0, -l);
+        K.n = 0;
+        samplePatch(pyr.levels[l].img, x * sc, y * sc, I2, half + 1, big.data());
+        K.T.resize((size_t)side * side);
+        K.gx.resize(K.T.size());
+        K.gy.resize(K.T.size());
+        bool out = false;
+        double mean = 0;
+        for (int v = 0; v < side; ++v) {
+            const float* r = &big[(size_t)(v + 1) * bside + 1];
+            for (int u = 0; u < side; ++u) {
+                const size_t k = (size_t)v * side + u;
+                out = out || r[u - 1] == kOutside || r[u + 1] == kOutside || r[u - bside] == kOutside || r[u + bside] == kOutside;
+                K.T[k] = r[u];
+                K.gx[k] = 0.5f * (r[u + 1] - r[u - 1]);
+                K.gy[k] = 0.5f * (r[u + bside] - r[u - bside]);
+                mean += r[u];
+            }
+        }
+        if (out) {
+            continue;       // too close to the edge on this level
+        }
+        K.mean = (float)(mean / K.T.size());
+        for (float& t : K.T) {
+            t -= K.mean;
+        }
+        const bool affine = (l == 0) && _fineAffine;
+        const int n = 2 + (affine ? 4 : 0) + (_s.gain ? 2 : 0);
+        float H[64] = { 0 }, J[8];
+        int k = 0;
+        for (int dy = -half; dy <= half; ++dy) {
+            for (int dx = -half; dx <= half; ++dx, ++k) {
+                rowTerms(K, half, k, dx, dy, affine, _s.gain, J);
+                for (int a = 0; a < n; ++a) {
+                    for (int b = 0; b <= a; ++b) {
+                        H[a * n + b] += J[a] * J[b];
+                    }
+                }
+            }
+        }
+        double Hd[64];
+        for (int a = 0; a < n; ++a) {
+            for (int b = 0; b <= a; ++b) {
+                Hd[a * n + b] = Hd[b * n + a] = H[a * n + b];
+            }
+        }
+        for (int a = 0; a < n; ++a) {
+            Hd[a * n + a] = Hd[a * n + a] * (1 + 1e-5) + 1e-9;
+        }
+        if (invertSym(Hd, n, K.inv)) {
+            K.n = n;
         }
     }
     st.keyX = x;
@@ -289,168 +447,157 @@ void Tracker2D::takeKey(State& st, const Pyramid& pyr, double x, double y) const
     st.a22 = 1;
 }
 
-// solve n x n (n <= 8) symmetric system with Cholesky; returns false if singular
-static bool solveSym(double* H, double* g, int n, double* out)
+// inverse compositional alignment of the key on one level; score = match (ZNCC) of the last step
+static bool alignLevel(const Image& im, const Tracker2D::KeyLevel& K, int half, double& cx, double& cy, double A[4],
+                       bool affine, bool gain, int maxIter, float* score)
 {
-    double L[64];
-    std::memset(L, 0, sizeof(L));
-    for (int i = 0; i < n; ++i) {
-        for (int j = 0; j <= i; ++j) {
-            double s = H[i * n + j];
-            for (int k = 0; k < j; ++k) {
-                s -= L[i * 8 + k] * L[j * 8 + k];
-            }
-            if (i == j) {
-                if (s <= 1e-12) {
-                    return false;
-                }
-                L[i * 8 + i] = std::sqrt(s);
-            } else {
-                L[i * 8 + j] = s / L[j * 8 + j];
-            }
-        }
+    if (K.n == 0) {
+        return false;
     }
-    double z[8];
-    for (int i = 0; i < n; ++i) {
-        double s = g[i];
-        for (int k = 0; k < i; ++k) {
-            s -= L[i * 8 + k] * z[k];
-        }
-        z[i] = s / L[i * 8 + i];
-    }
-    for (int i = n - 1; i >= 0; --i) {
-        double s = z[i];
-        for (int k = i + 1; k < n; ++k) {
-            s -= L[k * 8 + i] * out[k];
-        }
-        out[i] = s / L[i * 8 + i];
-    }
-    return true;
-}
-
-// Gauss-Newton alignment of the template on one level.
-// params: tx ty [a11 a12 a21 a22] [gain bias]
-static bool alignLevel(const PyramidLevel& lv, const std::vector<float>& tmpl, int half,
-                       double& cx, double& cy, double A[4], double& ga, double& gb,
-                       bool doAffine, bool doGain, int maxIter)
-{
-    const int nA = doAffine ? 4 : 0;
-    const int n = 2 + nA + (doGain ? 2 : 0);
-    const int side = 2 * half + 1;
+    const int side = 2 * half + 1, N = side * side, n = K.n;
+    float I[101 * 101 + 1], R[101 * 101 + 1];
+    double g = 1, b = K.mean, sigma = -1;
+    double lastStep = 1e9;
     for (int it = 0; it < maxIter; ++it) {
-        double H[64], g[8];
-        std::memset(H, 0, sizeof(double) * n * n);
-        std::memset(g, 0, sizeof(double) * n);
-        double J[8];
-        size_t k = 0;
-        int used = 0;
-        for (int dy = -half; dy <= half; ++dy) {
-            for (int dx = -half; dx <= half; ++dx, ++k) {
-                float wx = (float)(cx + A[0] * dx + A[1] * dy);
-                float wy = (float)(cy + A[2] * dx + A[3] * dy);
-                if (wx < 1 || wy < 1 || wx > lv.img.w - 1 || wy > lv.img.h - 1) {
-                    continue;
+        samplePatch(im, cx, cy, A, half, I);
+        if (it == 0 && gain) {
+            // starting gain / bias from the two patches
+            double sI = 0, sT = 0, sTT = 0, sIT = 0;
+            int m = 0;
+            for (int k = 0; k < N; ++k) {
+                if (I[k] != kOutside) {
+                    sI += I[k];
+                    sT += K.T[k];
+                    sTT += (double)K.T[k] * K.T[k];
+                    sIT += (double)I[k] * K.T[k];
+                    ++m;
                 }
-                float I = sample(lv.img, wx, wy);
-                float Ix = sample(lv.gx, wx, wy);
-                float Iy = sample(lv.gy, wx, wy);
-                float T = tmpl[k];
-                double r = I - (ga * T + gb);
-                // Huber weight (robust to partial occlusion / specular)
-                const double hk = 0.08;
-                double w = std::fabs(r) <= hk ? 1.0 : hk / std::fabs(r);
-                int j = 0;
-                J[j++] = Ix;
-                J[j++] = Iy;
-                if (doAffine) {
-                    J[j++] = Ix * dx;
-                    J[j++] = Ix * dy;
-                    J[j++] = Iy * dx;
-                    J[j++] = Iy * dy;
-                }
-                if (doGain) {
-                    J[j++] = -T;
-                    J[j++] = -1;
-                }
-                for (int a = 0; a < n; ++a) {
-                    g[a] -= w * J[a] * r;
-                    for (int b = 0; b <= a; ++b) {
-                        H[a * n + b] += w * J[a] * J[b];
-                    }
-                }
-                ++used;
             }
+            if (m < N / 3) {
+                return false;
+            }
+            const double vt = sTT - sT * sT / m;
+            g = vt > 1e-12 ? (sIT - sI * sT / m) / vt : 1;
+            g = std::min(std::max(g, 0.3), 3.);     // far from the match the fit means nothing
+            b = (sI - g * sT) / m;
         }
-        if (used < side * side / 3) {
+        const float fg = (float)g, fb = (float)b;
+        double sum = 0;
+        int m = 0;
+        for (int k = 0; k < N; ++k) {
+            const bool ok = I[k] != kOutside;
+            R[k] = ok ? I[k] - fg * K.T[k] - fb : 0.f;
+            sum += std::fabs(R[k]);
+            m += ok;
+        }
+        if (m < N / 3) {
             return false;
         }
-        for (int a = 0; a < n; ++a) {
-            for (int b = a + 1; b < n; ++b) {
-                H[a * n + b] = H[b * n + a];
+        sigma = 1.2533 * sum / m;                   // noise + mismatch level
+        const float lim = (float)std::max(1e-4, 1.6 * sigma);
+        double q[8] = { 0 };
+        for (int y = 0; y < side; ++y) {
+            // sums per row: the affine terms are the shift terms times the offset
+            float s0 = 0, s1 = 0, s0x = 0, s1x = 0, st = 0, sb = 0;
+            const float* r = R + y * side;
+            const float* gx = &K.gx[(size_t)y * side];
+            const float* gy = &K.gy[(size_t)y * side];
+            const float* T = &K.T[(size_t)y * side];
+            for (int x = 0; x < side; ++x) {
+                const float w = std::min(lim, std::max(-lim, r[x]));   // Huber
+                s0 += w * gx[x];
+                s1 += w * gy[x];
+                s0x += w * gx[x] * (x - half);
+                s1x += w * gy[x] * (x - half);
+                st += w * T[x];
+                sb += w;
             }
-            H[a * n + a] *= 1.0 + 1e-4;    // light Levenberg damping
-            H[a * n + a] += 1e-9;
+            int j = 0;
+            q[j++] += s0;
+            q[j++] += s1;
+            if (affine) {
+                const double dy = (double)(y - half) / half;
+                q[j++] += s0x / half;
+                q[j++] += s0 * dy;
+                q[j++] += s1x / half;
+                q[j++] += s1 * dy;
+            }
+            if (gain) {
+                q[j++] += st;
+                q[j++] += sb;
+            }
         }
         double d[8];
-        if (!solveSym(H, g, n, d)) {
-            return false;
-        }
-        // limit a single step (keeps coarse levels stable)
-        double stepLen = std::sqrt(d[0] * d[0] + d[1] * d[1]);
-        if (stepLen > half) {
-            double s = half / stepLen;
-            for (int a = 0; a < n; ++a) {
-                d[a] *= s;
+        for (int i = 0; i < n; ++i) {
+            d[i] = 0;
+            for (int j = 0; j < n; ++j) {
+                d[i] += K.inv[i * n + j] * q[j];
             }
         }
-        cx += d[0];
-        cy += d[1];
-        int j = 2;
-        if (doAffine) {
-            A[0] += d[j++];
-            A[1] += d[j++];
-            A[2] += d[j++];
-            A[3] += d[j++];
+        const double ig = 1 / std::max(0.1, g);
+        double tx = d[0] * ig, ty = d[1] * ig;
+        double D[4] = { 0, 0, 0, 0 };
+        if (affine) {
+            for (int i = 0; i < 4; ++i) {
+                D[i] = d[2 + i] * ig / half;
+            }
         }
-        if (doGain) {
-            ga += d[j++];
-            gb += d[j++];
-            ga = std::min(std::max(ga, 0.2), 5.0);
+        if (gain) {
+            g = std::min(std::max(g + d[n - 2], 0.1), 10.);
+            b += d[n - 1];
         }
-        if (stepLen < 0.005) {
+        const double len = std::hypot(tx, ty);
+        if (len > half) {
+            const double s = half / len;
+            tx *= s;
+            ty *= s;
+            for (double& v : D) {
+                v *= s;
+            }
+        }
+        // W <- W o (1 + D, t)^-1
+        const double a = 1 + D[0], bb = D[1], c = D[2], e = 1 + D[3], det = a * e - bb * c;
+        if (!(det > 0.3 && det < 3)) {
+            return false;
+        }
+        const double i0 = e / det, i1 = -bb / det, i2 = -c / det, i3 = a / det;
+        const double n0 = A[0] * i0 + A[1] * i2, n1 = A[0] * i1 + A[1] * i3, n2 = A[2] * i0 + A[3] * i2, n3 = A[2] * i1 + A[3] * i3;
+        A[0] = n0;
+        A[1] = n1;
+        A[2] = n2;
+        A[3] = n3;
+        cx -= A[0] * tx + A[1] * ty;
+        cy -= A[2] * tx + A[3] * ty;
+        const double step = len + (std::fabs(D[0]) + std::fabs(D[1]) + std::fabs(D[2]) + std::fabs(D[3])) * half;
+        if (step < 0.004 || (it > 6 && step > 0.95 * lastStep && step < 0.03)) {
             break;
         }
+        lastStep = step;
     }
-    // reject degenerate warps
-    double det = A[0] * A[3] - A[1] * A[2];
-    return det > 0.25 && det < 4.0 && std::isfinite(cx) && std::isfinite(cy);
-}
-
-static float zncc(const PyramidLevel& lv, const std::vector<float>& tmpl, int half,
-                  double cx, double cy, const double A[4])
-{
-    double st = 0, si = 0, stt = 0, sii = 0, sti = 0;
-    int n = 0;
-    size_t k = 0;
-    for (int dy = -half; dy <= half; ++dy) {
-        for (int dx = -half; dx <= half; ++dx, ++k) {
-            float wx = (float)(cx + A[0] * dx + A[1] * dy);
-            float wy = (float)(cy + A[2] * dx + A[3] * dy);
-            double I = sample(lv.img, wx, wy);
-            double T = tmpl[k];
-            st += T;
-            si += I;
-            stt += T * T;
-            sii += I * I;
-            sti += T * I;
-            ++n;
+    const double det = A[0] * A[3] - A[1] * A[2];
+    if (!(det > 0.25 && det < 4.0) || !std::isfinite(cx) || !std::isfinite(cy)) {
+        return false;
+    }
+    if (score) {
+        samplePatch(im, cx, cy, A, half, I);
+        double sI = 0, sII = 0, sIT = 0, sT = 0, sTT = 0;
+        int m = 0;
+        for (int k = 0; k < N; ++k) {
+            if (I[k] == kOutside) {
+                continue;
+            }
+            const double v = I[k] - b, t = K.T[k];
+            sI += v;
+            sII += v * v;
+            sT += t;
+            sTT += t * t;
+            sIT += v * t;
+            ++m;
         }
+        const double vi = sII - sI * sI / std::max(1, m), vt = sTT - sT * sT / std::max(1, m);
+        *score = (m < N / 2 || vi <= 1e-10 || vt <= 1e-10) ? 0.f : (float)((sIT - sI * sT / m) / std::sqrt(vi * vt));
     }
-    double vt = stt - st * st / n, vi = sii - si * si / n;
-    if (vt <= 1e-10 || vi <= 1e-10) {
-        return 0.f;
-    }
-    return (float)((sti - st * si / n) / std::sqrt(vt * vi));
+    return true;
 }
 
 // intensity-weighted centroid of a round marker (bright or dark)
@@ -493,36 +640,32 @@ static bool markerCentroid(const PyramidLevel& lv, int half, bool bright, double
 
 float Tracker2D::step(State& st, const Pyramid& pyr) const
 {
-    int L = std::min((int)pyr.levels.size(), (int)st.tmpl.size());
+    const int L = std::min((int)pyr.levels.size(), (int)st.key.size());
     if (L <= 0) {
         return -1.f;
     }
     double px = st.x + st.vx, py = st.y + st.vy;     // constant-velocity prediction
     double A[4] = { st.a11, st.a12, st.a21, st.a22 };
-    double ga = 1, gb = 0;
-    bool ok = true;
+    float score = -1.f;
     for (int l = L - 1; l >= 0; --l) {
-        double sc = std::ldexp(1.0, -l);
+        const double sc = std::ldexp(1.0, -l);
         double cx = px * sc, cy = py * sc;
-        bool fine = (l == 0);
-        ok = alignLevel(pyr.levels[l], st.tmpl[l], _half, cx, cy, A, ga, gb,
-                        fine && _s.affine, _s.gain, fine ? 20 : 10);
-        if (!ok) {
-            if (l > 0) {
-                // a coarse level can fail on flat areas: keep the prediction and go on
-                ok = true;
-                continue;
+        double Al[4] = { A[0], A[1], A[2], A[3] };
+        const bool fine = l == 0;
+        const bool affine = fine && _fineAffine;
+        if (alignLevel(pyr.levels[l].img, st.key[l], _half, cx, cy, Al, affine, _s.gain, fine ? 25 : 8, fine ? &score : nullptr)) {
+            px = cx / sc;
+            py = cy / sc;
+            if (affine) {
+                std::copy(Al, Al + 4, A);
             }
-            break;
+        } else if (fine) {
+            return -1.f;
         }
-        px = cx / sc;
-        py = cy / sc;
-    }
-    if (!ok) {
-        return -1.f;
+        // (a coarse level can fail on flat areas or near the edge: the prediction is kept)
     }
     const Image& im0 = pyr.levels[0].img;
-    double ext = _half * std::max(std::fabs(A[0]) + std::fabs(A[1]), std::fabs(A[2]) + std::fabs(A[3])) + 1;
+    const double ext = _half * std::max(std::fabs(A[0]) + std::fabs(A[1]), std::fabs(A[2]) + std::fabs(A[3])) + 1;
     if (px < ext || py < ext || px > im0.w - ext || py > im0.h - ext) {
         return -1.f;
     }
@@ -535,7 +678,6 @@ float Tracker2D::step(State& st, const Pyramid& pyr) const
             }
         }
     }
-    float score = zncc(pyr.levels[0], st.tmpl[0], _half, px, py, A);
     st.vx = px - st.x;
     st.vy = py - st.y;
     st.x = px;
@@ -550,12 +692,12 @@ float Tracker2D::step(State& st, const Pyramid& pyr) const
 float Tracker2D::backCheck(const Pyramid& prev, const Pyramid& cur, double px, double py,
                            double cx, double cy) const
 {
-    State b;
-    takeKey(b, cur, cx, cy);
     // translation-only back step is enough for a one-frame check
     Tracker2D t(_s);
-    t._s.affine = false;
-    float sc = t.step(b, prev);
+    t._fineAffine = false;
+    State b;
+    t.takeKey(b, cur, cx, cy);
+    const float sc = t.step(b, prev);
     if (sc < 0) {
         return 1e9f;
     }
@@ -570,44 +712,67 @@ std::vector<std::pair<float, float> > Tracker2D::detect(const Pyramid& pyr, int 
     if (pyr.levels.empty() || wanted <= 0) {
         return out;
     }
-    // detect on level 1 for big plates (speed), refined positions are not needed:
-    // the tracker takes its key at the exact position anyway
+    // detect on level 1 for big plates (speed): the tracker takes its key at the exact position anyway
     int lvl = (pyr.levels[0].img.w > 1600 && pyr.levels.size() > 1) ? 1 : 0;
-    const PyramidLevel& lv = pyr.levels[lvl];
+    const Image& im = pyr.levels[lvl].img;
     const double up = std::ldexp(1.0, lvl);
-    const int w = lv.img.w, h = lv.img.h;
-    // structure tensor min eigenvalue, 5x5 box
-    Image sxx(w, h), syy(w, h), sxy(w, h);
-    for (size_t i = 0; i < lv.gx.px.size(); ++i) {
-        float a = lv.gx.px[i], b = lv.gy.px[i];
-        sxx.px[i] = a * a;
-        syy.px[i] = b * b;
-        sxy.px[i] = a * b;
+    const int w = im.w, h = im.h;
+    if (w < 16 || h < 16) {
+        return out;
     }
+    // structure tensor min eigenvalue, 5x5 window
+    Image sxx(w, h), syy(w, h), sxy(w, h);
+    parallelFor((h + 31) / 32, [&](int c) {
+        for (int y = std::max(1, c * 32); y < std::min(h - 1, (c + 1) * 32); ++y) {
+            const float* r = &im.px[(size_t)y * w];
+            const size_t o = (size_t)y * w;
+            for (int x = 1; x < w - 1; ++x) {
+                const float a = 0.5f * (r[x + 1] - r[x - 1]), b = 0.5f * (r[x + w] - r[x - w]);
+                sxx.px[o + x] = a * a;
+                syy.px[o + x] = b * b;
+                sxy.px[o + x] = a * b;
+            }
+        }
+    }, 2);
     sxx = blur5(sxx);
     syy = blur5(syy);
     sxy = blur5(sxy);
     Image resp(w, h);
-    float maxR = 0;
     for (size_t i = 0; i < resp.px.size(); ++i) {
-        float a = sxx.px[i], c = syy.px[i], b = sxy.px[i];
-        float tr = 0.5f * (a + c);
-        float d = std::sqrt(std::max(0.f, 0.25f * (a - c) * (a - c) + b * b));
-        float r = tr - d;
-        resp.px[i] = r;
-        maxR = std::max(maxR, r);
+        const float a = sxx.px[i], c = syy.px[i], b = sxy.px[i];
+        resp.px[i] = 0.5f * (a + c) - std::sqrt(0.25f * (a - c) * (a - c) + b * b);
     }
-    if (maxR <= 0) {
+    // thresholds: relative to the frame, and to each cell (adaptive)
+    const int gcx = std::max(1, _s.gridCells);
+    const int gcy = std::max(1, (int)std::round(gcx * (double)h / w));
+    std::vector<float> cellMax((size_t)gcx * gcy, 0.f);
+    for (int y = 0; y < h; ++y) {
+        float* cm = &cellMax[(size_t)(y * gcy / h) * gcx];
+        for (int x = 0; x < w; ++x) {
+            float& m = cm[x * gcx / w];
+            m = std::max(m, resp.at(x, y));
+        }
+    }
+    // one burnt-in label or highlight must not set the level of the whole frame
+    std::vector<float> sorted = cellMax;
+    std::sort(sorted.begin(), sorted.end());
+    const float maxR = sorted[(size_t)((sorted.size() - 1) * 0.9)];
+    if (sorted.back() <= 0) {
         return out;
     }
-    const float thr = std::max(1e-7f, _s.detectionThreshold * _s.detectionThreshold * maxR);
+    const float ad = std::min(1.f, std::max(0.f, _s.adaptive)), t2 = _s.detectionThreshold * _s.detectionThreshold;
+    std::vector<float> thr(cellMax.size());
+    for (size_t i = 0; i < thr.size(); ++i) {
+        const float all = t2 * maxR, own = std::max(std::min(all, 4 * t2 * cellMax[i]), all * 0.02f);
+        thr[i] = std::max(1e-8f, all + (own - all) * ad);
+    }
     const int border = (int)std::ceil((_half + 3) / up);
     struct Cand { float r; int x, y; };
     std::vector<Cand> cands;
     for (int y = border; y < h - border; ++y) {
         for (int x = border; x < w - border; ++x) {
             float r = resp.at(x, y);
-            if (r < thr) {
+            if (r < thr[(size_t)(y * gcy / h) * gcx + x * gcx / w]) {
                 continue;
             }
             bool peak = true;
@@ -657,8 +822,6 @@ std::vector<std::pair<float, float> > Tracker2D::detect(const Pyramid& pyr, int 
         put(p.first, p.second);
     }
     // grid quota so features cover the whole frame
-    const int gcx = std::max(1, _s.gridCells);
-    const int gcy = std::max(1, (int)std::round(gcx * (double)H0 / std::max(1, W0)));
     std::vector<int> occ((size_t)gcx * gcy, 0);
     for (const auto& p : existing) {
         int i = std::min(gcx - 1, std::max(0, (int)(p.first * gcx / W0)));
@@ -666,7 +829,8 @@ std::vector<std::pair<float, float> > Tracker2D::detect(const Pyramid& pyr, int 
         occ[(size_t)j * gcx + i]++;
     }
     const int total = wanted + (int)existing.size();
-    const int quota = std::max(1, (total + gcx * gcy - 1) / (gcx * gcy));
+    // adaptive 1: the same number everywhere; 0: up to 4 times more in busy cells
+    const int quota = std::max(1, (int)std::ceil(total * (1 + 3 * (1 - ad)) / (gcx * gcy)));
     std::vector<char> used(cands.size(), 0);
     for (int pass = 0; pass < 2 && (int)out.size() < wanted; ++pass) {
         for (size_t c = 0; c < cands.size() && (int)out.size() < wanted; ++c) {
@@ -693,6 +857,168 @@ std::vector<std::pair<float, float> > Tracker2D::detect(const Pyramid& pyr, int 
     return out;
 }
 
+// ================================================================ frames
+
+namespace {
+
+// frames in order, read and prepared one ahead on their own thread while the current one is tracked.
+// Keeps a compact copy (16 bit) of what was read for the later passes, within a memory budget.
+class FrameStore
+{
+public:
+    FrameStore(const FrameFn& f, const MaskFn& m, int levels, size_t cacheBytes)
+        : _fn(f), _mask(m), _levels(levels), _budget(cacheBytes)
+    {
+        _th = std::thread([this]() { run(); });
+    }
+
+    ~FrameStore()
+    {
+        {
+            std::lock_guard<std::mutex> g(_m);
+            _quit = true;
+        }
+        _cv.notify_all();
+        _th.join();
+    }
+
+    struct Frame
+    {
+        std::shared_ptr<Pyramid> pyr;       // null = frame not available
+        std::shared_ptr<std::vector<unsigned char> > mask;
+        int mw = 0;
+        bool masked(double x, double y) const
+        {
+            if (!mask) {
+                return false;
+            }
+            const int mh = (int)mask->size() / mw;
+            const int i = std::min(std::max((int)(x / 4), 0), mw - 1), j = std::min(std::max((int)(y / 4), 0), mh - 1);
+            return (*mask)[(size_t)j * mw + i] != 0;
+        }
+    };
+
+    // next = frame that will be asked for after this one (read ahead)
+    Frame get(int frame, int next)
+    {
+        std::unique_lock<std::mutex> g(_m);
+        if (!_ready.count(frame)) {
+            _want.assign(1, frame);
+        }
+        _cv.notify_all();
+        _cv.wait(g, [&]() { return _ready.count(frame) != 0; });
+        const Frame f = _ready[frame];
+        _ready.clear();
+        _want.assign(1, next);
+        _cv.notify_all();
+        return f;
+    }
+
+private:
+    struct Packed
+    {
+        int w = 0, h = 0;
+        float lo = 0, range = 1;
+        std::vector<unsigned short> px;
+        std::shared_ptr<std::vector<unsigned char> > mask;
+        int mw = 0;
+    };
+
+    void run()
+    {
+        for (;;) {
+            int f;
+            {
+                std::unique_lock<std::mutex> g(_m);
+                _cv.wait(g, [&]() { return _quit || !_want.empty(); });
+                if (_quit) {
+                    return;
+                }
+                f = _want.front();
+                _want.clear();
+                if (f == kNone || _ready.count(f)) {
+                    continue;
+                }
+            }
+            const Frame r = load(f);
+            {
+                std::lock_guard<std::mutex> g(_m);
+                _ready[f] = r;
+            }
+            _cv.notify_all();
+        }
+    }
+
+    Frame load(int f)
+    {
+        Frame r;
+        Image grey;
+        const auto it = _cache.find(f);
+        if (it != _cache.end()) {
+            const Packed& p = it->second;
+            grey = Image(p.w, p.h);
+            const float k = p.range / 65535.f;
+            for (size_t i = 0; i < p.px.size(); ++i) {
+                grey.px[i] = p.lo + k * p.px[i];
+            }
+            r.mask = p.mask;
+            r.mw = p.mw;
+        } else {
+            if (!_fn(f, &grey) || grey.empty()) {
+                return r;
+            }
+            if (_mask) {
+                // the mask at a quarter of the size
+                r.mw = (grey.w + 3) / 4;
+                const int mh = (grey.h + 3) / 4;
+                r.mask = std::make_shared<std::vector<unsigned char> >((size_t)r.mw * mh);
+                for (int y = 0; y < mh; ++y) {
+                    for (int x = 0; x < r.mw; ++x) {
+                        (*r.mask)[(size_t)y * r.mw + x] = _mask(f, std::min(x * 4 + 2., grey.w - 1.), std::min(y * 4 + 2., grey.h - 1.));
+                    }
+                }
+            }
+            const size_t bytes = grey.px.size() * sizeof(unsigned short);
+            if (_used + bytes <= _budget) {
+                _used += bytes;
+                Packed& p = _cache[f];
+                p.w = grey.w;
+                p.h = grey.h;
+                p.mask = r.mask;
+                p.mw = r.mw;
+                const auto mm = std::minmax_element(grey.px.begin(), grey.px.end());
+                p.lo = *mm.first;
+                p.range = std::max(1e-6f, *mm.second - p.lo);
+                p.px.resize(grey.px.size());
+                const float k = 65535.f / p.range;
+                for (size_t i = 0; i < p.px.size(); ++i) {
+                    p.px[i] = (unsigned short)((grey.px[i] - p.lo) * k + 0.5f);
+                }
+            }
+        }
+        r.pyr = buildPyramid(grey, _levels, f);
+        return r;
+    }
+
+public:
+    enum { kNone = -2147483647 };
+
+private:
+    FrameFn _fn;
+    MaskFn _mask;
+    int _levels;
+    size_t _budget, _used = 0;
+    std::map<int, Packed> _cache;       // reading thread only
+    std::map<int, Frame> _ready;
+    std::vector<int> _want;
+    bool _quit = false;
+    std::mutex _m;
+    std::condition_variable _cv;
+    std::thread _th;
+};
+
+} // anonymous namespace
+
 // ================================================================ drivers
 
 bool Tracker2D::autoTrack(TrackSet& set, int first, int last, const FrameFn& frames,
@@ -704,96 +1030,257 @@ bool Tracker2D::autoTrack(TrackSet& set, int first, int last, const FrameFn& fra
     if (last < first) {
         return false;
     }
-    struct Live { int trackIndex; State st; };
+    struct Live
+    {
+        int trackIndex = 0;
+        State st;
+        int other = -1, meets = 0;      // backward pass: older track it runs on top of
+        double sx = 0, sy = 0, sxx = 0, syy = 0;
+    };
     std::vector<Live> live;
-    std::shared_ptr<Pyramid> prev, cur;
-    Image grey;
+    FrameStore store(frames, mask, _levels, _s.bothWays ? (size_t)std::max(0, _s.cacheMB) << 20 : 0);
     const int nFrames = last - first + 1;
+    const double span = _s.bothWays ? 0.6 : 1.0;
+
+    // one frame for all live tracks: marker positions, dead tracks out
+    std::vector<float> scores;
+    std::vector<char> rekey;
+    auto advance = [&](const FrameStore::Frame& P, const FrameStore::Frame& C) {
+        scores.assign(live.size(), -1.f);
+        rekey.assign(live.size(), 0);
+        parallelFor((int)live.size(), [&](int i) {
+            Live& L = live[i];
+            const double ox = L.st.x, oy = L.st.y;
+            const float sc = step(L.st, *C.pyr);
+            if (sc < _s.trackThreshold || C.masked(L.st.x, L.st.y)) {
+                return;
+            }
+            if (_s.fbThreshold > 0 && backCheck(*P.pyr, *C.pyr, ox, oy, L.st.x, L.st.y) > _s.fbThreshold) {
+                return;
+            }
+            scores[i] = sc;
+            if (sc < _s.rekeyThreshold) {
+                const double x = L.st.x, y = L.st.y, vx = L.st.vx, vy = L.st.vy;
+                takeKey(L.st, *C.pyr, x, y);
+                L.st.vx = vx;
+                L.st.vy = vy;
+                rekey[i] = 1;
+            }
+        });
+    };
+    auto markerOf = [&](size_t i) {
+        Marker m;
+        m.x = live[i].st.x;
+        m.y = live[i].st.y;
+        m.score = scores[i];
+        m.key = rekey[i] != 0;
+        return m;
+    };
+
+    // ---------------------------------------------------------------- forward
+    FrameStore::Frame prev;
     for (int f = first; f <= last; ++f) {
-        if (progress && !progress((double)(f - first) / nFrames, "tracking frame " + std::to_string(f))) {
+        if (progress && !progress(span * (f - first) / nFrames, "tracking frame " + std::to_string(f))) {
             return false;
         }
-        if (!frames(f, &grey) || grey.empty()) {
+        const FrameStore::Frame cur = store.get(f, f < last ? f + 1 : (int)FrameStore::kNone);
+        if (!cur.pyr) {
             // missing frame: everything stops here, new features start after it
             live.clear();
-            prev.reset();
+            prev = FrameStore::Frame();
             continue;
         }
         if (set.width == 0) {
-            set.width = grey.w;
-            set.height = grey.h;
+            set.width = cur.pyr->levels[0].img.w;
+            set.height = cur.pyr->levels[0].img.h;
         }
-        cur = buildPyramid(grey, _levels, f);
-        if (prev && !live.empty()) {
-            std::vector<float> scores(live.size(), -1.f);
-            std::vector<char> rekey(live.size(), 0);
-            const Pyramid& P = *prev;
-            const Pyramid& C = *cur;
-            parallelFor((int)live.size(), [&](int i) {
-                Live& L = live[i];
-                double ox = L.st.x, oy = L.st.y;
-                float sc = step(L.st, C);
-                if (sc < _s.trackThreshold) {
-                    scores[i] = -1.f;
-                    return;
-                }
-                if (_s.fbThreshold > 0 && backCheck(P, C, ox, oy, L.st.x, L.st.y) > _s.fbThreshold) {
-                    scores[i] = -1.f;
-                    return;
-                }
-                if (mask && mask(f, L.st.x, L.st.y)) {
-                    scores[i] = -1.f;
-                    return;
-                }
-                scores[i] = sc;
-                if (sc < _s.rekeyThreshold) {
-                    double x = L.st.x, y = L.st.y, vx = L.st.vx, vy = L.st.vy;
-                    takeKey(L.st, C, x, y);
-                    L.st.vx = vx;
-                    L.st.vy = vy;
-                    rekey[i] = 1;
-                }
-            });
+        if (prev.pyr && !live.empty()) {
+            advance(prev, cur);
             std::vector<Live> keep;
             keep.reserve(live.size());
             for (size_t i = 0; i < live.size(); ++i) {
-                if (scores[i] < 0) {
-                    continue;
+                if (scores[i] >= 0) {
+                    set.tracks[live[i].trackIndex].markers[f] = markerOf(i);
+                    keep.push_back(std::move(live[i]));
                 }
-                Marker m;
-                m.x = live[i].st.x;
-                m.y = live[i].st.y;
-                m.score = scores[i];
-                m.key = rekey[i] != 0;
-                set.tracks[live[i].trackIndex].markers[f] = m;
-                keep.push_back(std::move(live[i]));
             }
             live.swap(keep);
         }
         // top up with new features where the frame is empty
-        if ((int)live.size() < (int)(_s.numFeatures * 0.9) || !prev) {
+        if ((int)live.size() < (int)(_s.numFeatures * 0.9) || !prev.pyr) {
             std::vector<std::pair<float, float> > existing;
             existing.reserve(live.size());
             for (const Live& L : live) {
                 existing.push_back(std::make_pair((float)L.st.x, (float)L.st.y));
             }
-            std::vector<std::pair<float, float> > nf = detect(*cur, f, existing, _s.numFeatures - (int)live.size(), mask);
+            MaskFn m;
+            if (cur.mask) {
+                m = [&](int, double x, double y) { return cur.masked(x, y); };
+            }
+            const std::vector<std::pair<float, float> > nf = detect(*cur.pyr, f, existing, _s.numFeatures - (int)live.size(), m);
+            const size_t base = live.size();
             for (const auto& p : nf) {
                 Track& t = set.add(eTrackAuto);
-                Marker m;
-                m.x = p.first;
-                m.y = p.second;
-                m.score = 1.f;
-                m.key = true;
-                t.markers[f] = m;
+                Marker mk;
+                mk.x = p.first;
+                mk.y = p.second;
+                mk.score = 1.f;
+                mk.key = true;
+                t.markers[f] = mk;
                 Live L;
                 L.trackIndex = (int)set.tracks.size() - 1;
-                L.st.mode = eModePattern;
-                takeKey(L.st, *cur, p.first, p.second);
                 live.push_back(std::move(L));
             }
+            parallelFor((int)nf.size(), [&](int i) { takeKey(live[base + i].st, *cur.pyr, nf[i].first, nf[i].second); });
         }
         prev = cur;
+    }
+
+    // ---------------------------------------------------------------- backward: every track also grows
+    // back from where it started; meeting an older track on several frames = the same point
+    if (_s.bothWays && nFrames > 1) {
+        live.clear();
+        std::vector<char> dead(set.tracks.size(), 0);
+        std::vector<std::vector<int> > startsAt(nFrames), on(nFrames);
+        for (size_t i = 0; i < set.tracks.size(); ++i) {
+            const Track& t = set.tracks[i];
+            if (t.type != eTrackAuto || t.markers.empty()) {
+                continue;
+            }
+            if (t.length() >= 3) {
+                startsAt[t.firstFrame() - first].push_back((int)i);
+            }
+            for (const auto& m : t.markers) {
+                on[m.first - first].push_back((int)i);
+            }
+        }
+        std::vector<int> origStart(set.tracks.size(), 0);
+        for (size_t i = 0; i < set.tracks.size(); ++i) {
+            origStart[i] = set.tracks[i].firstFrame();
+        }
+        const double tol = 0.6 + 1.2 * _s.merge, maxDev = 0.12 + 0.3 * _s.merge;
+        const int need = 6 - (int)std::floor(3 * std::min(1.f, std::max(0.f, _s.merge)) + 0.5);
+        prev = FrameStore::Frame();
+        for (int f = last; f >= first; --f) {
+            if (progress && !progress(span + (1 - span) * (last - f) / nFrames, "tracking back, frame " + std::to_string(f))) {
+                break;      // stopped: the forward tracks are complete, they stay
+            }
+            const FrameStore::Frame cur = store.get(f, f > first ? f - 1 : (int)FrameStore::kNone);
+            if (!cur.pyr) {
+                live.clear();
+                prev = FrameStore::Frame();
+                continue;
+            }
+            if (prev.pyr && !live.empty()) {
+                advance(prev, cur);
+                // forward tracks on this frame, by position
+                const double cell = 8;
+                std::unordered_map<long long, std::vector<int> > grid;
+                auto keyOf = [&](double x, double y) { return (long long)std::floor(y / cell) * 100000 + (long long)std::floor(x / cell); };
+                for (int j : on[f - first]) {
+                    const Marker* m = dead[j] ? nullptr : set.tracks[j].at(f);
+                    if (m) {
+                        grid[keyOf(m->x, m->y)].push_back(j);
+                    }
+                }
+                std::vector<Live> keep;
+                keep.reserve(live.size());
+                for (size_t i = 0; i < live.size(); ++i) {
+                    if (scores[i] < 0) {
+                        continue;
+                    }
+                    Live& L = live[i];
+                    // nearest older track
+                    int nearest = -1;
+                    double nd = tol;
+                    for (int gy = -1; gy <= 1; ++gy) {
+                        for (int gx = -1; gx <= 1; ++gx) {
+                            const auto it = grid.find(keyOf(L.st.x + gx * cell, L.st.y + gy * cell));
+                            if (it == grid.end()) {
+                                continue;
+                            }
+                            for (int j : it->second) {
+                                const Marker* m = set.tracks[j].at(f);
+                                const double d = std::hypot(m->x - L.st.x, m->y - L.st.y);
+                                if (j != L.trackIndex && d < nd) {
+                                    nd = d;
+                                    nearest = j;
+                                }
+                            }
+                        }
+                    }
+                    Track& t = set.tracks[L.trackIndex];
+                    if (nearest >= 0) {
+                        const Marker* m = set.tracks[nearest].at(f);
+                        const double dx = L.st.x - m->x, dy = L.st.y - m->y;
+                        if (nearest != L.other) {
+                            L.other = nearest;
+                            L.meets = 0;
+                            L.sx = L.sy = L.sxx = L.syy = 0;
+                        }
+                        ++L.meets;
+                        L.sx += dx;
+                        L.sy += dy;
+                        L.sxx += dx * dx;
+                        L.syy += dy * dy;
+                        if (L.meets >= need) {
+                            const double n = L.meets, mx = L.sx / n, my = L.sy / n;
+                            const double dev = std::sqrt(std::max(0., (L.sxx + L.syy) / n - mx * mx - my * my));
+                            Track& o = set.tracks[nearest];
+                            // joined only when the older one had ended before this one started: two tracks that
+                            // lived side by side were two different points
+                            if (_s.merge > 0 && dev < maxDev && o.lastFrame() < origStart[L.trackIndex]) {
+                                for (const auto& mk : t.markers) {
+                                    if (mk.first > f && (!o.markers.count(mk.first) || mk.first > o.lastFrame() - 2)) {
+                                        Marker q = mk.second;
+                                        q.x -= mx;      // both patterns are centred on their own corner
+                                        q.y -= my;
+                                        o.markers[mk.first] = q;
+                                    }
+                                }
+                                dead[L.trackIndex] = 1;
+                            } else {
+                                // on top of another track: these markers would count twice
+                                for (int k = 0; k < L.meets; ++k) {
+                                    t.markers.erase(f + k);
+                                }
+                            }
+                            continue;
+                        }
+                    } else {
+                        L.other = -1;
+                        L.meets = 0;
+                    }
+                    t.markers[f] = markerOf(i);
+                    keep.push_back(std::move(L));
+                }
+                live.swap(keep);
+            }
+            const size_t base = live.size();
+            for (int i : startsAt[f - first]) {
+                if (!dead[i]) {
+                    Live L;
+                    L.trackIndex = i;
+                    live.push_back(std::move(L));
+                }
+            }
+            parallelFor((int)(live.size() - base), [&](int i) {
+                Live& L = live[base + i];
+                const Marker* m = set.tracks[L.trackIndex].at(f);
+                takeKey(L.st, *cur.pyr, m->x, m->y);
+            });
+            prev = cur;
+        }
+        size_t w = 0;
+        for (size_t i = 0; i < set.tracks.size(); ++i) {
+            if (!dead[i]) {
+                if (w != i) {
+                    set.tracks[w] = std::move(set.tracks[i]);
+                }
+                ++w;
+            }
+        }
+        set.tracks.resize(w);
     }
     set.removeShort(_s.minLength);
     if (progress) {
@@ -807,11 +1294,13 @@ bool Tracker2D::trackUser(TrackSet& set, const std::vector<int>& trackIds, int f
 {
     struct Live { int trackIndex; State st; };
     std::vector<Live> live;
-    Image grey;
-    if (!frames(from, &grey) || grey.empty()) {
+    const int dir = to >= from ? 1 : -1;
+    const int n = std::abs(to - from);
+    FrameStore store(frames, MaskFn(), _levels, 0);
+    FrameStore::Frame cur = store.get(from, n > 0 ? from + dir : (int)FrameStore::kNone);
+    if (!cur.pyr) {
         return false;
     }
-    std::shared_ptr<Pyramid> prev = buildPyramid(grey, _levels, from);
     for (int id : trackIds) {
         for (size_t i = 0; i < set.tracks.size(); ++i) {
             Track& t = set.tracks[i];
@@ -825,54 +1314,190 @@ bool Tracker2D::trackUser(TrackSet& set, const std::vector<int>& trackIds, int f
             Live L;
             L.trackIndex = (int)i;
             L.st.mode = t.mode;
-            takeKey(L.st, *prev, m->x, m->y);
+            takeKey(L.st, *cur.pyr, m->x, m->y);
             live.push_back(std::move(L));
             break;
         }
     }
-    const int dir = to >= from ? 1 : -1;
-    const int n = std::abs(to - from);
     for (int k = 1; k <= n && !live.empty(); ++k) {
         int f = from + dir * k;
         if (progress && !progress((double)k / n, "tracking frame " + std::to_string(f))) {
             return false;
         }
-        if (!frames(f, &grey) || grey.empty()) {
+        cur = store.get(f, k < n ? f + dir : (int)FrameStore::kNone);
+        if (!cur.pyr) {
             break;
         }
-        std::shared_ptr<Pyramid> cur = buildPyramid(grey, _levels, f);
-        std::vector<float> scores(live.size(), -1.f);
-        std::vector<char> rekey(live.size(), 0);
-        parallelFor((int)live.size(), [&](int i) {
-            Live& L = live[i];
-            float sc = step(L.st, *cur);
-            if (sc < _s.trackThreshold) {
-                return;
-            }
-            scores[i] = sc;
-            if (sc < _s.rekeyThreshold) {
-                double x = L.st.x, y = L.st.y, vx = L.st.vx, vy = L.st.vy;
-                takeKey(L.st, *cur, x, y);
-                L.st.vx = vx;
-                L.st.vy = vy;
-                rekey[i] = 1;
-            }
-        });
         std::vector<Live> keep;
         for (size_t i = 0; i < live.size(); ++i) {
-            if (scores[i] < 0) {
+            Live& L = live[i];
+            const float sc = step(L.st, *cur.pyr);
+            if (sc < _s.trackThreshold) {
                 continue;
             }
             Marker m;
-            m.x = live[i].st.x;
-            m.y = live[i].st.y;
-            m.score = scores[i];
-            m.key = rekey[i] != 0;
-            set.tracks[live[i].trackIndex].markers[f] = m;
-            keep.push_back(std::move(live[i]));
+            m.x = L.st.x;
+            m.y = L.st.y;
+            m.score = sc;
+            if (sc < _s.rekeyThreshold) {
+                const double vx = L.st.vx, vy = L.st.vy;
+                takeKey(L.st, *cur.pyr, m.x, m.y);
+                L.st.vx = vx;
+                L.st.vy = vy;
+                m.key = true;
+            }
+            set.tracks[L.trackIndex].markers[f] = m;
+            keep.push_back(std::move(L));
         }
         live.swap(keep);
-        prev = cur;
+    }
+    if (progress) {
+        progress(1.0, "done");
+    }
+    return true;
+}
+
+bool Tracker2D::retrack(TrackSet& set, int first, int last, const FrameFn& frames, const MaskFn& mask, const PredictFn& predict,
+                        double maxError, RetrackStats* stats, const ProgressFn& progress)
+{
+    *stats = RetrackStats();
+    struct Item
+    {
+        int track = 0, ref = 0;
+        State key, st;              // reference pattern, running state
+        double dx = 0, dy = 0;      // last distance to the prediction
+        bool lost = false;
+        std::map<int, Marker> found;
+    };
+    std::vector<Item> items;
+    std::vector<std::vector<int> > refAt(last - first + 1);
+    for (size_t i = 0; i < set.tracks.size(); ++i) {
+        const Track& t = set.tracks[i];
+        if (t.type != eTrackAuto || !t.enabled || !t.solved) {
+            continue;
+        }
+        // reference = the marker closest to its solved position around the middle of the track
+        const int a = std::max(first, t.firstFrame()), b = std::min(last, t.lastFrame());
+        double best = 1e18;
+        int ref = 0;
+        for (const auto& m : t.markers) {
+            double x, y;
+            if (m.first < a || m.first > b || !predict((int)i, m.first, &x, &y)) {
+                continue;
+            }
+            const double mid = b > a ? std::fabs(m.first - 0.5 * (a + b)) / (b - a) : 0;
+            const double c = std::hypot(m.second.x - x, m.second.y - y) + mid;
+            if (c < best) {
+                best = c;
+                ref = m.first;
+            }
+        }
+        if (best < maxError + 1) {
+            Item it;
+            it.track = (int)i;
+            it.ref = ref;
+            refAt[ref - first].push_back((int)items.size());
+            items.push_back(std::move(it));
+        }
+    }
+    if (items.empty()) {
+        return false;
+    }
+    FrameStore store(frames, mask, std::min(_levels, 2), (size_t)std::max(0, _s.cacheMB) << 20);
+    const int n = last - first + 1;
+    // two sweeps: away from each reference forward, then backward
+    for (int pass = 0; pass < 2; ++pass) {
+        const int dir = pass == 0 ? 1 : -1;
+        std::vector<int> active;
+        for (int k = 0; k < n; ++k) {
+            const int f = pass == 0 ? first + k : last - k;
+            if (progress && !progress(0.5 * pass + 0.5 * k / n, "tracking with the solve, frame " + std::to_string(f))) {
+                return false;
+            }
+            const FrameStore::Frame cur = store.get(f, k + 1 < n ? f + dir : (int)FrameStore::kNone);
+            if (!cur.pyr) {
+                continue;
+            }
+            const Image& im = cur.pyr->levels[0].img;
+            parallelFor((int)active.size(), [&](int a) {
+                Item& it = items[active[a]];
+                double px, py;
+                if (!predict(it.track, f, &px, &py) || !(px >= _half + 2 && py >= _half + 2 && px <= im.w - _half - 2 && py <= im.h - _half - 2) ||
+                    cur.masked(px, py)) {
+                    it.lost = true;
+                    return;
+                }
+                State st = it.st;
+                st.x = px + it.dx;
+                st.y = py + it.dy;
+                st.vx = st.vy = 0;
+                const float sc = step(st, *cur.pyr);
+                const double ex = st.x - px, ey = st.y - py;
+                // a point found again after a gap must match better than one that was simply followed
+                const float need = it.lost ? std::max(_s.trackThreshold, 0.85f) : _s.trackThreshold;
+                if (sc < need || std::hypot(ex, ey) > maxError) {
+                    it.lost = true;
+                    return;
+                }
+                it.lost = false;
+                it.st = std::move(st);
+                it.dx = ex;
+                it.dy = ey;
+                Marker m;
+                m.x = it.st.x;
+                m.y = it.st.y;
+                m.score = sc;
+                if (sc < _s.rekeyThreshold) {
+                    takeKey(it.st, *cur.pyr, m.x, m.y, 2);
+                    m.key = true;
+                }
+                it.found[f] = m;
+            });
+            for (int i : refAt[f - first]) {
+                Item& it = items[i];
+                const Marker m = *set.tracks[it.track].at(f);
+                if (pass == 0) {
+                    takeKey(it.key, *cur.pyr, m.x, m.y, 2);
+                    it.found[f] = m;
+                    it.found[f].key = true;
+                }
+                it.st = it.key;
+                it.lost = false;
+                double px = m.x, py = m.y;
+                if (!predict(it.track, f, &px, &py) || !std::isfinite(px) || !std::isfinite(py)) {
+                    px = m.x;
+                    py = m.y;
+                }
+                it.dx = m.x - px;
+                it.dy = m.y - py;
+                active.push_back(i);
+            }
+        }
+    }
+    for (Item& it : items) {
+        Track& t = set.tracks[it.track];
+        std::map<int, Marker> out;
+        for (const auto& m : t.markers) {
+            if (m.first < first || m.first > last) {
+                out.insert(m);
+                continue;
+            }
+            if (it.found.count(m.first)) {
+                continue;
+            }
+            // not confirmed: kept only when it agrees with the solve
+            double x, y;
+            if (predict(it.track, m.first, &x, &y) && std::hypot(m.second.x - x, m.second.y - y) < 0.5 * maxError) {
+                out.insert(m);
+            } else {
+                ++stats->removed;
+            }
+        }
+        for (const auto& m : it.found) {
+            (t.markers.count(m.first) ? stats->refined : stats->added)++;
+            out.insert(m);
+        }
+        t.markers.swap(out);
     }
     if (progress) {
         progress(1.0, "done");

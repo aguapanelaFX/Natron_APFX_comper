@@ -285,6 +285,9 @@ Solv3DCameraTracker::initializeKnobs()
                                "Time from the first to the last row, as a fraction of the frame time (e.g. 0.5 = half a frame).");
     }
     _solveBtn = makeButton(this, pg, "solve", "solve", "Solves the camera (path, focal length, lens) and a 3D point for each track.", false);
+    _retrackBtn = makeButton(this, pg, "retrack_solve", "re-track", "Tracks again with the help of the solve, then refines: every "
+                             "pattern is searched where the solved camera sees it. Markers get more precise, lost points are found "
+                             "again, tracks get longer, sliding markers go. Use it when the solve is already close.", false);
     _refineBtn = makeButton(this, pg, "refine_solve", "refine", "Solves again starting from the current solve: use it after deleting "
                             "bad tracks or adding user tracks.", false);
     _clearSolveBtn = makeButton(this, pg, "clear_solve", "clear solve", "Forgets the solve (tracks are kept).");
@@ -303,6 +306,17 @@ Solv3DCameraTracker::initializeKnobs()
     // ---------------------------------------------------------------- settings page
     KnobPagePtr sp = makePage(this, "Settings");
     TrackSettings d;
+    {
+        const char* tp[7] = { "custom", "default", "handheld", "drone / wide", "tripod pan", "low light / grain", "fast action" };
+        _trackPreset = makeChoice(this, sp, "track_preset", "preset", std::vector<std::string>(tp, tp + 7), 1,
+                                  "A starting point for the kind of shot: fills the settings below, change anything after. "
+                                  "handheld: more features, room for shake. drone / wide: many small features all over the frame. "
+                                  "tripod pan: fewer, longer tracks. low light / grain: bigger patterns, softer corners. "
+                                  "fast action: long search, short tracks allowed.");
+        _trackPreset.lock()->setEvaluateOnChange(false);
+        _trackPreset.lock()->setAnimationEnabled(false);
+    }
+    makeDivider(this, sp, "preset_divider");
     _numFeatures = makeInt(this, sp, "num_features", "number of features", d.numFeatures, 10, 1000,
                            "How many tracks to keep alive on every frame. More = slower but steadier solves.");
     _detThreshold = makeParam(this, sp, "detection_threshold", "detection threshold", d.detectionThreshold, 0., 1.,
@@ -312,6 +326,9 @@ Solv3DCameraTracker::initializeKnobs()
                                "Minimum distance between features (fraction of the plate width). Higher spreads them more.");
     _gridCells = makeInt(this, sp, "spread_cells", "spread", d.gridCells, 1, 32,
                          "Features are spread over this many cells across the plate so the whole frame is covered.");
+    _adaptive = makeParam(this, sp, "adaptive_density", "adaptive", d.adaptive, 0., 1.,
+                          "How evenly features are shared. 0: the strongest corners win, wherever they are. 1: every part of the "
+                          "frame gets its share, soft areas included (their corners are compared with their neighbours only).");
     makeDivider(this, sp, "tracking_divider");
     _patternSize = makeInt(this, sp, "pattern_size", "pattern size", d.patternSize, 7, 101,
                            "Size of the pattern followed by each track (pixels). Bigger = steadier on grain / soft plates, "
@@ -331,6 +348,15 @@ Solv3DCameraTracker::initializeKnobs()
     _affine.lock()->setEvaluateOnChange(false);
     _gain = makeBool(this, sp, "gain", "light changes", d.gain, "Compensates brightness / contrast changes (flicker, exposure).");
     _gain.lock()->setEvaluateOnChange(false);
+    makeDivider(this, sp, "shot_divider");
+    _bothWays = makeBool(this, sp, "both_ways", "forward and backward", d.bothWays,
+                         "After tracking forward, every track is also followed backward from where it started: longer tracks, "
+                         "better coverage at the start of the shot.");
+    _bothWays.lock()->setEvaluateOnChange(false);
+    _merge = makeParam(this, sp, "merge_tracks", "join tracks", d.merge, 0., 1.,
+                       "Joins two tracks of the same point (lost, then found again). 0: never. Low: only when they agree almost "
+                       "perfectly on several frames. High: looser. Tracks seen side by side on a frame are never joined. Needs "
+                       "forward and backward.");
     _minLength = makeInt(this, sp, "min_length", "min length", d.minLength, 2, 200,
                          "Automatic tracks shorter than this (frames) are deleted after tracking.");
 
@@ -639,8 +665,41 @@ Solv3DCameraTracker::readSettings() const
     s.affine = _affine.lock()->getValue();
     s.gain = _gain.lock()->getValue();
     s.minLength = _minLength.lock()->getValue();
+    s.adaptive = (float)_adaptive.lock()->getValue();
+    s.bothWays = _bothWays.lock()->getValue();
+    s.merge = (float)_merge.lock()->getValue();
 
     return s;
+}
+
+void
+Solv3DCameraTracker::applyTrackPreset(int i)
+{
+    // features, detection, separation, adaptive, pattern, search, track thr, key thr, back check, min length
+    struct P { int n; double det, sep, ad; int pat, search; double thr, key, back; int len; };
+    static const P table[6] = {
+        { 150, 0.10, 0.020, 0.5, 21, 71, 0.70, 0.85, 0.5, 6 },      // default
+        { 200, 0.08, 0.020, 0.6, 21, 121, 0.70, 0.85, 0.5, 6 },     // handheld
+        { 300, 0.06, 0.012, 0.8, 17, 71, 0.75, 0.88, 0.4, 8 },      // drone / wide
+        { 150, 0.10, 0.030, 0.7, 25, 91, 0.75, 0.85, 0.4, 12 },     // tripod pan
+        { 200, 0.05, 0.020, 0.7, 35, 91, 0.60, 0.75, 0.8, 8 },      // low light / grain
+        { 300, 0.06, 0.016, 0.6, 25, 201, 0.65, 0.80, 0.8, 4 }      // fast action
+    };
+    if ( (i < 1) || (i > 6) ) {
+        return;
+    }
+    const P& p = table[i - 1];
+    _numFeatures.lock()->setValue(p.n);
+    _detThreshold.lock()->setValue(p.det);
+    _minSeparation.lock()->setValue(p.sep);
+    _adaptive.lock()->setValue(p.ad);
+    _patternSize.lock()->setValue(p.pat);
+    _searchSize.lock()->setValue(p.search);
+    _trackThreshold.lock()->setValue(p.thr);
+    _rekeyThreshold.lock()->setValue(p.key);
+    _fbThreshold.lock()->setValue(p.back);
+    _minLength.lock()->setValue(p.len);
+    setStatus("preset applied: press track");
 }
 
 void
@@ -750,6 +809,11 @@ Solv3DCameraTracker::startJob(JobKind kind)
 
         return;
     }
+    if ( (kind == eJobRetrack) && ( !_solve.ok || _solve.cams.empty() ) ) {
+        setStatus("solve first: re-track needs a camera");
+
+        return;
+    }
     if ( _worker.joinable() ) {
         _worker.join();
     }
@@ -785,7 +849,8 @@ Solv3DCameraTracker::startJob(JobKind kind)
 
     std::vector<int> userIds;
     int from = current, to = current;
-    if (kind != eJobAuto) {
+    const bool autoTracks = (kind == eJobAuto) || (kind == eJobRetrack);
+    if (!autoTracks) {
         bool selUser = false;
         for (const Track& t : work.tracks) {
             if ( (t.id == _selTrack) && (t.type == SolvTrack::eTrackUser) && t.at(current) ) {
@@ -838,7 +903,9 @@ Solv3DCameraTracker::startJob(JobKind kind)
     setStatus("tracking...");
     NodePtr self = getNode();
     Solv3DCameraTracker* me = this;
-    _worker = std::thread([me, self, kind, work, settings, maskMode, roi, rod, first, last, from, to, userIds]() mutable {
+    const SolvTrack::SolveSettings ss = solveSettings();
+    const SolvTrack::SolveResult cur = _solve;
+    _worker = std::thread([me, self, kind, autoTracks, work, settings, ss, cur, maskMode, roi, rod, first, last, from, to, userIds]() mutable {
         SolvTrack::Tracker2D tracker(settings);
         std::mutex maskLock;
         std::map<int, SolvTrack::Image> masks;
@@ -846,7 +913,8 @@ Solv3DCameraTracker::startJob(JobKind kind)
             if ( !renderChannel(self, 0, f, roi, rod, 0, grey) ) {
                 return false;
             }
-            if ( (kind == eJobAuto) && (maskMode > 0) ) {
+            SolvTrack::toTrackingSpace(grey);   // plates are scene-linear here
+            if ( autoTracks && (maskMode > 0) ) {
                 SolvTrack::Image m;
                 const int input = maskMode >= 3 ? 1 : 0;
                 const int ch = (maskMode == 3 || maskMode == 4) ? 0 : 1;
@@ -862,7 +930,7 @@ Solv3DCameraTracker::startJob(JobKind kind)
             return true;
         };
         SolvTrack::MaskFn mask;
-        if ( (kind == eJobAuto) && (maskMode > 0) ) {
+        if ( autoTracks && (maskMode > 0) ) {
             const bool invert = (maskMode == 2) || (maskMode == 4) || (maskMode == 6);
             mask = [&, invert](int f, double x, double y) -> bool {
                 std::lock_guard<std::mutex> g(maskLock);
@@ -888,6 +956,27 @@ Solv3DCameraTracker::startJob(JobKind kind)
 
             return !me->_abort;
         };
+        if (kind == eJobRetrack) {
+            SolvTrack::SolveResult r = cur;
+            SolvTrack::RetrackStats st;
+            const SolvTrack::PredictFn predict = [&](int i, int f, double* x, double* y) -> bool {
+                const Track& t = work.tracks[i];
+
+                return t.solved && SolvTrack::projectPointAt(cur, f, t.X, t.Y, t.Z, x, y);
+            };
+            const TrackSet before = work;
+            bool ok = tracker.retrack(work, std::max( first, cur.cams.begin()->first ), std::min( last, cur.cams.rbegin()->first ), frames, mask,
+                                      predict, std::max(1.5, 3. * cur.rms), &st, progress);
+            ok = ok && !me->_abort && SolvTrack::refineSolve(work, ss, &r, SolvTrack::ProgressFn());
+            const QString msg = ok ? QString::fromUtf8("re-tracked: %1 markers refined, %2 added, %3 removed - %4").arg(st.refined).arg(st.added)
+                                     .arg(st.removed).arg( QString::fromUtf8( r.message.c_str() ) )
+                                   : QString::fromUtf8(me->_abort ? "stopped: nothing changed" : "re-track failed: nothing changed");
+            const TrackSet out = ok ? work : before;
+            const SolvTrack::SolveResult res = ok ? r : cur;
+            QMetaObject::invokeMethod(me, [me, out, res, msg]() { me->onSolveDone(out, res, msg); }, Qt::QueuedConnection);
+
+            return;
+        }
         bool ok;
         if (kind == eJobAuto) {
             ok = tracker.autoTrack(work, first, last, frames, mask, progress);
@@ -1797,6 +1886,12 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
         startJob(eJobSolve);
     } else if ( k == _refineBtn.lock().get() ) {
         startJob(eJobRefine);
+    } else if ( k == _retrackBtn.lock().get() ) {
+        startJob(eJobRetrack);
+    } else if ( k == _trackPreset.lock().get() ) {
+        if (reason == eValueChangedReasonUserEdited || reason == eValueChangedReasonNatronGuiEdited) {
+            applyTrackPreset( _trackPreset.lock()->getValue() );
+        }
     } else if ( k == _clearSolveBtn.lock().get() ) {
         if (!_running) {
             clearSolve();

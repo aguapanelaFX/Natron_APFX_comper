@@ -8,10 +8,14 @@
 // Maths (published methods, own implementation):
 //  - corners: minimum eigenvalue of the structure tensor (Shi & Tomasi 1994),
 //    spread over a grid of cells so the whole frame is covered.
-//  - tracking: Gauss-Newton image alignment (Lucas & Kanade; Baker & Matthews 2004)
-//    coarse to fine on an image pyramid, translation on coarse levels, affine + gain / bias
-//    on the finest level, against a key template (no frame-to-frame drift). The key
-//    template is renewed when the match score drops (re-key).
+//  - tracking: inverse compositional alignment (Baker & Matthews 2004) coarse to fine on an image
+//    pyramid: everything that depends on the pattern is computed once per key, each step only
+//    samples the frame. Translation on coarse levels, affine + gain / bias on the finest one,
+//    robust to partly hidden patterns; against a key pattern (no frame-to-frame drift), renewed
+//    when the match drops (re-key).
+//  - backward pass: every track is also followed back from where it started; a track that meets
+//    an older one on several frames is the same point and the two are joined.
+//  - re-track with a solve: patterns are searched where the solved camera says they are.
 //  - forward-backward check (Kalal et al. 2010): track back one frame, reject when it
 //    does not land where it started.
 //  - marker mode: refine on the intensity-weighted centroid of a bright or dark blob.
@@ -49,7 +53,7 @@ float sample(const Image& img, float x, float y);
 
 struct PyramidLevel
 {
-    Image img, gx, gy;         // smoothed image + gradients (per pixel unit)
+    Image img;                 // smoothed image
 };
 
 struct Pyramid
@@ -120,6 +124,10 @@ struct TrackSet
 
 // ---------------------------------------------------------------- settings
 
+// scene-linear plate -> the space the tracker works in (square root below 1, log above): dark areas
+// keep their contrast and highlights do not dominate. Also removes NaN / infinite pixels.
+void toTrackingSpace(Image* img);
+
 struct TrackSettings
 {
     // detection
@@ -127,6 +135,8 @@ struct TrackSettings
     float detectionThreshold = 0.1f;// relative to the strongest corner of the frame (0..1)
     float minSeparation = 0.02f;    // minimum distance between features, fraction of plate width
     int gridCells = 8;              // cells along the long side (spread features evenly)
+    float adaptive = 0.5f;          // 0 = the strongest corners win, 1 = every cell gets its share, also
+                                    //     soft areas (threshold relative to the cell)
 
     // tracking
     int patternSize = 21;           // pattern (template) size in pixels, odd
@@ -136,6 +146,11 @@ struct TrackSettings
     float fbThreshold = 0.5f;       // forward-backward error limit (pixels)
     bool affine = true;             // affine (rotate / scale / shear) on the finest level
     bool gain = true;               // brightness / contrast compensation
+
+    // whole shot
+    bool bothWays = true;           // second pass backward
+    float merge = 0.5f;             // join tracks of the same point: 0 = never, 1 = loose
+    int cacheMB = 1500;             // frames kept in memory for the backward pass
 
     // cleanup
     int minLength = 6;              // auto tracks shorter than this are removed
@@ -147,6 +162,14 @@ typedef std::function<bool (int frame, double x, double y)> MaskFn;
 typedef std::function<bool (int frame, Image* grey)> FrameFn;
 // progress: 0..1 + message; return false to cancel
 typedef std::function<bool (double progress, const std::string& msg)> ProgressFn;
+
+// where the solved camera sees a track; false when it does not
+typedef std::function<bool (int trackIndex, int frame, double* x, double* y)> PredictFn;
+
+struct RetrackStats
+{
+    int refined = 0, added = 0, removed = 0;    // markers
+};
 
 int pyramidLevelsFor(const TrackSettings& s);
 
@@ -166,16 +189,29 @@ public:
     bool trackUser(TrackSet& set, const std::vector<int>& trackIds, int from, int to,
                    const FrameFn& frames, const ProgressFn& progress);
 
+    // tracks again every automatic track that has a solved point, searching where the solve predicts
+    // it: markers get more precise (one reference pattern per track), lost points are found again,
+    // sliding markers go. maxError = allowed distance to the prediction (pixels).
+    bool retrack(TrackSet& set, int first, int last, const FrameFn& frames, const MaskFn& mask, const PredictFn& predict,
+                 double maxError, RetrackStats* stats, const ProgressFn& progress);
+
     // corner detection on one level-0 image; avoids `existing` points.
     std::vector<std::pair<float, float> > detect(const Pyramid& pyr, int frame,
                                                  const std::vector<std::pair<float, float> >& existing,
                                                  int wanted, const MaskFn& mask) const;
 
     // single step: track a point from a key template into `pyr`.
+    struct KeyLevel
+    {
+        std::vector<float> T, gx, gy;   // pattern (mean removed) and its gradients
+        float mean = 0;
+        double inv[64];                 // inverse normal matrix
+        int n = 0;                      // values solved (0 = level not usable)
+    };
     struct State
     {
-        // key template (per level) and the key position on its frame
-        std::vector<std::vector<float> > tmpl;
+        // key pattern (per level) and the key position on its frame
+        std::vector<KeyLevel> key;
         double keyX = 0, keyY = 0;
         // current warp: position + 2x2 affine
         double x = 0, y = 0;
@@ -185,7 +221,7 @@ public:
         bool alive = true;
     };
 
-    void takeKey(State& st, const Pyramid& pyr, double x, double y) const;
+    void takeKey(State& st, const Pyramid& pyr, double x, double y, int maxLevels = 99) const;
     // returns score (ZNCC) or < 0 on failure; updates st
     float step(State& st, const Pyramid& pyr) const;
     // forward-backward check between pyramids: returns error in pixels
@@ -198,6 +234,7 @@ private:
     TrackSettings _s;
     int _levels;
     int _half;
+    bool _fineAffine;
 };
 
 // run fn(i) for i in [0, n) on all cores

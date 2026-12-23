@@ -346,7 +346,8 @@ public:
         return ( Vec2(p.x() / p.z(), p.y() / p.z()) - b ).norm();
     }
 
-    static bool ransacHomography(const std::vector<Vec2>& a, const std::vector<Vec2>& b, double thr, Mat3* Hout, double* medianResidual)
+    // parallax = average distance (capped) to the best homography: also counts when most points lie on one plane
+    static bool ransacHomography(const std::vector<Vec2>& a, const std::vector<Vec2>& b, double thr, Mat3* Hout, double* parallax)
     {
         const int n = (int)a.size();
         if (n < 8) {
@@ -400,12 +401,11 @@ public:
         if (ia.size() >= 4) {
             best = homographyDLT(ia, ib);
         }
-        std::vector<double> res(n);
+        double sum = 0;
         for (int i = 0; i < n; ++i) {
-            res[i] = transferErr(best, a[i], b[i]);
+            sum += std::min( 8.0, transferErr(best, a[i], b[i]) );
         }
-        std::nth_element(res.begin(), res.begin() + n / 2, res.end());
-        *medianResidual = res[n / 2];
+        *parallax = sum / n;
         *Hout = best;
 
         return true;
@@ -447,6 +447,40 @@ public:
         Eigen::Vector3d sv(1, 1, 0);
 
         return s2.matrixU() * sv.asDiagonal() * s2.matrixV().transpose();
+    }
+
+    // camera motions that explain a plane seen in both views (Ma et al., "An Invitation to 3-D Vision"):
+    // up to 4 (R, t), H in normalised coordinates
+    static void motionsFromPlane(const Mat3& Hin, const std::vector<Vec3>& x1, const std::vector<Vec3>& x2, std::vector<std::pair<Mat3, Vec3> >* out)
+    {
+        Mat3 H = Hin / Eigen::JacobiSVD<Mat3>(Hin).singularValues()(1);
+        int pos = 0;
+        for (size_t i = 0; i < x1.size(); ++i) {
+            pos += x2[i].dot(H * x1[i]) > 0 ? 1 : -1;
+        }
+        if (pos < 0) {
+            H = -H;
+        }
+        Eigen::SelfAdjointEigenSolver<Mat3> es(H.transpose() * H);
+        const double s1 = es.eigenvalues()(2), s3 = es.eigenvalues()(0);
+        if (s1 - s3 < 1e-9) {
+            return;     // rotation only
+        }
+        Vec3 v1 = es.eigenvectors().col(2), v2 = es.eigenvectors().col(1), v3 = es.eigenvectors().col(0);
+        const double a = std::sqrt( std::max(0., 1 - s3) / (s1 - s3) ), b = std::sqrt( std::max(0., s1 - 1) / (s1 - s3) );
+        for (int q = 0; q < 2; ++q) {
+            const Vec3 u = a * v1 + (q ? -b : b) * v3;
+            Mat3 U, W;
+            U << v2, u, v2.cross(u);
+            const Vec3 Hv = H * v2, Hu = H * u;
+            W << Hv, Hu, Hv.cross(Hu);
+            const Mat3 R = orthonormal( W * U.transpose() );
+            const Vec3 t = (H - R) * v2.cross(u);
+            if (t.norm() > 1e-9) {
+                out->push_back( std::make_pair(R, t.normalized()) );
+                out->push_back( std::make_pair(R, -t.normalized()) );
+            }
+        }
     }
 
     static double sampson(const Mat3& E, const Vec3& a, const Vec3& b)
@@ -685,6 +719,9 @@ public:
         if ( (s.focalMode == eFocalApproximate) && (s.focalPx > 0) ) {
             pb.focalPrior = s.focalPx;
             pb.focalPriorTol = std::max(1.0, s.focalTolPx);
+        } else if (holdFocal > 0) {
+            pb.focalPrior = holdFocal;
+            pb.focalPriorTol = 0.02 * holdFocal;
         }
         const bool lensFree = bo.freeLens && (s.lens == eLensSolve);
         pb.sharedFree[eBAK1] = lensFree;
@@ -700,6 +737,7 @@ public:
             std::fprintf(stderr, "  ba %zu cams %zu pts %zu obs: %d it, cost %.1f -> %.1f\n", pb.cams.size(), pb.pts.size(), pb.obs.size(),
                          pb.iterations, pb.initialCost, pb.finalCost);
         }
+        lastCost = pb.finalCost;
         fShared = pb.shared[eBAFocal];
         k1b[0] = pb.shared[eBAK1];
         k2b[0] = pb.shared[eBAK2];
@@ -1113,44 +1151,121 @@ public:
                 inl.push_back(i);
             }
         }
-        if (inl.size() < 10) {
-            return false;
+        std::vector<std::pair<Mat3, Vec3> > motions;
+        if (inl.size() >= 10) {
+            const Mat3 E = essential8(x1, x2, inl);
+            Eigen::JacobiSVD<Mat3> svd(E, Eigen::ComputeFullU | Eigen::ComputeFullV);
+            Mat3 U3 = svd.matrixU(), V3 = svd.matrixV();
+            if (U3.determinant() < 0) {
+                U3 *= -1;
+            }
+            if (V3.determinant() < 0) {
+                V3 *= -1;
+            }
+            Mat3 W;
+            W << 0, -1, 0, 1, 0, 0, 0, 0, 1;
+            const Vec3 t3 = U3.col(2);
+            for (int q = 0; q < 2; ++q) {
+                const Mat3 Rq = q ? Mat3( U3 * W.transpose() * V3.transpose() ) : Mat3( U3 * W * V3.transpose() );
+                motions.push_back( std::make_pair(Rq, t3) );
+                motions.push_back( std::make_pair(Rq, -t3) );
+            }
         }
-        Mat3 E = essential8(x1, x2, inl);
-        // decompose
-        Eigen::JacobiSVD<Mat3> svd(E, Eigen::ComputeFullU | Eigen::ComputeFullV);
-        Mat3 U3 = svd.matrixU(), V3 = svd.matrixV();
-        if (U3.determinant() < 0) {
-            U3 *= -1;
+        {
+            // most points on one plane (wall, floor): the 8 points say nothing there, the plane does
+            std::vector<Vec2> pa(n), pb(n);
+            for (int i = 0; i < n; ++i) {
+                pa[i] = f * x1[i].head<2>();
+                pb[i] = f * x2[i].head<2>();
+            }
+            Mat3 H;
+            double par;
+            if ( ransacHomography(pa, pb, 1.5, &H, &par) ) {
+                const Mat3 K = Vec3(f, f, 1).asDiagonal(), Ki = Vec3(1 / f, 1 / f, 1).asDiagonal();
+                motionsFromPlane(Ki * H * K, x1, x2, &motions);
+            }
         }
-        if (V3.determinant() < 0) {
-            V3 *= -1;
-        }
-        Mat3 W;
-        W << 0, -1, 0, 1, 0, 0, 0, 0, 1;
-        Mat3 Rs[2] = { U3 * W * V3.transpose(), U3 * W.transpose() * V3.transpose() };
-        Vec3 ts[2] = { U3.col(2), -U3.col(2) };
+        // each motion is refined on all points (short two-view adjustment) and judged by what it explains
         int bestFront = -1;
+        double bestCost = 1e18;
         Mat3 Rb = Mat3::Identity();
         Vec3 tb(0, 0, 1);
-        for (int ri = 0; ri < 2; ++ri) {
-            for (int tj = 0; tj < 2; ++tj) {
-                const Mat3& R2 = Rs[ri];
-                Vec3 C2 = -R2.transpose() * ts[tj];
-                std::vector<Mat3> R = { Mat3::Identity(), R2 };
-                std::vector<Vec3> C = { Vec3::Zero(), C2 };
-                int front = 0;
-                for (int i : inl) {
-                    Vec3 X;
-                    std::vector<Vec3> x = { x1[i], x2[i] };
-                    if ( triangulate(R, C, x, &X) ) {
-                        ++front;
-                    }
+        for (const auto& mo : motions) {
+            Mat3 R2 = mo.first;
+            Vec3 t2 = mo.second;
+            BAProblem pb;
+            pb.width = w;
+            pb.height = h;
+            pb.shared[eBAFocal] = f;
+            pb.shared[eBAK1] = k1b[0];
+            pb.shared[eBAK2] = k2b[0];
+            pb.shared[eBACx] = ctr[0];
+            pb.shared[eBACy] = ctr[1];
+            pb.lossScale = 1.0;
+            pb.threads = threads;
+            pb.cams.resize(2);
+            pb.camFrame.push_back(p.a);
+            pb.camFrame.push_back(p.b);
+            pb.cams[0].fixedR = pb.cams[0].fixedC = true;
+            SolvedCamera c2;
+            setRot(c2, R2);
+            Vec3 C2 = -R2.transpose() * t2;
+            for (int d = 0; d < 3; ++d) {
+                pb.cams[1].p[d] = c2.aa[d];
+                pb.cams[1].p[3 + d] = C2[d];
+            }
+            pb.scaleA = 0;
+            pb.scaleB = 1;
+            pb.scaleDist = 1;
+            const std::vector<Mat3> R = { Mat3::Identity(), R2 };
+            const std::vector<Vec3> C = { Vec3::Zero(), C2 };
+            for (int i = 0; i < n; ++i) {
+                Vec3 X;
+                if ( !triangulate(R, C, std::vector<Vec3>{ x1[i], x2[i] }, &X) ) {
+                    continue;
                 }
-                if (front > bestFront) {
-                    bestFront = front;
-                    Rb = R2;
-                    tb = ts[tj];
+                for (int q = 0; q < 2; ++q) {
+                    const Obs& src = obs[q ? ob[i] : oa[i]];
+                    BAObs bo;
+                    bo.cam = q;
+                    bo.pt = (int)pb.pts.size();
+                    bo.u = src.u;
+                    bo.v = src.v;
+                    pb.obs.push_back(bo);
+                }
+                pb.pts.push_back(X);
+            }
+            const int front = (int)pb.pts.size();
+            if (front < 10) {
+                continue;
+            }
+            pb.maxIterations = 12;
+            solveBundle(pb);
+            // points this motion cannot explain cost as much as a clear miss
+            const double miss = std::log1p(16.0);
+            const double cost = pb.finalCost + (n - front) * miss;
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestFront = front;
+                for (int d = 0; d < 3; ++d) {
+                    c2.aa[d] = pb.cams[1].p[d];
+                    C2[d] = pb.cams[1].p[3 + d];
+                }
+                Rb = rotOf(c2);
+                tb = -Rb * C2.normalized();
+            }
+        }
+        if (bestFront < 0) {
+            return false;
+        }
+        inl.clear();
+        {
+            Mat3 T;
+            T << 0, -tb.z(), tb.y(), tb.z(), 0, -tb.x(), -tb.y(), tb.x(), 0;
+            const Mat3 E = T * Rb;
+            for (int i = 0; i < n; ++i) {
+                if (sampson(E, x1[i], x2[i]) < 4 * thr) {
+                    inl.push_back(i);
                 }
             }
         }
@@ -1303,6 +1418,76 @@ public:
         return true;
     }
 
+    double holdFocal = 0;       // > 0: the focal stays near this value while the solve grows (few frames cannot tell it)
+    double lastCost = 1e18;     // cost of the last bundle adjustment
+
+    // Long lenses: focal and depth trade against each other in a long flat valley where the bundle
+    // adjustment stops half-way. Jumps along it: focal times q, scene and path stretched by q along the
+    // view axis, poses found again, adjusted; kept while the fit improves.
+    void probeFocal()
+    {
+        if ( varying() || tripod || (s.focalMode == eFocalKnown) || (fShared < 1.3 * w) || (cams.size() < 8) || !cams.count(keyA) ) {
+            return;
+        }
+        BAOptions bo;
+        bo.freeFocal = true;
+        bo.iterations = 25;
+        bundle(bo);
+        double cost = lastCost, step = 1.35;
+        int dir = 0;
+        for (int tries = 0; tries < 14 && step > 1.02; ++tries) {
+            const std::map<int, SolvedCamera> camsKeep = cams;
+            const std::vector<Vec3> ptsKeep = pts;
+            const double fKeep = fShared;
+            const int d = dir ? dir : ( (tries & 1) ? 1 : -1 );
+            const double q = d > 0 ? step : 1 / step;
+            const SolvedCamera key = cams[keyA];
+            const Vec3 C0(key.C[0], key.C[1], key.C[2]), axis = rotOf(key).row(2).transpose();
+            auto stretch = [&](const Vec3& X) { return Vec3( X + (q - 1) * axis.dot(X - C0) * axis ); };
+            for (size_t i = 0; i < pts.size(); ++i) {
+                if (hasPt[i]) {
+                    pts[i] = stretch(pts[i]);
+                }
+            }
+            fShared = fKeep * q;
+            for (auto& kv : cams) {
+                const Vec3 C = stretch( Vec3(kv.second.C[0], kv.second.C[1], kv.second.C[2]) );
+                for (int j = 0; j < 3; ++j) {
+                    kv.second.C[j] = C[j];
+                }
+                if (kv.first != keyA) {
+                    solveFramePose(kv.first, 15);
+                }
+            }
+            if ( cams.count(keyB) ) {
+                const SolvedCamera& b = cams[keyB];
+                keyDist = std::max( 1e-9, (Vec3(b.C[0], b.C[1], b.C[2]) - C0).norm() );
+            }
+            bundle(bo);
+            const bool better = lastCost < cost * 0.999;
+            if (kDebug) {
+                std::fprintf(stderr, "  focal probe %.0f -> %.0f: cost %.2f -> %.2f\n", fKeep, fShared, cost, lastCost);
+            }
+            if (better) {
+                cost = lastCost;
+                dir = fShared > fKeep ? 1 : -1;
+                continue;
+            }
+            cams = camsKeep;
+            pts = ptsKeep;
+            fShared = fKeep;
+            if ( cams.count(keyB) ) {
+                const SolvedCamera& b = cams[keyB];
+                keyDist = std::max( 1e-9, (Vec3(b.C[0], b.C[1], b.C[2]) - C0).norm() );
+            }
+            if ( dir || (tries & 1) ) {
+                dir = 0;
+                step = 1 + (step - 1) * 0.4;
+                tries |= 1;     // next try starts with the other direction again
+            }
+        }
+    }
+
     double finish(bool full)
     {
         auto pass = [&](bool freeLens, bool freeK2, int iters, bool tight, double tol) {
@@ -1324,6 +1509,7 @@ public:
         }
         const bool lens = (s.lens == eLensSolve);
         pass(false, false, 40, false, 1e-4);
+        probeFocal();
         useRS = (s.rollingShutter != 0);
         if (lens || useRS) {
             pass(true, false, 60, false, 1e-5);     // k1 + rolling shutter readout
@@ -1726,9 +1912,24 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
 
             return false;
         }
-        if (pair.parallax < 0.8) {
-            tripod = true;
-            note = " (very little parallax: solved as a rotation-only camera)";
+        // little parallax: is a camera that only turns enough to explain the whole shot?
+        if (pair.parallax < 2.0) {
+            Recon turn(set, first, last, s);
+            if ( turn.initTripod(guesses.size() > 1 ? guesses[1] : guesses[0]) ) {
+                turn.finish(false);
+                int np = 0;
+                for (char c : turn.hasPt) {
+                    np += c;
+                }
+                const bool all = turn.cams.size() >= 0.9 * turn.frameList().size();
+                if (kDebug) {
+                    std::fprintf(stderr, "parallax %.2f px, rotation only: noise %.2f px, %d / %zu points\n", pair.parallax, turn.noise, np, turn.pts.size());
+                }
+                tripod = all && (turn.noise < 0.6) && (np >= 0.7 * turn.pts.size()) && (pair.parallax < 3 * turn.noise + 0.6);
+            }
+            if (tripod) {
+                note = " (no parallax: solved as a camera that only turns)";
+            }
         }
     }
     // focal search on a section of the shot: the guesses run in parallel (one core each)
@@ -1833,7 +2034,9 @@ solveCamera(TrackSet& set, int first, int last, const SolveSettings& sIn, SolveR
             ok = r->initPair(pair, candidates[ci]);
             if (ok) {
                 r->twin = best.get();
+                r->holdFocal = candidates[ci] > 1.3 * W ? candidates[ci] : 0;
                 ok = r->grow(1 << 30, base, span * 0.8);
+                r->holdFocal = 0;
             }
         }
         if (r->merged) {
