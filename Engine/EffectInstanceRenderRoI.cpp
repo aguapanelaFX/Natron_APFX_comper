@@ -28,7 +28,8 @@
 
 #include <map>
 #include <sstream>
-#include <algorithm> // min, max
+#include <algorithm>
+#include <chrono> // min, max
 #include <limits>
 #include <fstream>
 #include <cassert>
@@ -1582,6 +1583,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             }
         }
         if (attachGLOK) {
+            const std::chrono::steady_clock::time_point solvfxStart = std::chrono::steady_clock::now();
             renderRetCode = renderRoIInternal(renderInstance.get(),
                                               args.time,
                                               frameArgs,
@@ -1600,6 +1602,20 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                               outputClipPrefComps,
                                               neededComps,
                                               processChannels);
+            // SOLVFX: time of this node for its full image, for the node cache (see SolvfxCachePolicy). The inputs
+            // are already rendered here. Tiny areas say nothing about the full image.
+            if ( (renderRetCode == eRenderRoIStatusImageRendered) && !aborted() ) {
+                double area = 0.;
+                for (std::list<RectToRender>::const_iterator it = planesToRender->rectsToRender.begin(); it != planesToRender->rectsToRender.end(); ++it) {
+                    area += (double)it->rect.width() * it->rect.height();
+                }
+                const RectI fullBounds = rod.toPixelEnclosing(args.mipmapLevel, par);
+                const double full = (double)fullBounds.width() * fullBounds.height();
+                if ( (area > 0.) && ( (area >= 16384.) || (area >= full) ) ) {
+                    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - solvfxStart).count();
+                    getNode()->solvfxSetRenderTime( seconds * std::min( 16., std::max(1., full / area) ) );
+                }
+            }
             if (storage == eStorageModeGLTex) {
                 // If the plug-in doesn't support concurrent OpenGL renders, release the lock that was taken in the call to attachOpenGLContext_public() above.
                 // For safe plug-ins, we call dettachOpenGLContext_public when the effect is destroyed in Node::deactivate() with the function EffectInstance::dettachAllOpenGLContexts().

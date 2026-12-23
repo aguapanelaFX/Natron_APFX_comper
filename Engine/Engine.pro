@@ -378,6 +378,7 @@ HEADERS += \
     RectISerialization.h \
     RenderScale.h \
     RenderStats.h \
+    SolvfxCachePolicy.h \
     RotoContext.h \
     RotoContextPrivate.h \
     RotoContextSerialization.h \

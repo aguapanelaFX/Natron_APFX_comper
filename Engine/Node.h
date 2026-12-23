@@ -40,6 +40,7 @@ CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_ON(deprecated)
 #include <QMutex>
 
+#include "Engine/SolvfxCachePolicy.h"
 #include "Engine/AppManager.h"
 #include "Global/KeySymbols.h"
 #include "Engine/ImagePlaneDesc.h"
@@ -1080,6 +1081,10 @@ public:
     bool checkIfConnectingInputIsOk(Node* input) const;
 
     bool isForceCachingEnabled() const;
+
+    /// SOLVFX: render time of the node for its full image (inputs not included), decides what the node cache keeps
+    void solvfxSetRenderTime(double seconds);
+    const SolvfxCachePolicy& solvfxCachePolicy() const;
 
 
     /**

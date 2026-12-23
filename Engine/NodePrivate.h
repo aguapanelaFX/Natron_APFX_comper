@@ -360,6 +360,7 @@ public:
     bool previewThreadQuit;
     mutable QMutex computingPreviewMutex;
     size_t pluginInstanceMemoryUsed; //< global count on all EffectInstance's of the memory they use.
+    SolvfxCachePolicy solvfxCache; // SOLVFX: measured render times
     QMutex memoryUsedMutex; //< protects _pluginInstanceMemoryUsed
     int mustQuitPreview;
     QMutex mustQuitPreviewMutex;

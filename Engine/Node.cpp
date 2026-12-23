@@ -6414,6 +6414,31 @@ addIdentityNodesRecursively(const Node* caller,
     }
 } // addIdentityNodesRecursively
 
+void
+Node::solvfxSetRenderTime(double seconds)
+{
+    float inputs = 0.f;
+    const int n = getNInputs();
+    std::set<Node*> done; // the same node on two inputs is made once
+    for (int i = 0; i < n; ++i) {
+        NodePtr input = getInput(i);
+        // dots and other nodes that only pass their input through are never measured: look above them
+        for (int up = 0; input && (input->_imp->solvfxCache.chain < 0.f) && (up < 16); ++up) {
+            input = (input->getNInputs() > 0) ? input->getInput( std::max( 0, input->getPreferredInput() ) ) : NodePtr();
+        }
+        if ( input && done.insert( input.get() ).second ) {
+            inputs += input->_imp->solvfxCache.toRebuild();
+        }
+    }
+    _imp->solvfxCache.measured( (float)seconds, inputs );
+}
+
+const SolvfxCachePolicy&
+Node::solvfxCachePolicy() const
+{
+    return _imp->solvfxCache;
+}
+
 bool
 Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
                         double time,
@@ -6467,7 +6492,12 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
                 return true;
             }
 
-            if (!isFrameVaryingOrAnimated) {
+            // SOLVFX: slow to make (or at the end of a long chain of quick nodes): keep it. Rendering to disk
+            // without interface needs every frame once only.
+            if ( _imp->solvfxCache.kept && !appPTR->isBackground() ) {
+                return true;
+            }
+            if ( !isFrameVaryingOrAnimated && !_imp->solvfxCache.isCheap() ) {
                 //This image never changes, cache it once.
                 return true;
             }
