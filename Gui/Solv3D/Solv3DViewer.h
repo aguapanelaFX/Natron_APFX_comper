@@ -29,6 +29,7 @@
 #include "Engine/EngineFwd.h"
 #include "Engine/Solv3D/SolvBvh.h"
 #include "Engine/Solv3D/SolvScene.h"
+#include "Engine/Solv3D/SolvSurveyGeo.h"
 #include "Gui/GuiFwd.h"
 
 class QComboBox;
@@ -99,6 +100,13 @@ public:
     // frame of the picked faces in the mesh (Y = average normal), identity for the rest
     Solv3D::Mat4 pickedFrame() const;
     std::function<void()> onComponentsPicked;
+
+    // survey points of a camera tracker on its model: shown with their track number; with a track selected a click on
+    // the model places it
+    struct SurveyMark { int track; Solv3D::Vec3 pos; bool selected; };
+    void setSurvey(const std::shared_ptr<Solv3D::SurveyGeo>& geo, const std::vector<SurveyMark>& marks, int track,
+                   Solv3D::SurveyGeo::Snap snap);
+    std::function<void(const Solv3D::Vec3& p)> onSurveyPlace;
 
 protected:
     virtual void initializeGL() OVERRIDE FINAL;
@@ -199,6 +207,18 @@ private:
     int faceUnder(const QPoint& p, std::string* path) const;
     void pickComponents(const QRect& r, bool click, bool add, bool remove);
     void drawComponents(const Solv3D::Mat4& V);
+    bool surveySnap(const QPoint& p, Solv3D::Vec3* out);
+    void drawSurvey(QPainter& p);
+    std::shared_ptr<Solv3D::SurveyGeo> _svGeo;
+    std::vector<SurveyMark> _svMarks;
+    int _svTrack = 0;
+    Solv3D::SurveyGeo::Snap _svSnap = Solv3D::SurveyGeo::eSnapVertex;
+    Solv3D::SurveyGeo::View _svView;    // of _svViewGeo from _svViewMat
+    Solv3D::Mat4 _svViewMat;
+    QSize _svViewSize;
+    std::shared_ptr<Solv3D::SurveyGeo> _svViewGeo;
+    bool _svHot = false;                // there is something to snap to under the mouse
+    Solv3D::Vec3 _svHotPos;
     int _component = 0;
     std::vector<EditMesh> _editMeshes;
     std::shared_ptr<Solv3D::Bvh> _editBvh;      // all the edited meshes, world space
@@ -266,6 +286,7 @@ private:
     void pickNode(const std::string& name, bool add);
     NodePtr gizmoNode() const;
     std::string _gizmoNode;
+    std::string _surveyNode;    // the camera tracker shown with its model
     // geometry editing: the EditGeo node that is selected
     EffectInstancePtr editGeoOf(const std::string& node) const;
     void setComponent(int c);

@@ -89,6 +89,7 @@ SOURCES += \
     Solv3D/SolvScanline.cpp \
     Solv3D/SolvGpuRaster.cpp \
     Solv3D/SolvEditGeo.cpp \
+    Solv3D/SolvSurveyGeo.cpp \
     Solv3D/SolvAlembic.cpp \
     Solv3D/SolvUsd.cpp \
     Solv3D/SolvTexFile.cpp \
@@ -262,6 +263,7 @@ HEADERS += \
     Solv3D/SolvScanline.h \
     Solv3D/SolvGpuRaster.h \
     Solv3D/SolvEditGeo.h \
+    Solv3D/SolvSurveyGeo.h \
     Solv3D/SolvBvh.h \
     Solv3D/SolvCameraPresets.h \
     Solv3D/SolvLineAlign.h \

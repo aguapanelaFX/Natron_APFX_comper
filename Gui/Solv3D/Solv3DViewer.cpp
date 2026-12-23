@@ -28,6 +28,7 @@
 #include <QMouseEvent>
 #include <QMenu>
 #include <QPainter>
+#include <QPolygonF>
 #include <QFocusEvent>
 #include <QTimer>
 #include <QToolButton>
@@ -47,6 +48,7 @@
 #include "Engine/ViewerInstance.h"
 #include "Engine/Solv3D/Solv3DNodes.h"
 #include "Engine/Solv3D/SolvEditGeo.h"
+#include "Engine/Solv3D/SolvCameraTracker.h"
 
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
@@ -908,6 +910,7 @@ Solv3DGLWidget::paintGL()
 
     // handles and HUD in 2D over the frame
     QPainter painter(this);
+    drawSurvey(painter);
     drawGizmo2D(painter);
     drawHud(painter);
     if (_rubber) {
@@ -1913,6 +1916,15 @@ Solv3DGLWidget::mouseMoveEvent(QMouseEvent* e)
 
         return;
     }
+    if ( !_dragMode && _svGeo && _svTrack && (_component == eCompObject) ) {
+        const bool was = _svHot;
+        const Vec3 at = _svHotPos;
+        _svHot = surveySnap( e->pos(), &_svHotPos );
+        const Vec3 d2 = at - _svHotPos;
+        if ( (was != _svHot) || ( _svHot && (dot(d2, d2) > 0) ) ) {
+            update();
+        }
+    }
     if (!_dragMode) {
         const int h = hitPart( e->pos() );
         if (h != _gHot) {
@@ -1973,6 +1985,15 @@ Solv3DGLWidget::mouseReleaseEvent(QMouseEvent* e)
         const bool ctrl = e->modifiers() & Qt::ControlModifier;
         pickComponents( QRect( _rubberFrom, e->pos() ).normalized(), !_moved, e->modifiers() & Qt::ShiftModifier, ctrl );
         _dragMode = 0;
+
+        return;
+    }
+    if ( !_dragMode && !_moved && (e->button() == Qt::LeftButton) && _svGeo && _svTrack && (_component == eCompObject) ) {
+        // a click on the model places the track; beside it nothing happens (the tracker stays selected)
+        Vec3 p;
+        if ( surveySnap(e->pos(), &p) && onSurveyPlace ) {
+            onSurveyPlace(p);
+        }
 
         return;
     }
@@ -2213,6 +2234,113 @@ private:
     std::vector<Entry> _e;
     bool _first;
 };
+
+// ---------------------------------------------------------------- survey points on a model
+void
+Solv3DGLWidget::setSurvey(const std::shared_ptr<SurveyGeo>& geo,
+                          const std::vector<SurveyMark>& marks,
+                          int track,
+                          SurveyGeo::Snap snap)
+{
+    _svGeo = geo;
+    _svMarks = marks;
+    if ( (track != _svTrack) || (snap != _svSnap) || !geo ) {
+        _svHot = false;
+    }
+    _svTrack = track;
+    _svSnap = snap;
+    if (!geo) {
+        _svViewGeo.reset();
+    }
+    update();
+}
+
+bool
+Solv3DGLWidget::surveySnap(const QPoint& pt,
+                           Vec3* out)
+{
+    if ( !_svGeo || _svGeo->points().empty() ) {
+        return false;
+    }
+    Mat4 P, V;
+    viewMatrices(&P, &V);
+    const Mat4 M = P * V;
+    if ( (_svViewGeo != _svGeo) || ( _svViewSize != size() ) || (std::memcmp( M.m, _svViewMat.m, sizeof(M.m) ) != 0) ) {
+        // where the vertices are on screen, again when the view moved
+        _svViewGeo = _svGeo;
+        _svViewSize = size();
+        _svViewMat = M;
+        const double w = width(), h = height();
+        _svView = SurveyGeo::View();
+        _svView.screen = [M, w, h](const Vec3& p, double* x, double* y) {
+            double c[4];
+            for (int i = 0; i < 4; ++i) {
+                c[i] = M.m[i][0] * p.x + M.m[i][1] * p.y + M.m[i][2] * p.z + M.m[i][3];
+            }
+            if (c[3] <= 1e-9) {
+                return false;
+            }
+            *x = (c[0] / c[3] * 0.5 + 0.5) * w;
+            *y = ( 1. - (c[1] / c[3] * 0.5 + 0.5) ) * h;
+
+            return true;
+        };
+        _svView.eye = eyePos();
+        _svView.parallel = std::fabs(P.m[3][2]) < 1e-12;
+        _svView.dir = normalize( V.inverse().vector( Vec3(0, 0, -1) ) );
+        _svGeo->setView(&_svView);
+    }
+    Vec3 o, d;
+    mouseRay(pt, &o, &d);
+    SurveyGeo::Hit hit;
+    if ( !_svGeo->snap(_svSnap, _svView, o, d, pt.x(), pt.y(), 14., &hit) ) {
+        return false;
+    }
+    *out = hit.pos;
+
+    return true;
+}
+
+void
+Solv3DGLWidget::drawSurvey(QPainter& p)
+{
+    if (!_svGeo) {
+        return;
+    }
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QColor yellow(0xff, 0xd2, 0x57), cyan(0x59, 0xe6, 0xf2);
+    const auto diamond = [&](double x, double y, double r) {
+        QPolygonF q;
+        q << QPointF(x - r, y) << QPointF(x, y - r) << QPointF(x + r, y) << QPointF(x, y + r);
+        p.drawPolygon(q);
+    };
+    QFont f = p.font();
+    f.setPointSizeF(8.);
+    p.setFont(f);
+    const bool names = _svMarks.size() <= 60;
+    for (const SurveyMark& m : _svMarks) {
+        double x, y;
+        if ( !screenPoint(m.pos, &x, &y) ) {
+            continue;
+        }
+        p.setPen( QPen(m.selected ? yellow : cyan, 1.5) );
+        p.setBrush(Qt::NoBrush);
+        diamond(x, y, 5.);
+        if (names || m.selected) {
+            p.drawText( QPointF(x + 8., y - 4.), QString::number(m.track) );
+        }
+    }
+    double hx, hy;
+    if ( _svHot && _svTrack && (_dragMode == 0) && screenPoint(_svHotPos, &hx, &hy) ) {
+        p.setPen( QPen(yellow, 1.5) );
+        p.setBrush(yellow);
+        diamond(hx, hy, 4.);
+    }
+    static const char* what[4] = { "a vertex", "an edge", "a face", "the centre of a face" };
+    p.setPen( QColor(200, 200, 200, 200) );
+    p.drawText( QPointF( 8., height() - 24. ), _svTrack ? tr("track %1: click %2 to place it").arg(_svTrack).arg( QString::fromUtf8(what[_svSnap]) )
+                                                        : tr("survey: select one track on the plate, then click the model") );
+}
 
 // ---------------------------------------------------------------- geometry editing (points, edges, faces)
 void
@@ -2758,6 +2886,15 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
         _lastSig = 0; // the handle moves to what is picked
         refresh();
     };
+    _gl->onSurveyPlace = [this](const Vec3& p) {
+        EffectInstancePtr e = editGeoOf(_surveyNode);
+        Solv3DCameraTracker* tk = dynamic_cast<Solv3DCameraTracker*>( e.get() );
+        if (tk) {
+            tk->placeSelectedTrack(p);
+            _lastSig = 0;
+            refresh();
+        }
+    };
     _gl->onManipBegin = [this](Solv3DGLWidget::Xform* x) -> bool {
         if (_component != Solv3DGLWidget::eCompObject) {
             // geometry: a transform around the middle of the picked points
@@ -2973,6 +3110,27 @@ Solv3DView::refresh()
         viewIn = (a >= 0) ? vi->getInput(a) : EffectInstancePtr();
         up = upstream3D(viewIn, &upT);
     }
+    // camera tracker: the last selected one, else the one the viewer shows; its model takes the place of the scene
+    Solv3DCameraTracker* tracker = 0;
+    std::string trackerName;
+    for (NodesGuiList::const_reverse_iterator it = selection.rbegin(); it != selection.rend() && !tracker; ++it) {
+        NodePtr node = (*it) ? (*it)->getNode() : NodePtr();
+        tracker = node ? dynamic_cast<Solv3DCameraTracker*>( node->getEffectInstance().get() ) : 0;
+    }
+    if (!tracker && !up) {
+        EffectInstancePtr e = viewIn;
+        for (int guard = 0; e && !tracker && guard < 64; ++guard) {
+            tracker = dynamic_cast<Solv3DCameraTracker*>( e.get() );
+            e = e->getInput(0);
+        }
+    }
+    if ( tracker && !tracker->getInput(2) ) {
+        tracker = 0;
+    }
+    if (tracker) {
+        trackerName = tracker->getNode()->getFullyQualifiedName();
+    }
+    _surveyNode = trackerName;
     {
         // signature of everything the scene depends on (node hashes change with any upstream parameter / link)
         U64 sig = 1469598103934665603ULL;
@@ -2988,6 +3146,11 @@ Solv3DView::refresh()
             if ( viewIn && (viewIn.get() != (EffectInstance*)up) ) {
                 mix( viewIn->getHash() ); // FrameHold / 2D nodes in between
             }
+        }
+        mix( (U64)(uintptr_t)tracker );
+        if (tracker) {
+            mix( tracker->getInput(2)->getHash() );
+            mix( tracker->surveyState() );
         }
         for (NodesGuiList::const_iterator it = selection.begin(); it != selection.end(); ++it) {
             NodePtr node = (*it) ? (*it)->getNode() : NodePtr();
@@ -3010,8 +3173,31 @@ Solv3DView::refresh()
     }
     _gl->setTime(t);
     Scene main, templ;
-    if (up) {
+    std::shared_ptr<SurveyGeo> surveyGeo;
+    if ( tracker && tracker->surveyScene(t, &main) ) {
+        surveyGeo = tracker->surveyGeo(t);
+        // and the solved camera, to look through
+        Mat4 world;
+        Camera cam;
+        if ( tracker->solvedCamera(t, &world, &cam) ) {
+            Prim& p = main.define("/" + makeValidName(trackerName) + "_camera", PrimType::Camera);
+            p.local = world;
+            p.camera = std::make_shared<Camera>(cam);
+            p.editable = false;
+            p.selectable = false;
+        }
+    } else if (up) {
         up->buildScene(upT, &main);
+    }
+    {
+        std::vector<Solv3DGLWidget::SurveyMark> marks;
+        if (surveyGeo) {
+            for (const Solv3DCameraTracker::SurveyMark& m : tracker->surveyMarks() ) {
+                Solv3DGLWidget::SurveyMark s = { m.track, m.pos, m.selected };
+                marks.push_back(s);
+            }
+        }
+        _gl->setSurvey(surveyGeo, marks, surveyGeo ? tracker->surveyTrack() : 0, surveyGeo ? tracker->surveySnap() : SurveyGeo::eSnapVertex);
     }
     std::set<std::string> sel;
     for (NodesGuiList::const_iterator it = selection.begin(); it != selection.end(); ++it) {

@@ -2116,6 +2116,34 @@ projectPointAt(const SolveResult& r, int frame, double X, double Y, double Z, do
     return true;
 }
 
+bool
+cameraRay(const SolveResult& r, int frame, double u, double v, double origin[3], double dir[3])
+{
+    const auto it = r.cams.find(frame);
+    if ( ( it == r.cams.end() ) || !(it->second.f > 0) ) {
+        return false;
+    }
+    SolvedCamera c = it->second;
+    if (r.readout > 0) {
+        // the camera when this row was read
+        const auto itn = r.cams.find( frame + ( (v >= r.height * 0.5) ? 1 : -1 ) );
+        if ( itn != r.cams.end() ) {
+            const double tau = r.readout * std::fabs(v / std::max(1, r.height) - 0.5);
+            for (int i = 0; i < 3; ++i) {
+                c.aa[i] += tau * (itn->second.aa[i] - c.aa[i]);
+                c.C[i] += tau * (itn->second.C[i] - c.C[i]);
+            }
+        }
+    }
+    double qx, qy;
+    undistortPx(u, v, r.width, r.height, r.k1, r.k2, r.lensCx, r.lensCy, &qx, &qy);
+    const Vec3 d = rotOf(c).transpose() * Vec3(qx / c.f, qy / c.f, 1).normalized();
+    hostPoint(c.C[0], c.C[1], c.C[2], origin);
+    hostPoint(d.x(), d.y(), d.z(), dir);
+
+    return std::isfinite( d.sum() );
+}
+
 void
 undistortPoint(const SolveResult& r, double u, double v, double* uu, double* vu)
 {

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -196,6 +197,7 @@ Solv3DCameraTracker::getPluginDescription() const
            "2. User tracks (optional): Ctrl+Alt+click on the plate adds one; track it forward / backward. Click selects a track, "
            "Delete removes it. "
            "3. Solve, refine with the error tools, re-solve and create the camera / scene. "
+           "Survey tab (optional): tracks placed on a model (geo input) or at measured positions; line up of a single frame. "
            "Works without camera information or survey: focal length and lens are estimated. "
            "The plate passes through unchanged.";
 }
@@ -463,11 +465,34 @@ Solv3DCameraTracker::initializeKnobs()
         sp2->setHintToolTip( std::string("One line per point: track number, x, y, z, tolerance (optional). A list can be pasted here.") );
         vp->addKnob(sp2);
         _svPoints = sp2;
+        makeDivider(this, vp, "survey_model_divider");
+        {
+            const char* sm[4] = { "vertex", "edge", "face", "face centre" };
+            _svSnap = makeChoice(this, vp, "survey_snap", "snap to", std::vector<std::string>(sm, sm + 4), 0,
+                                 "Model connected to the geo input: what a click in the 3D view and 'project' snap to. With one track "
+                                 "selected, click the model in the 3D view to place it. face: the place under the mouse.");
+            _svSnap.lock()->setEvaluateOnChange(false);
+            _svSnap.lock()->setAnimationEnabled(false);
+            _btnSvProject = makeButton(this, vp, "survey_project", "project selected", "Shoots the selected tracks from the camera of this "
+                                       "frame onto the model: each one becomes a survey point where it lands. Needs a solve or a line up. "
+                                       "With tolerance 0, places on edges and faces get the size of 2 pixels as tolerance.", false);
+            _btnSvProjectAll = makeButton(this, vp, "survey_project_all", "project all", "The same for all the tracks of this frame that are "
+                                          "no survey points yet. Solved tracks that are clearly not on the model are left out.");
+            const char* md[3] = { "off", "wireframe", "wireframe, hidden lines off" };
+            _svModel = makeChoice(this, vp, "survey_model", "show model", std::vector<std::string>(md, md + 3), 2,
+                                  "Draws the model over the plate through the solved camera, lens included.");
+            _svModel.lock()->setEvaluateOnChange(false);
+            _svModel.lock()->setAnimationEnabled(false);
+        }
+        makeDivider(this, vp, "survey_solve_divider");
         _btnSvSolve = makeButton(this, vp, "survey_solve", "solve with survey", "Solves the shot in the space of the survey: position, "
                                  "orientation and scale come from the known points. An existing solve is used as the start. "
                                  "Resets the Scene tab.", false);
         _btnSvLineUp = makeButton(this, vp, "survey_line_up", "line up this frame", "Camera of the current frame only, from its survey "
-                                  "points (a still, a clean plate, a model to match).");
+                                  "points (a still, a clean plate, a model to match).", false);
+        _svLive = makeBool(this, vp, "survey_live", "live", false, "Lines up the frame again each time a survey point changes. Not used "
+                           "when the shot has a camera solve.");
+        _svLive.lock()->setEvaluateOnChange(false);
         _svStatus = makeLabel(this, vp, "survey_status", "");
         _svUsed = makeBool(this, vp, "survey_used", "survey used", false, "");
         _svUsed.lock()->setSecretByDefault(true);
@@ -850,6 +875,10 @@ Solv3DCameraTracker::startJob(JobKind kind)
                     if (onSurvey && kind != eJobRefine) {
                         me->resetScene();   // the solve is in scene space already
                     }
+                    if (me->_liveAgain) {
+                        me->_liveAgain = false;
+                        me->liveLineUp();
+                    }
                 }, Qt::QueuedConnection);
             } else {
                 QMetaObject::invokeMethod(me, [me, msg]() {
@@ -858,6 +887,10 @@ Solv3DCameraTracker::startJob(JobKind kind)
                     }
                     me->_running = false;
                     me->setStatus( "solve failed: " + msg.toStdString() );
+                    if (me->_liveAgain) {
+                        me->_liveAgain = false;
+                        me->liveLineUp();
+                    }
                 }, Qt::QueuedConnection);
             }
         });
@@ -1644,6 +1677,377 @@ Solv3DCameraTracker::setSurveyFromFields(bool remove)
     std::stringstream ss;
     ss << pts.size() << " survey points";
     setStatus( ss.str() );
+    liveLineUp();
+}
+
+// ---------------------------------------------------------------------------- survey on a model
+
+bool
+Solv3DCameraTracker::surveyScene(double time, Solv3D::Scene* scene)
+{
+    return getInput(2) && inputScene(this, 2, time, scene);
+}
+
+std::shared_ptr<Solv3D::SurveyGeo>
+Solv3DCameraTracker::surveyGeo(double time)
+{
+    EffectInstancePtr in = getInput(2);
+    if (!in) {
+        _geo.reset();
+
+        return _geo;
+    }
+    const U64 hash = in->getHash() ^ (U64)(uintptr_t)in.get();
+    if ( _geo && (hash == _geoHash) && (time == _geoTime) ) {
+        return _geo;
+    }
+    Solv3D::Scene scene;
+    if ( !inputScene(this, 2, time, &scene) ) {
+        _geo.reset();
+
+        return _geo;
+    }
+    _geoHash = hash;
+    _geoTime = time;
+    if ( !_geo || !_geo->same(scene) ) {
+        _geo = std::make_shared<Solv3D::SurveyGeo>();
+        _geo->build( scene, (int)std::max( 1u, std::thread::hardware_concurrency() ) );
+    }
+
+    return _geo;
+}
+
+std::vector<Solv3DCameraTracker::SurveyMark>
+Solv3DCameraTracker::surveyMarks() const
+{
+    std::vector<SurveyMark> r;
+    for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
+        SurveyMark m;
+        m.track = p.track;
+        m.pos = Solv3D::Vec3(p.X, p.Y, p.Z);
+        m.selected = (p.track == _selTrack) || _selSet.count(p.track);
+        r.push_back(m);
+    }
+
+    return r;
+}
+
+int
+Solv3DCameraTracker::surveyTrack() const
+{
+    std::set<int> sel = _selSet;
+    if (_selTrack) {
+        sel.insert(_selTrack);
+    }
+
+    return sel.size() == 1 ? *sel.begin() : 0;
+}
+
+Solv3D::SurveyGeo::Snap
+Solv3DCameraTracker::surveySnap() const
+{
+    return (Solv3D::SurveyGeo::Snap)std::max( 0, std::min( 3, _svSnap.lock()->getValue() ) );
+}
+
+U64
+Solv3DCameraTracker::surveyState() const
+{
+    U64 h = 1469598103934665603ULL;
+    const auto mix = [&h](U64 v) { h = (h ^ v) * 1099511628211ULL; };
+    const auto mixD = [&mix](double d) {
+        U64 v;
+        std::memcpy(&v, &d, 8);
+        mix(v);
+    };
+    for (char c : _svPoints.lock()->getValue() ) {
+        mix( (unsigned char)c );
+    }
+    mix( (U64)_selTrack );
+    for (int i : _selSet) {
+        mix( (U64)i );
+    }
+    mix( (U64)_svSnap.lock()->getValue() );
+    mix( _solve.cams.size() );
+    mixD(_solve.rms);
+    mixD(_solve.k1);
+    mixD(_solve.k2);
+    if ( !_solve.cams.empty() ) {
+        const SolvTrack::SolvedCamera& c = _solve.cams.begin()->second;
+        for (int i = 0; i < 3; ++i) {
+            mixD(c.C[i]);
+            mixD(c.aa[i]);
+        }
+        mixD(c.f);
+    }
+    for (int i = 0; i < 3; ++i) {
+        mixD( _scTranslate.lock()->getValue(i) );
+        mixD( _scRotate.lock()->getValue(i) );
+    }
+    mixD( _sceneScale.lock()->getValue() );
+    mixD( _filmBack.lock()->getValue() );
+
+    return h;
+}
+
+void
+Solv3DCameraTracker::placeSelectedTrack(const Solv3D::Vec3& p)
+{
+    if ( !surveyTrack() ) {
+        setStatus("select one track first");
+
+        return;
+    }
+    KnobDoublePtr k = _svPosition.lock();
+    beginChanges();
+    for (int d = 0; d < 3; ++d) {
+        k->setValue(p[d], ViewSpec::all(), d);
+    }
+    endChanges();
+    setSurveyFromFields(false);
+}
+
+bool
+Solv3DCameraTracker::cameraFrame(int* frame) const
+{
+    if ( !_solve.ok || _solve.cams.empty() ) {
+        return false;
+    }
+    if ( _solve.cams.count(*frame) ) {
+        return true;
+    }
+    if (_solve.cams.size() == 1) {
+        *frame = _solve.cams.begin()->first;
+
+        return true;
+    }
+
+    return false;
+}
+
+bool
+Solv3DCameraTracker::solvedCamera(double time, Solv3D::Mat4* world, Solv3D::Camera* cam) const
+{
+    int frame = (int)std::floor(time + 0.5);
+    if ( !cameraFrame(&frame) ) {
+        return false;
+    }
+    const SolvTrack::SolvedCamera& c = _solve.cams.find(frame)->second;
+    Solv3D::Mat4 R;
+    Solv3D::Vec3 T;
+    double sc = 1, pos[3], rot[3];
+    sceneTransform(&R, &sc, &T);
+    SolvTrack::hostCamera(c, pos, rot);
+    *world = Solv3D::Mat4::translate( R.vector( Solv3D::Vec3(pos[0], pos[1], pos[2]) * sc ) + T ) * R *
+             Solv3D::Mat4::rotateXYZ( Solv3D::Vec3(rot[0], rot[1], rot[2]) );
+    const double fb = std::max( 0.01, _filmBack.lock()->getValue() );
+    cam->horizontalAperture = fb;
+    cam->verticalAperture = fb * std::max(1, _solve.height) / std::max(1, _solve.width);
+    cam->focalLength = c.f * fb / std::max(1, _solve.width);
+
+    return true;
+}
+
+Solv3D::SurveyGeo::View
+Solv3DCameraTracker::cameraView(int frame) const
+{
+    Solv3D::Mat4 R;
+    Solv3D::Vec3 T;
+    double sc = 1;
+    sceneTransform(&R, &sc, &T);
+    const Solv3D::Mat4 back = R.transposed();
+    Solv3D::SurveyGeo::View v;
+    v.screen = [this, back, T, sc, frame](const Solv3D::Vec3& p, double* x, double* y) {
+        const Solv3D::Vec3 q = back.vector(p - T) * (1. / sc);  // scene -> solve, then its axes (y down)
+
+        return SolvTrack::projectPointAt(_solve, frame, q.x, -q.y, -q.z, x, y);
+    };
+    double pos[3], rot[3];
+    SolvTrack::hostCamera(_solve.cams.find(frame)->second, pos, rot);
+    v.eye = R.vector( Solv3D::Vec3(pos[0], pos[1], pos[2]) * sc ) + T;
+
+    return v;
+}
+
+void
+Solv3DCameraTracker::projectOntoModel(bool all)
+{
+    if (_running) {
+        return;
+    }
+    const double time = getApp()->getTimeLine()->currentFrame();
+    const int now = (int)std::floor(time + 0.5);
+    int frame = now;
+    if ( !cameraFrame(&frame) || (frame != now) ) {
+        setStatus("no camera on this frame: line it up (4+ survey points) or solve the shot first");
+
+        return;
+    }
+    const std::shared_ptr<Solv3D::SurveyGeo> geo = surveyGeo(time);
+    if ( !geo || geo->points().empty() ) {
+        setStatus("connect a model to the geo input first");
+
+        return;
+    }
+    std::set<int> sel = _selSet;
+    if (_selTrack) {
+        sel.insert(_selTrack);
+    }
+    if ( !all && sel.empty() ) {
+        setStatus("select the tracks first (Shift+click adds)");
+
+        return;
+    }
+    std::vector<SolvTrack::SurveyPoint> pts = surveyPoints();
+    std::set<int> known;
+    for (const SolvTrack::SurveyPoint& p : pts) {
+        known.insert(p.track);
+    }
+    Solv3D::Mat4 R;
+    Solv3D::Vec3 T;
+    double sc = 1;
+    sceneTransform(&R, &sc, &T);
+    Solv3D::SurveyGeo::View view = cameraView(frame);
+    const Solv3D::SurveyGeo::Snap mode = surveySnap();
+    if ( (mode == Solv3D::SurveyGeo::eSnapVertex) || (mode == Solv3D::SurveyGeo::eSnapEdge) ) {
+        geo->setView(&view);
+    }
+    const double wanted = std::max( 0., _svTolerance.lock()->getValue() );
+    const double radius = std::max(8., _solve.width / 150.);
+    const double f = std::max(1., _solve.cams.find(frame)->second.f);
+    int made = 0, missed = 0, away = 0;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        for (const Track& t : _set.tracks) {
+            const Marker* m = t.at(frame);
+            if ( !t.enabled || !m || ( all ? known.count(t.id) != 0 : !sel.count(t.id) ) ) {
+                continue;
+            }
+            double o[3], d[3];
+            Solv3D::SurveyGeo::Hit hit;
+            if ( !SolvTrack::cameraRay(_solve, frame, m->x, m->y, o, d) ) {
+                ++missed;
+                continue;
+            }
+            const Solv3D::Vec3 from = R.vector( Solv3D::Vec3(o[0], o[1], o[2]) * sc ) + T;
+            const Solv3D::Vec3 dir = Solv3D::normalize( R.vector( Solv3D::Vec3(d[0], d[1], d[2]) ) );
+            if ( !geo->snap(mode, view, from, dir, m->x, m->y, radius, &hit) ) {
+                ++missed;
+                continue;
+            }
+            const Solv3D::Vec3 to = hit.pos - from;
+            const double dist = std::sqrt( Solv3D::dot(to, to) );
+            if (all && t.solved && (_solve.cams.size() > 1) ) {
+                // the solve saw it from several sides: is it on the model at all ?
+                double h[3];
+                SolvTrack::hostPoint(t.X, t.Y, t.Z, h);
+                const Solv3D::Vec3 q = R.vector( Solv3D::Vec3(h[0], h[1], h[2]) * sc ) + T - hit.pos;
+                if (std::sqrt( Solv3D::dot(q, q) ) > 0.05 * dist) {
+                    ++away;
+                    continue;
+                }
+            }
+            SolvTrack::SurveyPoint p;
+            p.track = t.id;
+            p.X = hit.pos.x;
+            p.Y = hit.pos.y;
+            p.Z = hit.pos.z;
+            p.tolerance = wanted;
+            if ( (wanted <= 0) && ( (mode == Solv3D::SurveyGeo::eSnapEdge) || (mode == Solv3D::SurveyGeo::eSnapFace) ) ) {
+                // only as good as the camera: 2 pixels there, more on faces seen from the side
+                const double side = mode == Solv3D::SurveyGeo::eSnapFace ? std::fabs( Solv3D::dot(hit.normal, dir) ) : 1.;
+                p.tolerance = 2. * dist / f / std::max(0.1, side);
+            }
+            if ( known.count(t.id) ) {
+                pts.erase( std::remove_if( pts.begin(), pts.end(), [&p](const SolvTrack::SurveyPoint& q) { return q.track == p.track; } ), pts.end() );
+            }
+            pts.push_back(p);
+            ++made;
+        }
+    }
+    if (made) {
+        writeSurveyPoints(pts);
+    }
+    std::stringstream ss;
+    ss << made << " tracks projected";
+    if (missed) {
+        ss << ", " << missed << " found nothing to snap to";
+    }
+    if (away) {
+        ss << ", " << away << " left out (not on the model)";
+    }
+    setStatus( ss.str() );
+}
+
+void
+Solv3DCameraTracker::liveLineUp()
+{
+    if ( !_svLive.lock()->getValue() || ( _solve.ok && (_solve.cams.size() > 1) ) ) {
+        return;
+    }
+    if (_running) {
+        _liveAgain = true;
+
+        return;
+    }
+    const int frame = (int)std::floor(getApp()->getTimeLine()->currentFrame() + 0.5);
+    std::set<int> known;
+    for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
+        known.insert(p.track);
+    }
+    int here = 0;
+    {
+        std::lock_guard<std::mutex> g(_setLock);
+        for (const Track& t : _set.tracks) {
+            here += t.enabled && t.at(frame) && known.count(t.id);
+        }
+    }
+    const int need = _focalMode.lock()->getValue() >= 2 ? 4 : 6;    // approximate / known, or unknown focal
+    if (here < need) {
+        std::stringstream ss;
+        ss << here << " survey points on this frame: " << need - here << " more to line up";
+        setStatus( ss.str() );
+
+        return;
+    }
+    startJob(eJobLineUp);
+}
+
+void
+Solv3DCameraTracker::drawModel(int now)
+{
+    const int mode = _svModel.lock()->getValue();
+    int frame = now;
+    if ( (mode == 0) || !getInput(2) || !cameraFrame(&frame) ) {
+        return;
+    }
+    const std::shared_ptr<Solv3D::SurveyGeo> geo = surveyGeo(now);
+    if ( !geo || (geo->edgeCount() == 0) ) {
+        return;
+    }
+    U64 key = surveyState();
+    const U64 more[4] = { (U64)(uintptr_t)geo.get(), _geoHash, (U64)frame, (U64)mode };
+    for (U64 v : more) {
+        key = (key ^ v) * 1099511628211ULL;
+    }
+    if (key != _wireKey) {
+        _wireKey = key;
+        Solv3D::SurveyGeo::View v = cameraView(frame);
+        geo->setView(&v);
+        geo->wireframe(v, mode == 2, 30000, &_wire);
+    }
+    GLProtectAttrib a(GL_ENABLE_BIT | GL_LINE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_LINE_SMOOTH);
+    glLineWidth(1.f);
+    glColor4f(0.35f, 0.9f, 0.95f, 0.7f);
+    glBegin(GL_LINES);
+    for (size_t i = 0; i + 1 < _wire.size(); i += 2) {
+        double x, y;
+        toCanon(_wire[i], _wire[i + 1], &x, &y);
+        glVertex2d(x, y);
+    }
+    glEnd();
 }
 
 void
@@ -2086,8 +2490,19 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
         startJob(eJobSurvey);
     } else if ( k == _btnSvLineUp.lock().get() ) {
         startJob(eJobLineUp);
+    } else if ( k == _btnSvProject.lock().get() ) {
+        projectOntoModel(false);
+    } else if ( k == _btnSvProjectAll.lock().get() ) {
+        projectOntoModel(true);
+    } else if ( k == _svLive.lock().get() ) {
+        liveLineUp();
+    } else if ( k == _svModel.lock().get() ) {
+        redrawOverlayInteract();
     } else if ( k == _svPoints.lock().get() ) {
         redrawOverlayInteract();
+        if ( (reason == eValueChangedReasonUserEdited) || (reason == eValueChangedReasonNatronGuiEdited) ) {
+            liveLineUp();
+        }
     } else if ( k == _btnResetScene.lock().get() ) {
         resetScene();
     } else if ( ( (k == _scTranslate.lock().get()) || (k == _scRotate.lock().get()) ) && (reason != eValueChangedReasonTimeChanged) ) {
@@ -2154,6 +2569,7 @@ Solv3DCameraTracker::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSp
 void
 Solv3DCameraTracker::drawOverlay(double time, const RenderScale & /*renderScale*/, ViewIdx /*view*/)
 {
+    drawModel( (int)std::floor(time + 0.5) );
     const int display = _display.lock()->getValue();
     if (display == 0) {
         return;
@@ -2458,8 +2874,15 @@ Solv3DCameraTracker::onOverlayPenUp(double, const RenderScale &, ViewIdx, const 
     if (!_dragTrack) {
         return false;
     }
+    const int moved = _dragTrack;
     _dragTrack = 0;
     saveData();
+    for (const SolvTrack::SurveyPoint& p : surveyPoints() ) {
+        if (p.track == moved) {
+            liveLineUp();
+            break;
+        }
+    }
 
     return true;
 }

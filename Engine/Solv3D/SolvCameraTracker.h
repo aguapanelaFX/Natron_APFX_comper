@@ -25,6 +25,7 @@
 #include "Engine/Solv3D/Solv3DNodes.h"
 #include "Engine/Solv3D/CamTrack/SolvTrack2D.h"
 #include "Engine/Solv3D/CamTrack/SolvSolve.h"
+#include "Engine/Solv3D/SolvSurveyGeo.h"
 
 #define PLUGINID_SOLV3D_CAMERATRACKER "com.aguapanelafx.solv3d.CameraTracker"
 #define PLUGINID_SOLV3D_POINTCLOUD "com.aguapanelafx.solv3d.PointCloud"
@@ -44,8 +45,8 @@ public:
     virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_CAMERATRACKER; }
     virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "CameraTracker"; }
     virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
-    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 2; }
-    virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN { return i == 1 ? "mask" : "src"; }
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 3; }
+    virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN { return i == 2 ? "geo" : (i == 1 ? "mask" : "src"); }
     virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
     virtual void initializeKnobs() OVERRIDE FINAL;
     virtual void buildScene(double, Solv3D::Scene*) OVERRIDE FINAL {}
@@ -63,6 +64,22 @@ public:
     virtual bool onOverlayKeyDown(double time, const RenderScale & renderScale, ViewIdx view, Key key, KeyboardModifiers modifiers) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool onOverlayKeyUp(double time, const RenderScale & renderScale, ViewIdx view, Key key, KeyboardModifiers modifiers) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool onOverlayFocusLost(double time, const RenderScale & renderScale, ViewIdx view) OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    // ---- survey on a model (geo input), used by the 3D viewer too. Main thread only.
+    struct SurveyMark
+    {
+        int track;
+        Solv3D::Vec3 pos;
+        bool selected;
+    };
+    bool surveyScene(double time, Solv3D::Scene* scene);                    // the model, false when there is none
+    std::shared_ptr<Solv3D::SurveyGeo> surveyGeo(double time);              // the same, ready for snapping
+    std::vector<SurveyMark> surveyMarks() const;
+    int surveyTrack() const;                                                // the selected track, 0 = none or several
+    Solv3D::SurveyGeo::Snap surveySnap() const;
+    void placeSelectedTrack(const Solv3D::Vec3& p);                         // it becomes a survey point there
+    bool solvedCamera(double time, Solv3D::Mat4* world, Solv3D::Camera* cam) const; // scene setup applied
+    U64 surveyState() const;                                                // changes with anything above
 
 private:
     enum JobKind
@@ -114,6 +131,11 @@ private:
     void writeSurveyPoints(const std::vector<SolvTrack::SurveyPoint>& pts);
     void setSurveyFromFields(bool remove);
     void showSurveyOf(int track);
+    void projectOntoModel(bool all);
+    void liveLineUp();
+    bool cameraFrame(int* frame) const;     // frame of the solve to use there (a single camera serves every frame)
+    void drawModel(int frame);
+    Solv3D::SurveyGeo::View cameraView(int frame) const;
     // scene setup
     std::vector<int> selectedSolved(std::vector<Solv3D::Vec3>* rawPts);
     void sceneFromSelection(int action);   // 0 ground plane, 1 origin, 2 x axis, 3 scale
@@ -146,6 +168,13 @@ private:
     int _dragTrack;         // user track being moved
     bool _ctrl, _alt;
     bool _saving;           // saveData() is writing the data knob
+    bool _liveAgain = false;    // something changed while the live line up was running
+    // the model
+    std::shared_ptr<Solv3D::SurveyGeo> _geo;
+    U64 _geoHash = 0;
+    double _geoTime = 0;
+    std::vector<float> _wire;   // its lines on the plate, for _wireKey
+    U64 _wireKey = 0;
 
     // knobs
     KnobButtonWPtr _track, _stop, _clear, _trackFwd, _trackBack, _deleteTrack;
@@ -185,6 +214,9 @@ private:
     KnobDoubleWPtr _svPosition, _svTolerance;
     KnobButtonWPtr _btnSvSet, _btnSvRemove, _btnSvSolve, _btnSvLineUp;
     KnobStringWPtr _svPoints, _svStatus;
+    KnobChoiceWPtr _svSnap, _svModel;
+    KnobButtonWPtr _btnSvProject, _btnSvProjectAll;
+    KnobBoolWPtr _svLive;
     KnobBoolWPtr _svUsed;       // the current solve comes from the survey: refine keeps it there
     KnobPathWPtr _colmapFolder;
     KnobStringWPtr _colmapNames;

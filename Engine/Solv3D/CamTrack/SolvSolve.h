@@ -135,6 +135,8 @@ void computeErrors(TrackSet& set, SolveResult* r);
 bool projectPoint(const SolveResult& r, const SolvedCamera& c, double X, double Y, double Z, double* u, double* v);
 // same with the rolling shutter of the solve (the row sees the camera between this frame and the next / previous one)
 bool projectPointAt(const SolveResult& r, int frame, double X, double Y, double Z, double* u, double* v);
+// the ray of a plate position through the solved camera, host axes (Y up), before the scene setup: start and unit direction
+bool cameraRay(const SolveResult& r, int frame, double u, double v, double origin[3], double dir[3]);
 // remove the solved lens from a plate position
 void undistortPoint(const SolveResult& r, double u, double v, double* uu, double* vu);
 
