@@ -1,0 +1,1116 @@
+diff --git a/Makefile.master b/Makefile.master
+index 8b27df85..5e6d5ba6 100644
+--- a/Makefile.master
++++ b/Makefile.master
+@@ -37,8 +37,8 @@ FFMPEG_LINKFLAGS = `pkg-config --libs libavformat libavcodec libswscale libavuti
+ FFMPEG_CXXFLAGS += -DOFX_IO_MT_FFMPEG
+ 
+ # OpenImageIO
+-OIIO_CXXFLAGS = $(OCIO_CXXFLAGS) `pkg-config --cflags OpenImageIO` $(OPENEXR_CFLAGS) -DOFX_IO_USING_LIBRAW `pkg-config --cflags libraw_r libwebp libtiff-4 libopenjp2 libpng`
+-OIIO_LINKFLAGS = $(OCIO_LINKFLAGS) `pkg-config --libs OpenImageIO` $(OPENEXR_LINKFLAGS) `pkg-config --libs libraw_r libwebp libtiff-4 libopenjp2 libpng`
++OIIO_CXXFLAGS = $(OCIO_CXXFLAGS) `pkg-config --cflags OpenImageIO` $(OPENEXR_CFLAGS) -DOFX_IO_USING_LIBRAW `pkg-config --cflags libraw_r libwebp libtiff-4 libopenjp2 libpng libdeflate`
++OIIO_LINKFLAGS = $(OCIO_LINKFLAGS) `pkg-config --libs OpenImageIO` $(OPENEXR_LINKFLAGS) `pkg-config --libs libraw_r libwebp libtiff-4 libopenjp2 libpng libdeflate`
+ ifeq ($(OS),Linux)
+ # libraw_r may be in a separate directory for licence reasons (eg in the Natron SDK)
+ OIIO_LINKFLAGS += -Wl,-rpath,`pkg-config --variable=prefix OpenImageIO`/lib -Wl,-rpath,`pkg-config --variable=libdir libraw_r`
+diff --git a/OIIO/ReadOIIO.cpp b/OIIO/ReadOIIO.cpp
+index 22ce4cfc..1c5801d1 100644
+--- a/OIIO/ReadOIIO.cpp
++++ b/OIIO/ReadOIIO.cpp
+@@ -97,6 +97,8 @@ typedef OFX::MultiThread::AutoMutexT<tthread::fast_mutex> AutoMutex;
+ }
+ #endif
+ 
++#include "SolvfxExr.h" // (after the others: includes windows.h)
++
+ #define OFX_READ_OIIO_USES_CACHE
+ #define OFX_READ_OIIO_SUPPORTS_SUBIMAGES
+ 
+@@ -627,6 +629,7 @@ ReadOIIOPlugin::~ReadOIIOPlugin()
+ void
+ ReadOIIOPlugin::clearAnyCache()
+ {
++    SolvfxExr::Cache::instance().clear();
+     if (_cache) {
+         /// flush the OIIO cache
+         _cache->invalidate_all(true);
+@@ -2514,6 +2517,29 @@ ReadOIIOPlugin::decodePlane(const string& filename,
+         }
+     }
+ 
++    // SOLVFX: the usual EXR files are read by our own code: a file with all the passes in one part is unpacked once per
++    // frame for all the layers used, not once per layer. Falls back to OpenImageIO for the others.
++    bool channelsRead = false;
++    if (!useCache && img && !std::strcmp(img->format_name(), "openexr") && (spec.tile_width == 0) && !spec.deep) {
++        SolvfxExr::Target target;
++        target.x1 = (std::max)(xbegin, spec.x);
++        target.x2 = (std::min)(xend, spec.x + spec.width);
++        target.y1 = (std::max)(ybegin, spec.y);
++        target.y2 = (std::min)(yend, spec.y + spec.height);
++        target.pixels = (float*)((char*)pixelData + topScanLineDataStartOffset + (std::ptrdiff_t)(target.y1 - ybegin) * yStride) + (std::ptrdiff_t)(target.x1 - xbegin) * numChannels;
++        target.lineBytes = yStride;
++        target.pixelFloats = numChannels;
++        vector<string> names;
++        for (std::size_t c = 0; c < channels.size(); ++c) {
++            const int fileChannel = channels[c] - kXChannelFirst;
++            if ((fileChannel >= 0) && (fileChannel < (int)spec.channelnames.size()) && (std::find(channels.begin(), channels.begin() + c, channels[c]) == channels.begin() + c)) {
++                names.push_back(spec.channelnames[fileChannel]);
++                target.outputs.push_back((int)c);
++            }
++        }
++        channelsRead = SolvfxExr::readChannels(filename, subImageIndex, names, spec.x, spec.y, spec.width, spec.height, target);
++    }
++
+     std::size_t incr; // number of channels processed
+     for (std::size_t i = 0; i < channels.size(); i += incr) {
+         incr = 1;
+@@ -2551,6 +2577,10 @@ ReadOIIOPlugin::decodePlane(const string& filename,
+                 ++incr;
+             }
+ 
++            if (channelsRead) {
++                continue;
++            }
++
+             const int outputChannelBegin = i;
+             const int chbegin = channels[i] - kXChannelFirst; // start channel for reading
+             const int chend = chbegin + incr; // last channel + 1
+diff --git a/OIIO/SolvfxExr.h b/OIIO/SolvfxExr.h
+new file mode 100644
+index 00000000..48bc2b9b
+--- /dev/null
++++ b/OIIO/SolvfxExr.h
+@@ -0,0 +1,1033 @@
++/*
++ * SOLVFX: fast reading of the usual OpenEXR files (part of the ReadOIIO plug-in, same licence).
++ *
++ * In a file that keeps all its passes in one part, every block of lines holds all of them, compressed together:
++ * reading one layer means unpacking everything. Read layer by layer, a comp that uses 3 layers unpacks the
++ * whole file 3 times per frame. Here:
++ * - the layers a comp uses of a sequence are remembered, and a new frame is unpacked once for all of them
++ *   (the others wait in a small cache until they are asked for),
++ * - the passes that nobody uses are skipped right after the decompression.
++ *
++ * Handles scanline files, one or several parts, uncompressed / zip / zips, half / float channels.
++ * readChannels() returns false for anything else, or if anything looks wrong: the caller then reads with OpenImageIO.
++ */
++#ifndef SOLVFX_EXR_H
++#define SOLVFX_EXR_H
++
++#include <algorithm>
++#include <atomic>
++#include <condition_variable>
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <list>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <string>
++#include <vector>
++
++#include <libdeflate.h>
++#include <OpenImageIO/parallel.h>
++
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
++#if defined(__SSE2__) || defined(_M_X64)
++#include <immintrin.h>
++#define SOLVFX_EXR_SSE2 1
++#endif
++
++namespace SolvfxExr {
++
++// ---------------------------------------------------------------- file
++
++// Read-only file, read at given positions by several threads at the same time
++class File
++{
++public:
++    File() {}
++    ~File() { close(); }
++    File(const File&) = delete;
++    File& operator=(const File&) = delete;
++
++    bool open(const std::string& name) // UTF-8
++    {
++#ifdef _WIN32
++        const int n = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, NULL, 0);
++        if (n <= 0) {
++            return false;
++        }
++        std::vector<wchar_t> wide((std::size_t)n);
++        MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide.data(), n);
++        _h = CreateFileW(wide.data(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++        BY_HANDLE_FILE_INFORMATION info;
++        if ((_h == INVALID_HANDLE_VALUE) || !GetFileInformationByHandle(_h, &info)) {
++            return false;
++        }
++        size = ((std::uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
++        modified = ((std::uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
++#else
++        _fd = ::open(name.c_str(), O_RDONLY | O_CLOEXEC);
++        struct stat st;
++        if ((_fd < 0) || (fstat(_fd, &st) != 0)) {
++            return false;
++        }
++        size = (std::uint64_t)st.st_size;
++#ifdef __APPLE__
++        modified = (std::uint64_t)st.st_mtimespec.tv_sec * 1000000000u + (std::uint64_t)st.st_mtimespec.tv_nsec;
++#else
++        modified = (std::uint64_t)st.st_mtim.tv_sec * 1000000000u + (std::uint64_t)st.st_mtim.tv_nsec;
++#endif
++#endif
++
++        return true;
++    }
++
++    // All of the bytes, or false
++    bool read(void* dst, std::uint64_t offset, std::size_t bytes) const
++    {
++        if ((offset > size) || (bytes > size - offset)) {
++            return false;
++        }
++        char* p = (char*)dst;
++        while (bytes > 0) {
++            const std::size_t want = std::min(bytes, (std::size_t)(64 << 20));
++#ifdef _WIN32
++            OVERLAPPED at;
++            std::memset(&at, 0, sizeof(at));
++            at.Offset = (DWORD)(offset & 0xffffffffu);
++            at.OffsetHigh = (DWORD)(offset >> 32);
++            DWORD got = 0;
++            if (!ReadFile(_h, p, (DWORD)want, &got, &at) || (got == 0)) {
++                return false;
++            }
++#else
++            const ssize_t got = pread(_fd, p, want, (off_t)offset);
++            if (got <= 0) {
++                return false;
++            }
++#endif
++            p += got;
++            offset += (std::uint64_t)got;
++            bytes -= (std::size_t)got;
++        }
++
++        return true;
++    }
++
++    std::uint64_t size = 0;
++    std::uint64_t modified = 0;
++
++private:
++    void close()
++    {
++#ifdef _WIN32
++        if (_h != INVALID_HANDLE_VALUE) {
++            CloseHandle(_h);
++        }
++#else
++        if (_fd >= 0) {
++            ::close(_fd);
++        }
++#endif
++    }
++
++#ifdef _WIN32
++    HANDLE _h = INVALID_HANDLE_VALUE;
++#else
++    int _fd = -1;
++#endif
++};
++
++// ---------------------------------------------------------------- header
++
++struct Channel
++{
++    std::string name;
++    int bytes; // 2 = half, 4 = float
++    std::size_t offset; // in a line of the block, in bytes
++};
++
++struct Part
++{
++    std::vector<Channel> channels;
++    int compression = -1;
++    int x1 = 0, y1 = 0, x2 = -1, y2 = -1; // data window, inclusive
++    bool gotWindow = false;
++    int chunkCount = -1;
++    bool supported = true;
++    std::size_t lineBytes = 0;
++    std::uint64_t tableOffset = 0;
++
++    std::int64_t width() const { return (std::int64_t)x2 - x1 + 1; }
++    std::int64_t height() const { return (std::int64_t)y2 - y1 + 1; }
++    int blockLines() const { return compression == 3 ? 16 : 1; }
++    int blocks() const { return (int)((height() + blockLines() - 1) / blockLines()); }
++};
++
++inline std::uint32_t u32(const unsigned char* p) { return p[0] | ((std::uint32_t)p[1] << 8) | ((std::uint32_t)p[2] << 16) | ((std::uint32_t)p[3] << 24); }
++inline std::uint64_t u64(const unsigned char* p) { return u32(p) | ((std::uint64_t)u32(p + 4) << 32); }
++
++struct Header
++{
++    std::vector<Part> parts;
++    bool multipart = false;
++
++    bool parse(const File& file)
++    {
++        // grow the part of the file in memory until the headers fit
++        for (std::size_t bytes = 64 << 10; ; bytes *= 8) {
++            const std::size_t n = (std::size_t)std::min<std::uint64_t>(bytes, file.size);
++            std::vector<unsigned char> buf(n);
++            if (!file.read(buf.data(), 0, n)) {
++                return false;
++            }
++            bool needMore = false;
++            if ( parseBuffer(buf.data(), n, &needMore) ) {
++                return true;
++            }
++            if (!needMore || (n == file.size) || (bytes > (64u << 20))) {
++                return false;
++            }
++        }
++    }
++
++private:
++    static bool str(const unsigned char* d, std::size_t n, std::size_t* pos, std::string* s)
++    {
++        const std::size_t start = *pos;
++        while ((*pos < n) && d[*pos]) {
++            ++*pos;
++        }
++        if (*pos >= n) {
++            return false;
++        }
++        s->assign((const char*)d + start, *pos - start);
++        ++*pos;
++
++        return true;
++    }
++
++    bool parseBuffer(const unsigned char* d, std::size_t n, bool* needMore)
++    {
++        parts.clear();
++        if ((n < 8) || (u32(d) != 20000630)) {
++            return false;
++        }
++        const std::uint32_t version = u32(d + 4);
++        if (((version & 0xff) != 2) || (version & (0x200 | 0x800))) { // tiles, deep
++            return false;
++        }
++        multipart = (version & 0x1000) != 0;
++        *needMore = true; // running out of bytes from here on
++        std::size_t pos = 8;
++        for (;;) {
++            if (pos >= n) {
++                return false;
++            }
++            if ( multipart && !parts.empty() && (d[pos] == 0) ) { // end of the headers
++                ++pos;
++                break;
++            }
++            Part part;
++            for (;;) {
++                std::string name, type;
++                if (!str(d, n, &pos, &name)) {
++                    return false;
++                }
++                if (name.empty()) {
++                    break;
++                }
++                if (!str(d, n, &pos, &type) || (n - pos < 4)) {
++                    return false;
++                }
++                const std::size_t size = u32(d + pos);
++                pos += 4;
++                if (n - pos < size) {
++                    return false;
++                }
++                if (!attribute(name, type, d + pos, size, &part)) {
++                    *needMore = false;
++
++                    return false;
++                }
++                pos += size;
++            }
++            if ( !finish(&part) ) {
++                *needMore = false;
++
++                return false;
++            }
++            parts.push_back(part);
++            if (!multipart) {
++                break;
++            }
++            if (parts.size() > 10000) {
++                *needMore = false;
++
++                return false;
++            }
++        }
++        *needMore = false;
++        std::uint64_t table = pos;
++        for (std::size_t i = 0; i < parts.size(); ++i) {
++            parts[i].tableOffset = table;
++            if (multipart && (parts[i].chunkCount < 0)) {
++                return false;
++            }
++            table += (std::uint64_t)(multipart ? parts[i].chunkCount : parts[i].blocks()) * 8;
++        }
++
++        return true;
++    }
++
++    static bool attribute(const std::string& name, const std::string& type, const unsigned char* v, std::size_t size, Part* part)
++    {
++        if ((name == "channels") && (type == "chlist")) {
++            std::size_t pos = 0;
++            for (;;) {
++                Channel c;
++                if (!str(v, size, &pos, &c.name)) {
++                    return false;
++                }
++                if (c.name.empty()) {
++                    break;
++                }
++                if (size - pos < 16) {
++                    return false;
++                }
++                const std::uint32_t t = u32(v + pos);
++                if ((t > 2) || (u32(v + pos + 8) != 1) || (u32(v + pos + 12) != 1)) { // subsampled
++                    part->supported = false;
++                }
++                c.bytes = (t == 1) ? 2 : 4;
++                if (t == 0) {
++                    c.name.insert(0, 1, '\0'); // integers: never found by name, OpenImageIO reads them
++                }
++                c.offset = 0;
++                pos += 16;
++                part->channels.push_back(c);
++            }
++        } else if ((name == "compression") && (size == 1)) {
++            part->compression = v[0];
++        } else if ((name == "dataWindow") && (size == 16)) {
++            part->x1 = (int)u32(v);
++            part->y1 = (int)u32(v + 4);
++            part->x2 = (int)u32(v + 8);
++            part->y2 = (int)u32(v + 12);
++            part->gotWindow = true;
++        } else if ((name == "chunkCount") && (size == 4)) {
++            part->chunkCount = (int)u32(v);
++        } else if ((name == "type") && (type == "string")) {
++            if ((size != 13) || std::memcmp(v, "scanlineimage", 13)) {
++                part->supported = false;
++            }
++        }
++
++        return true;
++    }
++
++    static bool finish(Part* part)
++    {
++        if (!part->gotWindow || (part->width() < 1) || (part->height() < 1) || (part->width() > (1 << 20)) || (part->height() > (1 << 20))) {
++            return false;
++        }
++        if ((part->compression != 0) && (part->compression != 2) && (part->compression != 3)) { // none, zips, zip
++            part->supported = false;
++        }
++        for (std::size_t i = 0; i < part->channels.size(); ++i) {
++            part->channels[i].offset = part->lineBytes;
++            part->lineBytes += (std::size_t)part->width() * part->channels[i].bytes;
++        }
++        if (part->channels.empty() || (part->lineBytes > ((std::size_t)1 << 30) / 16)) {
++            part->supported = false;
++        }
++
++        return true;
++    }
++};
++
++// ---------------------------------------------------------------- half to float
++
++inline float halfToFloatScalar(std::uint16_t h)
++{
++    const std::uint32_t sign = (std::uint32_t)(h & 0x8000) << 16;
++    std::uint32_t e = (h >> 10) & 31;
++    std::uint32_t m = h & 1023;
++    std::uint32_t bits;
++    if (e == 0) {
++        if (m == 0) {
++            bits = sign;
++        } else {
++            e = 113;
++            while (!(m & 1024)) {
++                m <<= 1;
++                --e;
++            }
++            bits = sign | (e << 23) | ((m & 1023) << 13);
++        }
++    } else if (e == 31) {
++        bits = sign | 0x7f800000 | (m << 13) | (m ? 0x400000 : 0);
++    } else {
++        bits = sign | ((e + 112) << 23) | (m << 13);
++    }
++    float f;
++    std::memcpy(&f, &bits, 4);
++
++    return f;
++}
++
++#ifdef SOLVFX_EXR_SSE2
++// (128-bit registers only: 256-bit ones are not kept aligned on the stack by GCC on Windows)
++__attribute__((target("f16c"))) inline void halfToFloatF16C(const std::uint16_t* src, float* dst, std::size_t n)
++{
++    std::size_t i = 0;
++    for (; i + 8 <= n; i += 8) {
++        const __m128i h = _mm_loadu_si128((const __m128i*)(src + i));
++        _mm_storeu_ps( dst + i, _mm_cvtph_ps(h) );
++        _mm_storeu_ps( dst + i + 4, _mm_cvtph_ps( _mm_unpackhi_epi64(h, h) ) );
++    }
++    for (; i < n; ++i) {
++        dst[i] = halfToFloatScalar(src[i]);
++    }
++}
++#endif
++
++inline void halfToFloat(const std::uint16_t* src, float* dst, std::size_t n)
++{
++#ifdef SOLVFX_EXR_SSE2
++    static const bool fast = __builtin_cpu_supports("f16c");
++    if (fast) {
++        halfToFloatF16C(src, dst, n);
++
++        return;
++    }
++#endif
++    for (std::size_t i = 0; i < n; ++i) {
++        dst[i] = halfToFloatScalar(src[i]);
++    }
++}
++
++// ---------------------------------------------------------------- zip blocks
++
++// The bytes of an unpacked zip block are differences to the byte before, and are stored in two halves (first the even
++// bytes, then the odd ones). A wanted run is rebuilt; an unwanted one only has to be added up.
++inline unsigned char skipRun(const unsigned char* p, std::size_t n, unsigned char last)
++{
++    unsigned sum = last;
++    std::size_t i = 0;
++#ifdef SOLVFX_EXR_SSE2
++    __m128i total = _mm_setzero_si128();
++    for (; i + 16 <= n; i += 16) {
++        total = _mm_add_epi64( total, _mm_sad_epu8( _mm_loadu_si128((const __m128i*)(p + i)), _mm_setzero_si128() ) );
++    }
++    sum += (unsigned)_mm_cvtsi128_si32(total) + (unsigned)_mm_cvtsi128_si32( _mm_unpackhi_epi64(total, total) );
++#endif
++    for (; i < n; ++i) {
++        sum += p[i];
++    }
++
++    return (unsigned char)( sum - 128u * (unsigned)(n & 1) ); // 128 per byte, modulo 256
++}
++
++inline unsigned char rebuildRun(const unsigned char* p, std::size_t n, unsigned char last, unsigned char* dst)
++{
++    std::size_t i = 0;
++#ifdef SOLVFX_EXR_SSE2
++    const __m128i bias = _mm_set1_epi8((char)-128);
++    __m128i carry = _mm_set1_epi8((char)last);
++    for (; i + 16 <= n; i += 16) {
++        __m128i v = _mm_add_epi8( _mm_loadu_si128((const __m128i*)(p + i)), bias );
++        v = _mm_add_epi8( v, _mm_slli_si128(v, 1) );
++        v = _mm_add_epi8( v, _mm_slli_si128(v, 2) );
++        v = _mm_add_epi8( v, _mm_slli_si128(v, 4) );
++        v = _mm_add_epi8( v, _mm_slli_si128(v, 8) );
++        v = _mm_add_epi8(v, carry);
++        _mm_storeu_si128((__m128i*)(dst + i), v);
++        carry = _mm_set1_epi8( (char)(_mm_extract_epi16(v, 7) >> 8) );
++    }
++    if (i > 0) {
++        last = dst[i - 1];
++    }
++#endif
++    for (; i < n; ++i) {
++        last = (unsigned char)(last + p[i] - 128);
++        dst[i] = last;
++    }
++
++    return last;
++}
++
++inline void joinHalves(const unsigned char* even, const unsigned char* odd, std::size_t n, unsigned char* dst)
++{
++    std::size_t i = 0;
++#ifdef SOLVFX_EXR_SSE2
++    for (; i + 16 <= n; i += 16) {
++        const __m128i a = _mm_loadu_si128((const __m128i*)(even + i));
++        const __m128i b = _mm_loadu_si128((const __m128i*)(odd + i));
++        _mm_storeu_si128( (__m128i*)(dst + 2 * i), _mm_unpacklo_epi8(a, b) );
++        _mm_storeu_si128( (__m128i*)(dst + 2 * i + 16), _mm_unpackhi_epi8(a, b) );
++    }
++#endif
++    for (; i < n; ++i) {
++        dst[2 * i] = even[i];
++        dst[2 * i + 1] = odd[i];
++    }
++}
++
++// One piece of a block: a channel on a line
++struct Run
++{
++    std::size_t offset, bytes; // in the block (always even)
++    unsigned char* dst;
++};
++
++// runs: sorted by offset. half: room for blockBytes / 2 bytes
++inline void extractZip(const unsigned char* data, std::size_t blockBytes, const std::vector<Run>& runs, unsigned char* scratch)
++{
++    // (block sizes are even: 2 or 4 bytes per pixel and channel)
++    const std::size_t half = blockBytes / 2;
++    // the first byte is not a difference: start so that it comes out as it is
++    unsigned char last = 128;
++    for (int side = 0; side < 2; ++side) {
++        std::size_t at = side * half;
++        const std::size_t base = at;
++        std::size_t out = side * half;
++        for (std::size_t r = 0; r < runs.size(); ++r) {
++            const std::size_t start = base + runs[r].offset / 2;
++            const std::size_t n = runs[r].bytes / 2;
++            last = skipRun(data + at, start - at, last);
++            last = rebuildRun(data + start, n, last, scratch + out);
++            out += n;
++            at = start + n;
++        }
++        if (side == 0) {
++            last = skipRun(data + at, half - at, last);
++        }
++    }
++    std::size_t in = 0;
++    for (std::size_t r = 0; r < runs.size(); ++r) {
++        const std::size_t n = runs[r].bytes / 2;
++        joinHalves(scratch + in, scratch + half + in, n, runs[r].dst);
++        in += n;
++    }
++}
++
++// ---------------------------------------------------------------- decoding
++
++// On the thread pool of OpenImageIO (shared by all the frames being read). parallel_for() alone does not split fewer
++// than 16384 items, so the size of the pieces is given.
++template <typename F>
++inline void parallelBlocks(int count, int piece, const F& f)
++{
++    OIIO::parallel_for_chunked((std::int64_t)0, (std::int64_t)count, (std::int64_t)piece, [&](std::int64_t b, std::int64_t e) {
++        for (; b < e; ++b) {
++            f(b);
++        }
++    });
++}
++
++typedef std::shared_ptr<std::vector<unsigned char> > PlanePtr; // a channel, as in the file, whole lines
++
++struct Target // where the caller wants the pixels, as floats
++{
++    float* pixels; // first channel of the pixel (x1, y1)
++    std::ptrdiff_t lineBytes; // from a line of the file to the next one (negative: bottom-up image)
++    int pixelFloats; // from a pixel to the next one
++    int x1, x2, y1, y2; // window to read, in file coordinates, x2 and y2 excluded
++    std::vector<int> outputs; // where each channel read goes in the pixel (empty: 0, 1, 2, ...)
++
++    float* at(int channel, int y) const { return (float*)((char*)pixels + (std::ptrdiff_t)(y - y1) * lineBytes) + (outputs.empty() ? channel : outputs[(std::size_t)channel]); }
++};
++
++inline void writeLine(const unsigned char* src, int bytes, int skip, int n, int stride, float* dst, std::vector<float>* tmp)
++{
++    src += (std::size_t)skip * bytes;
++    if (stride == 1) {
++        if (bytes == 2) {
++            halfToFloat((const std::uint16_t*)src, dst, (std::size_t)n);
++        } else {
++            std::memcpy(dst, src, (std::size_t)n * 4);
++        }
++
++        return;
++    }
++    const float* values = (const float*)src;
++    if (bytes == 2) {
++        tmp->resize((std::size_t)n);
++        halfToFloat((const std::uint16_t*)src, tmp->data(), (std::size_t)n);
++        values = tmp->data();
++    }
++    for (int x = 0; x < n; ++x, dst += stride) {
++        *dst = values[x];
++    }
++}
++
++struct Scratch
++{
++    std::vector<unsigned char> packed, unpacked, halves, lines;
++    std::vector<float> floats;
++    std::vector<Run> runs;
++    libdeflate_decompressor* inflate = libdeflate_alloc_decompressor();
++
++    Scratch() {}
++    ~Scratch() { libdeflate_free_decompressor(inflate); }
++    Scratch(const Scratch&) = delete;
++    Scratch& operator=(const Scratch&) = delete;
++};
++
++/**
++ * @brief Unpacks the lines [target.y1, target.y2[ of the part once, for all the channels of "decode" (indexes in
++ * part.channels, sorted). planes[i], if set, gets the channel decode[i] (lines from target.y1 on);
++ * output[i], if >= 0, is the channel of the target that gets it.
++ **/
++inline bool decodeLines(const File& file, const Header& header, int partIndex, const std::vector<int>& decode, const std::vector<PlanePtr>& planes, const std::vector<int>& output, const Target& target)
++{
++    const Part& part = header.parts[(std::size_t)partIndex];
++    const int blockLines = part.blockLines();
++    const int first = (target.y1 - part.y1) / blockLines;
++    const int last = (target.y2 - 1 - part.y1) / blockLines;
++    std::vector<unsigned char> table((std::size_t)(last - first + 1) * 8);
++    if (!file.read(table.data(), part.tableOffset + (std::uint64_t)first * 8, table.size())) {
++        return false;
++    }
++
++    std::mutex scratchMutex;
++    std::vector<std::unique_ptr<Scratch> > scratches;
++    std::atomic<bool> ok(true);
++
++    const auto block = [&](std::int64_t b) {
++        if (!ok) {
++            return;
++        }
++        std::unique_ptr<Scratch> s;
++        {
++            std::lock_guard<std::mutex> lock(scratchMutex);
++            if (!scratches.empty()) {
++                s = std::move(scratches.back());
++                scratches.pop_back();
++            }
++        }
++        if (!s) {
++            s.reset(new Scratch);
++        }
++        const auto run = [&]() -> bool {
++            const std::uint64_t offset = u64(&table[(std::size_t)b * 8]);
++            const int y0 = part.y1 + (first + (int)b) * blockLines;
++            const int lines = std::min(blockLines, part.y2 - y0 + 1);
++            const std::size_t blockBytes = part.lineBytes * (std::size_t)lines;
++            unsigned char head[12];
++            const int headBytes = header.multipart ? 12 : 8;
++            if (!file.read(head, offset, (std::size_t)headBytes)) {
++                return false;
++            }
++            const unsigned char* h = head;
++            if (header.multipart) {
++                if ((int)u32(h) != partIndex) {
++                    return false;
++                }
++                h += 4;
++            }
++            const std::size_t packedBytes = u32(h + 4);
++            if (((int)u32(h) != y0) || (packedBytes > blockBytes)) {
++                return false;
++            }
++            s->packed.resize(packedBytes);
++            if (!file.read(s->packed.data(), offset + (std::uint64_t)headBytes, packedBytes)) {
++                return false;
++            }
++            const bool zipped = (part.compression != 0) && (packedBytes < blockBytes);
++            if (!zipped && (packedBytes != blockBytes)) {
++                return false;
++            }
++            const unsigned char* data = s->packed.data();
++            if (zipped) {
++                s->unpacked.resize(blockBytes);
++                std::size_t got = 0;
++                if ( !s->inflate || (libdeflate_zlib_decompress(s->inflate, data, packedBytes, s->unpacked.data(), blockBytes, &got) != LIBDEFLATE_SUCCESS) || (got != blockBytes) ) {
++                    return false;
++                }
++                data = s->unpacked.data();
++            }
++
++            // the wanted lines of the wanted channels
++            const int ya = std::max(y0, target.y1);
++            const int yb = std::min(y0 + lines, target.y2);
++            std::size_t needed = 0;
++            for (std::size_t i = 0; i < decode.size(); ++i) {
++                needed += (std::size_t)part.width() * part.channels[(std::size_t)decode[i]].bytes;
++            }
++            s->lines.resize(needed * (std::size_t)(yb - ya));
++            s->runs.clear();
++            unsigned char* room = s->lines.data();
++            for (int y = ya; y < yb; ++y) {
++                for (std::size_t i = 0; i < decode.size(); ++i) {
++                    const Channel& c = part.channels[(std::size_t)decode[i]];
++                    Run r;
++                    r.offset = (std::size_t)(y - y0) * part.lineBytes + c.offset;
++                    r.bytes = (std::size_t)part.width() * c.bytes;
++                    if (planes[i]) {
++                        r.dst = planes[i]->data() + (std::size_t)(y - target.y1) * r.bytes;
++                    } else {
++                        r.dst = room;
++                        room += r.bytes;
++                    }
++                    s->runs.push_back(r);
++                }
++            }
++            if (zipped) {
++                s->halves.resize(blockBytes);
++                extractZip(data, blockBytes, s->runs, s->halves.data());
++            } else {
++                for (std::size_t r = 0; r < s->runs.size(); ++r) {
++                    std::memcpy(s->runs[r].dst, data + s->runs[r].offset, s->runs[r].bytes);
++                }
++            }
++            std::size_t r = 0;
++            for (int y = ya; y < yb; ++y) {
++                for (std::size_t i = 0; i < decode.size(); ++i, ++r) {
++                    if (output[i] >= 0) {
++                        writeLine(s->runs[r].dst, part.channels[(std::size_t)decode[i]].bytes, target.x1 - part.x1, target.x2 - target.x1, target.pixelFloats, target.at(output[i], y), &s->floats);
++                    }
++                }
++            }
++
++            return true;
++        };
++        bool good = false;
++        try {
++            good = run();
++        } catch (const std::exception&) { // out of memory
++        }
++        if (!good) {
++            ok = false;
++        }
++        std::lock_guard<std::mutex> lock(scratchMutex);
++        scratches.push_back( std::move(s) );
++    };
++    parallelBlocks(last - first + 1, blockLines > 1 ? 1 : 8, block);
++
++    return ok;
++}
++
++// ---------------------------------------------------------------- layers of the same frame
++
++class Cache
++{
++public:
++    static Cache& instance()
++    {
++        static Cache c;
++
++        return c;
++    }
++
++    void clear()
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        for (std::list<Frame>::iterator it = _frames.begin(); it != _frames.end();) {
++            if (it->busy) {
++                ++it;
++            } else {
++                _bytes -= it->bytes();
++                it = _frames.erase(it);
++            }
++        }
++        _sequences.clear();
++    }
++
++    bool read(const std::string& name, const File& file, const Header& header, int partIndex, const std::vector<int>& wanted, const Target& target)
++    {
++        const Part& part = header.parts[(std::size_t)partIndex];
++        const std::set<int> want( wanted.begin(), wanted.end() );
++        std::vector<PlanePtr> found;
++        std::vector<int> decode;
++        std::vector<PlanePtr> planes;
++        std::list<Frame>::iterator frame;
++        {
++            std::unique_lock<std::mutex> lock(_mutex);
++            // (kept alive by this pointer: clear() may run while this thread waits below)
++            std::shared_ptr<Sequence>& entry = _sequences[sequenceKey(name, partIndex, part)];
++            if (!entry) {
++                entry = std::make_shared<Sequence>();
++            }
++            const std::shared_ptr<Sequence> held = entry;
++            Sequence& sequence = *held;
++            for (std::set<int>::const_iterator it = want.begin(); it != want.end(); ++it) {
++                sequence.lastUse[*it] = sequence.count;
++            }
++            for (;;) {
++                frame = _frames.begin();
++                while ((frame != _frames.end()) && !frame->covers(name, file, partIndex, target, want)) {
++                    ++frame;
++                }
++                if (frame == _frames.end()) {
++                    break;
++                }
++                if (frame->busy) { // another thread is unpacking these channels right now
++                    _done.wait(lock);
++                    continue;
++                }
++                for (std::size_t i = 0; i < wanted.size(); ++i) {
++                    found.push_back(frame->planes[wanted[i]]);
++                }
++                const int y1 = frame->y1;
++                _frames.splice(_frames.begin(), _frames, frame);
++                lock.unlock();
++                copy(part, wanted, found, y1, target);
++
++                return true;
++            }
++
++            // Not there: unpack them, along with the other channels used lately in this sequence
++            ++sequence.count;
++            decode.assign( want.begin(), want.end() );
++            std::vector<std::pair<long long, int> > others;
++            for (std::map<int, long long>::iterator it = sequence.lastUse.begin(); it != sequence.lastUse.end();) {
++                if (sequence.count - it->second > kForget) {
++                    sequence.lastUse.erase(it++);
++                } else {
++                    if ( !want.count(it->first) ) {
++                        others.push_back( std::make_pair(-it->second, it->first) );
++                    }
++                    ++it;
++                }
++            }
++            std::sort( others.begin(), others.end() );
++            const std::size_t pixels = (std::size_t)part.width() * (std::size_t)(target.y2 - target.y1);
++            std::size_t extra = 0;
++            for (std::size_t i = 0; i < others.size(); ++i) {
++                extra += pixels * part.channels[(std::size_t)others[i].second].bytes;
++                if (extra > budget() / 4) {
++                    break;
++                }
++                decode.push_back(others[i].second);
++            }
++            if ( decode.size() > want.size() ) {
++                std::sort( decode.begin(), decode.end() );
++                Frame f;
++                f.name = name;
++                f.size = file.size;
++                f.modified = file.modified;
++                f.part = partIndex;
++                f.y1 = target.y1;
++                f.y2 = target.y2;
++                f.busy = true;
++                for (std::size_t i = 0; i < decode.size(); ++i) {
++                    f.planes[decode[i]] = PlanePtr();
++                }
++                _frames.push_front(f);
++                frame = _frames.begin();
++            } else {
++                frame = _frames.end();
++            }
++        }
++
++        const bool keep = decode.size() > want.size();
++        bool ok = true;
++        std::vector<int> output(decode.size(), -1);
++        planes.resize( decode.size() );
++        try {
++            for (std::size_t i = 0; i < decode.size(); ++i) {
++                const std::vector<int>::const_iterator it = std::find(wanted.begin(), wanted.end(), decode[i]);
++                if (it != wanted.end()) {
++                    output[i] = (int)(it - wanted.begin());
++                }
++                // the channels of the caller are kept too: other nodes often read the same file
++                if (keep) {
++                    planes[i] = std::make_shared<std::vector<unsigned char> >( (std::size_t)part.width() * (std::size_t)(target.y2 - target.y1) * part.channels[(std::size_t)decode[i]].bytes );
++                }
++            }
++            ok = decodeLines(file, header, partIndex, decode, planes, output, target);
++        } catch (const std::exception&) {
++            ok = false;
++        }
++
++        if (keep) {
++            std::lock_guard<std::mutex> lock(_mutex);
++            if (ok) {
++                for (std::size_t i = 0; i < decode.size(); ++i) {
++                    frame->planes[decode[i]] = planes[i];
++                }
++                frame->busy = false;
++                _bytes += frame->bytes();
++                for (std::list<Frame>::iterator it = _frames.end(); (_bytes > budget()) && (it != _frames.begin());) {
++                    --it;
++                    if (!it->busy && (it != frame)) {
++                        _bytes -= it->bytes();
++                        it = _frames.erase(it);
++                    }
++                }
++            } else {
++                _frames.erase(frame);
++            }
++            _done.notify_all();
++        }
++
++        return ok;
++    }
++
++private:
++    static const int kForget = 24; // frames of the sequence after which an unused channel is not unpacked anymore
++
++    struct Frame
++    {
++        std::string name;
++        std::uint64_t size, modified;
++        int part, y1, y2;
++        bool busy;
++        std::map<int, PlanePtr> planes; // by channel
++
++        std::size_t bytes() const
++        {
++            std::size_t n = 0;
++            for (std::map<int, PlanePtr>::const_iterator it = planes.begin(); it != planes.end(); ++it) {
++                n += it->second ? it->second->size() : 0;
++            }
++
++            return n;
++        }
++
++        bool covers(const std::string& n, const File& file, int p, const Target& t, const std::set<int>& want) const
++        {
++            if ((part != p) || (size != file.size) || (modified != file.modified) || (y1 > t.y1) || (y2 < t.y2) || (name != n)) {
++                return false;
++            }
++            for (std::set<int>::const_iterator it = want.begin(); it != want.end(); ++it) {
++                if ( !planes.count(*it) ) {
++                    return false;
++                }
++            }
++
++            return true;
++        }
++    };
++
++    struct Sequence
++    {
++        std::map<int, long long> lastUse;
++        long long count = 0;
++    };
++
++    // The file name without its digits, and the channels (indexes mean the same thing in all the frames)
++    static std::string sequenceKey(const std::string& name, int partIndex, const Part& part)
++    {
++        std::string key;
++        const std::size_t slash = name.find_last_of("/\\");
++        const std::size_t base = (slash == std::string::npos) ? 0 : slash + 1;
++        key.assign(name, 0, base);
++        for (std::size_t i = base; i < name.size(); ++i) {
++            if ((name[i] < '0') || (name[i] > '9')) {
++                key.push_back(name[i]);
++            } else if (key.empty() || (key[key.size() - 1] != '#')) {
++                key.push_back('#');
++            }
++        }
++        key += '|' + std::to_string(partIndex);
++        for (std::size_t i = 0; i < part.channels.size(); ++i) {
++            key += '|' + part.channels[i].name;
++        }
++
++        return key;
++    }
++
++    static void copy(const Part& part, const std::vector<int>& wanted, const std::vector<PlanePtr>& planes, int planeY1, const Target& t)
++    {
++        const int kLines = 32;
++        parallelBlocks((t.y2 - t.y1 + kLines - 1) / kLines, 1, [&](std::int64_t b) {
++            std::vector<float> tmp;
++            const int ya = t.y1 + (int)b * kLines;
++            const int yb = std::min(ya + kLines, t.y2);
++            for (int y = ya; y < yb; ++y) {
++                for (std::size_t i = 0; i < wanted.size(); ++i) {
++                    const int bytes = part.channels[(std::size_t)wanted[i]].bytes;
++                    writeLine(planes[i]->data() + (std::size_t)(y - planeY1) * (std::size_t)part.width() * bytes, bytes, t.x1 - part.x1, t.x2 - t.x1, t.pixelFloats, t.at((int)i, y), &tmp);
++                }
++            }
++        });
++    }
++
++    // 1/16 of the memory of the computer, between 512 MB and 4 GB
++    static std::size_t budget()
++    {
++        static const std::size_t bytes = []() -> std::size_t {
++            unsigned long long ram = 0;
++#ifdef _WIN32
++            MEMORYSTATUSEX m;
++            m.dwLength = sizeof(m);
++            if ( GlobalMemoryStatusEx(&m) ) {
++                ram = m.ullTotalPhys;
++            }
++#else
++            ram = (unsigned long long)sysconf(_SC_PHYS_PAGES) * (unsigned long long)sysconf(_SC_PAGESIZE);
++#endif
++
++            return (std::size_t)std::min( 4ull << 30, std::max(512ull << 20, ram / 16) );
++        }();
++
++        return bytes;
++    }
++
++    std::mutex _mutex;
++    std::condition_variable _done;
++    std::list<Frame> _frames; // most recently used first
++    std::map<std::string, std::shared_ptr<Sequence> > _sequences;
++    std::size_t _bytes = 0;
++};
++
++/**
++ * @brief Reads the channels with these names into target (see Target::outputs).
++ * width, height: size of the data window the caller expects, starting at x, y. Returns false if this reader does not
++ * handle the file: the target may then be partly written.
++ **/
++inline bool readChannels(const std::string& filename, int partIndex, const std::vector<std::string>& names, int x, int y, int width, int height, const Target& target)
++{
++    try {
++        File file;
++        Header header;
++        if (names.empty() || (!target.outputs.empty() && (target.outputs.size() != names.size())) || !file.open(filename) || !header.parse(file) || (partIndex < 0) || (partIndex >= (int)header.parts.size())) {
++            return false;
++        }
++        const Part& part = header.parts[(std::size_t)partIndex];
++        if (!part.supported || (part.x1 != x) || (part.y1 != y) || (part.width() != width) || (part.height() != height)
++            || (target.x1 < x) || (target.x2 > x + width) || (target.y1 < y) || (target.y2 > y + height)
++            || (target.x1 >= target.x2) || (target.y1 >= target.y2)
++            || (header.multipart && (part.chunkCount != part.blocks()))) {
++            return false;
++        }
++        std::vector<int> wanted;
++        for (std::size_t i = 0; i < names.size(); ++i) {
++            int found = -1;
++            for (std::size_t c = 0; c < part.channels.size(); ++c) {
++                if (part.channels[c].name == names[i]) {
++                    found = (int)c;
++                    break;
++                }
++            }
++            if ( (found < 0) || (std::find(wanted.begin(), wanted.end(), found) != wanted.end()) ) {
++                return false;
++            }
++            wanted.push_back(found);
++        }
++
++        return Cache::instance().read(filename, file, header, partIndex, wanted, target);
++    } catch (const std::exception&) {
++        return false;
++    }
++}
++
++} // namespace SolvfxExr
++
++#endif // SOLVFX_EXR_H
