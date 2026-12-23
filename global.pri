@@ -108,6 +108,12 @@ run-without-python {
         QMAKE_CXXFLAGS_DEBUG -= -O -O2 -O3
         QMAKE_CXXFLAGS -= -O -O2 -O3
         QMAKE_CFLAGS -= -O -O2 -O3
+        # SOLVFX: -Ofast assumes NaN / infinity never happen and deletes the checks for them, but
+        # plates do contain them (and the camera tracker relies on those checks): keep them
+        QMAKE_CFLAGS += -fno-finite-math-only
+        QMAKE_CXXFLAGS += -fno-finite-math-only
+        QMAKE_CFLAGS_RELEASE += -fno-finite-math-only
+        QMAKE_CXXFLAGS_RELEASE += -fno-finite-math-only
     }
 }
 
