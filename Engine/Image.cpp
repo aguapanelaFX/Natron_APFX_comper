@@ -27,6 +27,7 @@
 
 #include <algorithm> // min, max
 #include <cassert>
+#include <chrono>
 #include <cstring> // for std::memcpy, std::memset
 #include <stdexcept>
 
@@ -37,6 +38,7 @@
 #include "Engine/GPUContextPool.h"
 #include "Engine/OSGLContext.h"
 #include "Engine/GLShader.h"
+#include "Engine/SolvfxHalf.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -760,7 +762,89 @@ Image::Image(const ImagePlaneDesc& components,
 
 Image::~Image()
 {
+    if (_packed) {
+        // deallocate() only knows the float buffer
+        if (_cache) {
+            _cache->notifyEntryDestroyed(getTime(), size(), eStorageModeRAM);
+        }
+        _packedBytes = 0;
+        _packed.reset();
+    }
     deallocate();
+}
+
+static long long
+solvfxNow()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+bool
+Image::solvfxBeginPack()
+{
+    const std::size_t smallest = 1024 * 1024;   // bytes: below, it is not worth it
+    if ( _packTried || _packedBytes || (_bitDepth != eImageBitDepthFloat) || (getStorageMode() != eStorageModeRAM) ||
+         ( _data.getStorageMode() != eStorageModeRAM ) || ( _data.size() < smallest ) || (solvfxNow() - _lastUse < 1000) ) {
+        return false;
+    }
+
+    return _packLock.try_lock();
+}
+
+void
+Image::solvfxPack()
+{
+    std::lock_guard<std::mutex> g(_packLock, std::adopt_lock);
+    const std::size_t before = size();
+    const std::size_t n = _data.size() / sizeof(float);
+    std::unique_ptr<RamBuffer<unsigned short> > half( new RamBuffer<unsigned short>() );
+    bool exact = false, fits = false;
+    try {
+        half->resize(n);
+        fits = SolvfxHalf::pack( (const float*)_data.readable(), half->getData(), n, &exact );
+    } catch (const std::bad_alloc&) {
+        return; // later, when there is memory
+    }
+    // positions, depth, IDs...: only when nothing is lost
+    if ( !fits || ( !exact && !getComponents().isColorPlane() ) ) {
+        _packTried = true;
+
+        return;
+    }
+    if (!exact) {
+        _rounded = true;
+    }
+    {
+        QWriteLocker k(&_entryLock);
+        _packed.swap(half);
+        _packedBytes = n * sizeof(unsigned short);
+        _data.deallocate();
+    }
+    if (_cache) {
+        _cache->notifyEntrySizeChanged( before, size() );
+    }
+}
+
+void
+Image::solvfxUnpack()
+{
+    std::lock_guard<std::mutex> g(_packLock);
+    _lastUse = solvfxNow();
+    if (!_packed) {
+        return;
+    }
+    const std::size_t before = size();
+    {
+        QWriteLocker k(&_entryLock);
+        const std::size_t n = _packed->size();
+        _data.allocateRAM( n * sizeof(float) );
+        SolvfxHalf::unpack(_packed->getData(), (float*)_data.writable(), n, 4);
+        _packed.reset();
+        _packedBytes = 0;
+    }
+    if (_cache) {
+        _cache->notifyEntrySizeChanged( before, size() );
+    }
 }
 
 void

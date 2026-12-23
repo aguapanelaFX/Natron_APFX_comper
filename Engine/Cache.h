@@ -1014,6 +1014,18 @@ public:
     }
 
     /**
+     * @brief SOLVFX: the least recently used entry nobody holds that can be packed; its solvfxBeginPack() was called.
+     **/
+    EntryTypePtr solvfxFindIdle() const
+    {
+        QMutexLocker locker(&_lock);
+
+        return _memoryCache.findOldest( [](const EntryTypePtr& e) {
+            return (e.use_count() == 1) && e->solvfxBeginPack();
+        } );
+    }
+
+    /**
      * @brief Clears entirely the disk portion and memory portion.
      **/
     /**
@@ -1295,7 +1307,7 @@ public:
         qint64 diff = (qint64)newSize - (qint64)oldSize;
 
         if (diff < 0) {
-            _memoryCacheSize = diff > (qint64)_memoryCacheSize ? 0 : _memoryCacheSize + diff;
+            _memoryCacheSize = -diff > (qint64)_memoryCacheSize ? 0 : _memoryCacheSize + diff;
         } else {
             _memoryCacheSize += diff;
         }

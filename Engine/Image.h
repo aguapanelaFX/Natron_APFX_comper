@@ -28,8 +28,11 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <list>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <algorithm> // min, max
 #include <bitset>
 
@@ -205,6 +208,16 @@ public:
 
     virtual ~Image();
 
+    // SOLVFX: storage as half floats while the image sits in the cache unused (see SolvfxHalf.h).
+    // solvfxBeginPack() is called by the cache on an image nobody holds, and keeps users out until solvfxPack() is done.
+    bool solvfxBeginPack();
+    void solvfxPack();
+    // every image that comes out of the cache goes through this; may throw std::bad_alloc
+    void solvfxUnpack();
+    // rounded to half once, or made from images that were
+    bool solvfxIsRounded() const { return _rounded; }
+    void solvfxSetRounded() { _rounded = true; }
+
     bool usesBitMap() const { return _useBitmap; }
 
     StorageModeEnum getStorageMode() const
@@ -303,7 +316,7 @@ public:
         std::size_t dt = dataSize();
         bool got = _entryLock.tryLockForRead();
 
-        dt += _bitmap.getBounds().area();
+        dt += _bitmap.getBounds().area() + _packedBytes;
         if (got) {
             _entryLock.unlock();
         }
@@ -1030,6 +1043,12 @@ private:
     ImagePremultiplicationEnum _premult;
     bool _useBitmap;
     int _nbComponents;
+    std::mutex _packLock;               // held from solvfxBeginPack() to the end of solvfxPack()
+    std::unique_ptr<RamBuffer<unsigned short> > _packed;
+    std::atomic<std::size_t> _packedBytes{0};
+    std::atomic<bool> _rounded{false};
+    std::atomic<bool> _packTried{false}; // it does not fit in half floats
+    std::atomic<long long> _lastUse{0};  // milliseconds
 };
 
 //template <> inline unsigned char clamp(unsigned char v) { return v; }

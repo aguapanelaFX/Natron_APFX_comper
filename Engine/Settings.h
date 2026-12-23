@@ -112,6 +112,7 @@ public:
     U64 getMaximumDiskCacheNodeSize() const;
 
     double getUnreachableRamPercent() const;
+    bool solvfxHalfFloatCache() const;
 
     bool getColorPickerLinear() const;
 
@@ -536,6 +537,7 @@ private:
     ///avoid being swapped-out on disk. Assuming the user isn't using many applications at the same time,
     ///10% seems a reasonable value.
     KnobIntPtr _unreachableRAMPercent;
+    KnobBoolPtr _solvfxHalfFloatCache;
     KnobStringPtr _unreachableRAMLabel;
 
     ///The total disk space allowed for all Natron's caches

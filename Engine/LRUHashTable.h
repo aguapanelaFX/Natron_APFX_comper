@@ -563,6 +563,21 @@ public:
         return std::make_pair( key_type(), V() );
     }
 
+    // first value, from the least recently used, for which test(value) is true
+    template <typename F>
+    V findOldest(const F& test)
+    {
+        for (typename container_type::right_iterator it = _container.right.begin(); it != _container.right.end(); ++it) {
+            for (typename std::list<V>::const_iterator it2 = it->first.begin(); it2 != it->first.end(); ++it2) {
+                if ( test(*it2) ) {
+                    return *it2;
+                }
+            }
+        }
+
+        return V();
+    }
+
     unsigned int size()
     {
         return _container.size();

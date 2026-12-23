@@ -223,6 +223,7 @@ public:
     CacheSignalEmitterPtr getOrActivateViewerCacheSignalEmitter() const;
 
     void setApplicationsCachesMaximumMemoryPercent(double p);
+    void solvfxSetHalfFloatCache(bool on);
 
     void setApplicationsCachesMaximumViewerDiskSpace(unsigned long long size);
 

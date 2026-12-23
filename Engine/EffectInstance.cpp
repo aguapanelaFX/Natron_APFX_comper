@@ -1664,6 +1664,20 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
         // For textures, we lookup for a RAM image, if found we convert it to a texture
         if ( (storage == eStorageModeRAM) || (storage == eStorageModeGLTex) ) {
             isCached = appPTR->getImage(key, &cachedImages);
+            // SOLVFX: renders to disk are made from full floats only
+            EffectTLSDataPtr tls = isCached ? _imp->tlsData->getTLSData() : EffectTLSDataPtr();
+            const NodePtr root = ( tls && !tls->frameArgs.empty() ) ? tls->frameArgs.back()->treeRoot : NodePtr();
+            if ( root && root->getEffectInstance() && root->getEffectInstance()->isWriter() ) {
+                for (ImageList::iterator it = cachedImages.begin(); it != cachedImages.end(); ) {
+                    if ( (*it)->solvfxIsRounded() ) {
+                        appPTR->removeFromNodeCache(*it);
+                        it = cachedImages.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                isCached = !cachedImages.empty();
+            }
         } else if (storage == eStorageModeDisk) {
             isCached = appPTR->getImage_diskCache(key, &cachedImages);
         }
@@ -1795,6 +1809,9 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                     img->pasteFrom(*imageToConvert, imgToConvertBounds);
                 }
 
+                if ( imageToConvert->solvfxIsRounded() ) {
+                    img->solvfxSetRounded();
+                }
                 imageToConvert = img;
             }
 

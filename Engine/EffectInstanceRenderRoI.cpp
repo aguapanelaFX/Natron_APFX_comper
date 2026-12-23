@@ -1324,6 +1324,21 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                                 &it->imgs,
                                                 &it->inputRois);
         }
+        // SOLVFX: what is made from rounded images counts as rounded
+        for (InputImagesMap::const_iterator it2 = it->imgs.begin(); it2 != it->imgs.end(); ++it2) {
+            for (ImageList::const_iterator im = it2->second.begin(); im != it2->second.end(); ++im) {
+                if ( *im && (*im)->solvfxIsRounded() ) {
+                    for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator p = planesToRender->planes.begin(); p != planesToRender->planes.end(); ++p) {
+                        if (p->second.fullscaleImage) {
+                            p->second.fullscaleImage->solvfxSetRounded();
+                        }
+                        if (p->second.downscaleImage) {
+                            p->second.downscaleImage->solvfxSetRounded();
+                        }
+                    }
+                }
+            }
+        }
         if ( planesToRender->inputPremult.empty() ) {
             for (InputImagesMap::iterator it2 = it->imgs.begin(); it2 != it->imgs.end(); ++it2) {
                 EffectInstancePtr input = getInput(it2->first);

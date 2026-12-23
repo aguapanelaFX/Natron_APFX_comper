@@ -145,6 +145,8 @@ SOURCES += \
     NodeGroupSerialization.cpp \
     NodeInputs.cpp \
     NodeMain.cpp \
+    SolvfxCachePacker.cpp \
+    SolvfxHalf.cpp \
     NodeMetadata.cpp \
     NodeName.cpp \
     NodeOverlay.cpp \
@@ -385,7 +387,9 @@ HEADERS += \
     RectISerialization.h \
     RenderScale.h \
     RenderStats.h \
+    SolvfxCachePacker.h \
     SolvfxCachePolicy.h \
+    SolvfxHalf.h \
     RotoContext.h \
     RotoContextPrivate.h \
     RotoContextSerialization.h \

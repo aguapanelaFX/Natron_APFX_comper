@@ -1395,6 +1395,14 @@ Settings::initializeKnobsCaching()
     _unreachableRAMLabel->setAsLabel();
     _cachingTab->addKnob(_unreachableRAMLabel);
 
+    _solvfxHalfFloatCache = AppManager::createKnob<KnobBool>( this, tr("Keep unused images as half float") );
+    _solvfxHalfFloatCache->setName("solvfxHalfFloatCache");
+    _solvfxHalfFloatCache->setHintToolTip( tr("When the node cache fills up, the images that are not in use are kept as 16-bit half floats: about twice "
+                                              "as many fit in the same memory. Images that come from half files lose nothing, others are rounded "
+                                              "like a half EXR (0.05 %). Depth, positions, IDs and values over 65504 always stay 32-bit, "
+                                              "and renders to disk never use rounded images.") );
+    _cachingTab->addKnob(_solvfxHalfFloatCache);
+
     _maxViewerDiskCacheGB = AppManager::createKnob<KnobInt>( this, tr("Maximum playback disk cache size (GiB)") );
     _maxViewerDiskCacheGB->setName("maxViewerDiskCache");
     _maxViewerDiskCacheGB->disableSlider();
@@ -1651,6 +1659,7 @@ Settings::setDefaultValues()
     // Caching
     _aggressiveCaching->setDefaultValue(false);
     _maxRAMPercent->setDefaultValue(30, 0); // SOLVFX: 30% node cache + 30% playback cache (was 50% + a 5 GiB playback cache)
+    _solvfxHalfFloatCache->setDefaultValue(true);
     _unreachableRAMPercent->setDefaultValue(20); // see https://github.com/NatronGitHub/Natron/issues/486
     _maxViewerDiskCacheGB->setDefaultValue(0, 0); // SOLVFX: 0 = automatic (40% of RAM)
     _maxDiskCacheNodeGB->setDefaultValue(10, 0);
@@ -2421,6 +2430,8 @@ Settings::onKnobValueChanged(KnobI* k,
         if (!_restoringSettings) {
             appPTR->setApplicationsCachesMaximumDiskSpace( getMaximumDiskCacheNodeSize() );
         }
+    } else if ( k == _solvfxHalfFloatCache.get() ) {
+        appPTR->solvfxSetHalfFloatCache( _solvfxHalfFloatCache->getValue() );
     } else if ( k == _maxRAMPercent.get() ) {
         if (!_restoringSettings) {
             appPTR->setApplicationsCachesMaximumMemoryPercent( getRamMaximumPercent() );
@@ -2695,6 +2706,12 @@ Settings::getMaximumDiskCacheNodeSize() const
 }
 
 ///////////////////////////////////////////////////
+
+bool
+Settings::solvfxHalfFloatCache() const
+{
+    return _solvfxHalfFloatCache->getValue();
+}
 
 double
 Settings::getUnreachableRamPercent() const

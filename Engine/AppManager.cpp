@@ -463,6 +463,8 @@ AppManager::~AppManager()
     ///Caches may have launched some threads to delete images, wait for them to be done
     QThreadPool::globalInstance()->waitForDone();
 
+    _imp->_cachePacker.reset();
+
     ///Kill caches now because decreaseNCacheFilesOpened can be called
     if (_imp->_nodeCache) {
         _imp->_nodeCache->waitForDeleterThread();
@@ -960,6 +962,12 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
         U64 maxDiskCacheNode = _imp->_settings->getMaximumDiskCacheNodeSize();
 
         _imp->_nodeCache = std::make_shared<Cache<Image> >("NodeCache", NATRON_CACHE_VERSION, maxCacheRAM, 1.);
+        if ( !isBackground() && SolvfxHalf::available() ) {
+            // renders in their own process keep full floats
+            _imp->_cachePacker.reset( new SolvfxCachePacker(_imp->_nodeCache) );
+            _imp->_cachePacker->setEnabled( _imp->_settings->solvfxHalfFloatCache() );
+            _imp->_cachePacker->start(QThread::LowPriority);
+        }
         _imp->_diskCache = std::make_shared<Cache<Image> >("DiskCache", NATRON_CACHE_VERSION, maxDiskCacheNode, 0.);
         _imp->_viewerCache = std::make_shared<Cache<FrameEntry> >("ViewerCache", NATRON_CACHE_VERSION, viewerCacheSize, 0.);
         _imp->setViewerCacheTileSize();
@@ -1401,6 +1409,14 @@ AppManager::writeToOutputPipe(const QString & longMessage,
     _imp->_backgroundIPC->writeToOutputChannel(shortMessage);
 
     return true;
+}
+
+void
+AppManager::solvfxSetHalfFloatCache(bool on)
+{
+    if (_imp->_cachePacker) {
+        _imp->_cachePacker->setEnabled(on);
+    }
 }
 
 void
@@ -2564,7 +2580,20 @@ bool
 AppManager::getImage(const ImageKey & key,
                      std::list<ImagePtr>* returnValue) const
 {
-    return _imp->_nodeCache->get(key, returnValue);
+    std::list<ImagePtr> found;
+    if ( !_imp->_nodeCache->get(key, &found) ) {
+        return false;
+    }
+    for (std::list<ImagePtr>::iterator it = found.begin(); it != found.end(); ++it) {
+        try {
+            (*it)->solvfxUnpack();
+            returnValue->push_back(*it);
+        } catch (const std::bad_alloc&) {
+            _imp->_nodeCache->removeEntry(*it); // no memory to unpack it: rendered again
+        }
+    }
+
+    return !returnValue->empty();
 }
 
 bool
@@ -2572,7 +2601,12 @@ AppManager::getImageOrCreate(const ImageKey & key,
                              const ImageParamsPtr& params,
                              ImagePtr* returnValue) const
 {
-    return _imp->_nodeCache->getOrCreate(key, params, 0, returnValue);
+    const bool found = _imp->_nodeCache->getOrCreate(key, params, 0, returnValue);
+    if (found && *returnValue) {
+        (*returnValue)->solvfxUnpack();
+    }
+
+    return found;
 }
 
 bool
