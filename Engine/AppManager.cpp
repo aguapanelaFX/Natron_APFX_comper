@@ -115,6 +115,7 @@
 #include "Engine/CLArgs.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Dot.h"
+#include "Engine/SolvfxHalf.h"
 #include "Engine/SolvfxStamp.h"
 #include "Engine/Solv3D/Solv3DNodes.h"
 #include "Engine/Solv3D/SolvCameraTracker.h"
