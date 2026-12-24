@@ -763,6 +763,7 @@ EffectInstance::getImage(int inputNb,
     // SOLVFX 3D: ScanlineRender fetches textures from nodes upstream of its 3D inputs
     if (t_solvfxInputOverride) {
         inputEffect = t_solvfxInputOverride;
+        t_solvfxInputOverride.reset(); // for this call only: the nodes rendered below fetch their own inputs
     }
     if (!inputEffect) {
         inputEffect = getInput(inputNb);

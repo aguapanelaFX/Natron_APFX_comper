@@ -4673,7 +4673,8 @@ Solv3DScanline::getPluginDescription() const
            "Anti-aliasing: samples per pixel and a reconstruction filter (Blackman-Harris and Mitchell give the "
            "cleanest edges). Output: rgba, plus the layers checked on the AOVs page (depth, shadow, world position, "
            "world normal, uv, motion vectors, and the shading passes base / specular / reflection / coat / emission, "
-           "which add up to the rgb, plus albedo and material data).";
+           "which add up to the rgb, plus albedo and material data). "
+           "Connect it to a deep node to get deep pixels of the scene (every surface with its depth, see-through ones too).";
 }
 
 std::string
@@ -5005,6 +5006,44 @@ toTexImage(const ImagePtr& img, const RectD& rodCanonical, double sx, double sy,
 StatusEnum
 Solv3DScanline::render(const RenderActionArgs& args)
 {
+    return renderScene(args, 0);
+}
+
+bool
+Solv3DScanline::deepRegion(double t, ViewIdx view, RectI* region)
+{
+    RectD rod;
+    if ( getRegionOfDefinition(0, t, RenderScale(), view, &rod) == eStatusFailed ) {
+        return false;
+    }
+    region->x1 = (int)std::floor(rod.x1); region->y1 = (int)std::floor(rod.y1);
+    region->x2 = (int)std::ceil(rod.x2); region->y2 = (int)std::ceil(rod.y2);
+
+    return true;
+}
+
+SolvDeep::ImagePtr
+Solv3DScanline::buildDeep(double t, ViewIdx view, std::string* error)
+{
+    RenderActionArgs args;
+    args.time = t;
+    args.view = view;
+    if ( !deepRegion(t, view, &args.roi) ) {
+        *error = "ScanlineRender: no format";
+
+        return SolvDeep::ImagePtr();
+    }
+    SolvDeep::ImagePtr r;
+    if ( (renderScene(args, &r) == eStatusFailed) && !aborted() ) {
+        *error = "ScanlineRender: the render failed";
+    }
+
+    return r;
+}
+
+StatusEnum
+Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* deep)
+{
     const double t = args.time;
     const double sx = args.originalScale.toOfxPointD().x, sy = args.originalScale.toOfxPointD().y;
     // scene at time tt (+ the cam input next to it, in its own namespace)
@@ -5163,6 +5202,8 @@ Solv3DScanline::render(const RenderActionArgs& args)
     std::vector<float> passBuf[7];
     std::vector<float> buf, depthBuf, shadowBuf, aoBuf, posBuf, nrmBuf, uvBuf, mvBuf;
     ScanlineAOV aov;
+    std::vector<std::vector<SolvDeep::Fragment> > fragments;
+    aov.deep = deep ? &fragments : 0;
     aov.depth = wantDepth ? &depthBuf : 0;
     aov.depthInverse = _depthMode.lock()->getValueAtTime(t) == 0;
     aov.shadow = wantShadow ? &shadowBuf : 0;
@@ -5243,6 +5284,30 @@ Solv3DScanline::render(const RenderActionArgs& args)
                             return it == texCache.end() ? (const TexImage*)0 : it->second.get();
                         },
                         0, &buf, aov);
+    if (deep) {
+        SolvDeep::MutablePtr d = SolvDeep::fromFragments(&fragments, st.originX, st.originY, st.width, SolvDeep::threadedRows);
+        if (distort) {
+            // whole pixels: samples can not be blended
+            const SolvDeep::Image& src = *d;
+            d = SolvDeep::make(outX, outY, outX + outW, outY + outH, std::vector<std::string>(1, "id"),
+                               [&](int x, int y, std::vector<SolvDeep::Sample>* s, std::vector<float>* e) {
+                double ux, uy;
+                undistort(x + 0.5, y + 0.5, &ux, &uy);
+                const int px = (int)std::floor(ux), py = (int)std::floor(uy);
+                if ( !src.inside(px, py) ) {
+                    return;
+                }
+                const size_t k = src.index(px, py);
+                for (size_t i = src.start[k]; i < src.start[k + 1]; ++i) {
+                    s->push_back(src.samples[i]);
+                    e->push_back(src.extras[0].v[i]);
+                }
+            }, SolvDeep::threadedRows);
+        }
+        *deep = d;
+
+        return eStatusOK;
+    }
     if (distort) {
         const int sX = st.originX, sY = st.originY, sW = st.width, sH = st.height;
         auto resample = [&](std::vector<float>* b, int nc, bool linear) {

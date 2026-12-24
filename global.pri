@@ -395,6 +395,8 @@ win32-g++ {
     # SOLVFX: OpenColorIO for the color panel hex field
     ocio:      PKGCONFIG += OpenColorIO
     ocio:      DEFINES += SOLVFX_HAS_OCIO
+    # SOLVFX deep files: zlib
+    LIBS += -lz
     # SOLVFX 3D: Alembic (MSYS2 package, enabled by build-natron.sh when installed)
     alembic {
         LIBS += -lAlembic
@@ -427,6 +429,8 @@ win32-g++ {
 }
 
 unix {
+    # SOLVFX deep files: zlib
+    LIBS += -lz
      #  on Unix systems, only the "boost" option needs to be defined in config.pri
      QT_CONFIG -= no-pkg-config
      CONFIG += link_pkgconfig

@@ -94,6 +94,10 @@ SOURCES += \
     Solv3D/SolvUsd.cpp \
     Solv3D/SolvTexFile.cpp \
     Solv3D/Solv3DNodes.cpp \
+    Solv3D/Solv3DDeepNodes.cpp \
+    Solv3D/Deep/SolvDeep.cpp \
+    Solv3D/Deep/SolvDeepExr.cpp \
+    Solv3D/Deep/SolvDeepOps.cpp \
     Solv3D/SolvCameraTracker.cpp \
     Solv3D/CamTrack/SolvTrack2D.cpp \
     Solv3D/CamTrack/SolvSolve.cpp \
@@ -278,6 +282,10 @@ HEADERS += \
     Solv3D/tinyexr.h \
     Solv3D/SolvVanishingCamera.h \
     Solv3D/Solv3DNodes.h \
+    Solv3D/Solv3DDeepNodes.h \
+    Solv3D/Deep/SolvDeep.h \
+    Solv3D/Deep/SolvDeepExr.h \
+    Solv3D/Deep/SolvDeepOps.h \
     Solv3D/Solv3DKnobHelpers.h \
     Solv3D/SolvCameraTracker.h \
     Solv3D/CamTrack/SolvTrack2D.h \

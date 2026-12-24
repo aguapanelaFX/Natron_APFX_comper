@@ -1087,7 +1087,7 @@ struct Shader
 
     // colour (premultiplied) and passes seen along a ray, through the transparent surfaces
     void trace(const Step& stp, const Vec3& from, const Vec3& d, double travelled, int x, int y, int si, int nS, int bounce, double rough,
-               float* c, double pv[][3]) const
+               float* c, double pv[][3], const std::function<void(const Mesh*, const Vec3&, const float*, double)>* seen = nullptr) const
     {
         c[0] = c[1] = c[2] = c[3] = 0.f;
         std::memset( pv, 0, sizeof(double) * 3 * eScanlinePassCount );
@@ -1125,6 +1125,9 @@ struct Shader
             surface(stp, t, b0, b1, P, N, d * -1., uv, lod, distance, x, y, si, nS, bounce, lc, lp, &op, 0);
             op = std::max( 0., std::min(1., op * t.mesh->material.opacity) );
             const double under = 1. - c[3];
+            if (seen) {
+                (*seen)(t.mesh, P, lc, op * under);
+            }
             for (int ch = 0; ch < 4; ++ch) {
                 c[ch] += (float)(lc[ch] * op * under);
             }
@@ -2081,6 +2084,37 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
     };
 
+    // deep output: numbers of the meshes (the same at every motion blur step)
+    std::map<const Mesh*, int> meshId;
+    if (aov.deep) {
+        aov.deep->assign( H, std::vector<SolvDeep::Fragment>() );
+        for (const Scene* sc : scenes) {
+            int n = 0;
+            for (const auto& kv : sc->prims()) {
+                if (kv.second.mesh) {
+                    meshId[ kv.second.mesh.get() ] = ++n;
+                }
+            }
+        }
+    }
+    const float deepShare = 1.f / nS;
+    // only the thread that shades row y gets here
+    const auto deepAdd = [&](const Step& stp, int y, int x, const Mesh* m, const Vec3& P, const float* col, double w) {
+        SolvDeep::Fragment f;
+        f.x = x;
+        const std::map<const Mesh*, int>::const_iterator it = meshId.find(m);
+        f.id = it == meshId.end() ? 0 : it->second;
+        f.z = (float)( s.projectionMode == 4 ? std::sqrt( dot(P - stp.camPos, P - stp.camPos) ) : -stp.view.point(P).z );
+        bool any = false;
+        for (int c = 0; c < 4; ++c) {
+            f.c[c] = (float)(col[c] * w) * deepShare;
+            any = any || (f.c[c] != 0.f);
+        }
+        if (any) {
+            (*aov.deep)[y].push_back(f);
+        }
+    };
+
     std::vector<float> xyzw;
     std::vector<std::pair<float, float> > rows;
     const std::vector<Tri>* rowsOf = 0;
@@ -2351,13 +2385,20 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                             }
                         }
                     }
+                    if (aov.deep) {
+                        deepAdd(stp, y, x, t.mesh, P, c, 1.);
+                    }
                     // what is seen through a transparent surface (holes and soft edges of cards, opacity)
                     if ( (s.output == ScanlineOutput::RGBA) && (c[3] < 0.999f) && s.zBuffer && (s.projectionMode != 3) ) {
                         const Vec3 d = (s.projectionMode == 4) || !stp.orthographic ? V * -1. : stp.forward;
                         float bc[4];
                         double bp[eScanlinePassCount][3];
-                        shader.trace(stp, P, d, std::sqrt( dot(P - camPos, P - camPos) ), x, y, si, nS, 0, 0., bc, bp);
                         const float under = 1.f - c[3];
+                        std::function<void(const Mesh*, const Vec3&, const float*, double)> seen;
+                        if (aov.deep) {
+                            seen = [&](const Mesh* m, const Vec3& at, const float* lc, double w) { deepAdd(stp, y, x, m, at, lc, w * under); };
+                        }
+                        shader.trace(stp, P, d, std::sqrt( dot(P - camPos, P - camPos) ), x, y, si, nS, 0, 0., bc, bp, aov.deep ? &seen : nullptr);
                         for (int ch = 0; ch < 4; ++ch) {
                             c[ch] += bc[ch] * under;
                         }
@@ -2380,6 +2421,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 }
             }
         });
+        if (aov.deep) {
+            continue;   // deep samples stay in their pixel: no smear, no filter
+        }
         // motion blur smear: each time sample covers 1 / nS of the shutter, so its colour is spread along the
         // screen motion over that slice. Few samples then give a continuous streak instead of separate copies.
         // Premultiplied colours scatter exactly; a target closer to the camera than the source keeps its own.

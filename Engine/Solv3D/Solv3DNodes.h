@@ -115,6 +115,19 @@ struct Solv3DGeoKnobs
     void apply(Solv3D::Scene* scene, double time, const std::string& nodeName, const std::string& root) const;
 };
 
+// a node that has deep pixels to give (deep nodes, ScanlineRender). Read them with SolvDeepNode::deepOf(), which keeps them.
+class SolvDeepSource
+{
+public:
+    virtual ~SolvDeepSource() {}
+
+    // full resolution, always. Null: *error says why (empty = stopped)
+    virtual SolvDeep::ImagePtr buildDeep(double time, ViewIdx view, std::string* error) = 0;
+    // pixels of the picture (its format). False when nothing is known
+    virtual bool deepRegion(double time, ViewIdx view, RectI* region) = 0;
+    virtual bool givesDeep() const { return true; }
+};
+
 class Solv3DNode
     : public EffectInstance
 {
@@ -740,6 +753,7 @@ private:
 
 class Solv3DScanline
     : public Solv3DNode
+    , public SolvDeepSource
 {
 public:
     explicit Solv3DScanline(NodePtr n) : Solv3DNode(n) {}
@@ -772,7 +786,14 @@ public:
     static const ImagePlaneDesc& motionPlane();
     static const ImagePlaneDesc& passPlane(int i); // ScanlinePass order, 6 = material (data)
 
+    // deep: the 3D scene alone, without bg. Extra channel "id" = number of the object
+    virtual SolvDeep::ImagePtr buildDeep(double time, ViewIdx view, std::string* error) OVERRIDE FINAL;
+    virtual bool deepRegion(double time, ViewIdx view, RectI* region) OVERRIDE FINAL;
+
 private:
+    // deep: null = renders the planes, else only this
+    StatusEnum renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* deep);
+
     KnobChoiceWPtr _samples, _filter, _projMode, _shutterOffset, _depthMode;
     KnobBoolWPtr _useGpu, _sceneRefl, _aovAO;
     KnobIntWPtr _reflBounces, _reflSamples, _aoSamples;

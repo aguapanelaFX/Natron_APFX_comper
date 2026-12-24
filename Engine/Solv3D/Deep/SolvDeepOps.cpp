@@ -458,6 +458,7 @@ defocus(const Image& in, const Defocus& d, Flat* out, const std::function<bool()
     std::vector<float> covered( (size_t)W * H, 0.f );                   // by the layers before the window
     struct Added { int layer; std::vector<float> a; };
     std::deque<Added> recent;
+    std::vector<float> reach( (size_t)W * H, 0.f );                     // largest blur that arrives at a pixel
     Buffer B;
     std::vector<int> from(ih), to(ih);
     for (int l = 0; l < layers; ++l) {
@@ -521,6 +522,7 @@ defocus(const Image& in, const Defocus& d, Flat* out, const std::function<bool()
                     float* o = &out->d[i * 4];
                     for (int c = 0; c < 4; ++c) { o[c] += p[c] * t; }
                     mine[i] = std::max(0.f, p[3] * t);
+                    if (mine[i] > 1e-5f) { reach[i] = std::max(reach[i], (float)sp.radius); }
                 }
             }
         });
@@ -537,18 +539,20 @@ defocus(const Image& in, const Defocus& d, Flat* out, const std::function<bool()
     });
     if (d.fill) {
         // where every pixel around was closed (alpha 1), the result is closed too: what the file does not have behind
-        // the front objects, and what is outside of the frame, takes the colour of the rest
-        const int r = (int)std::ceil(d.maxSize);
+        // the front objects, and what is outside of the frame, takes the colour of the rest. 'Around' = as far as the
+        // blur reaches at that pixel, in steps of 2 (1, 2, 4... pixels)
         Flat flat;
         flat.reset(in.x1, in.y1, in.x2, in.y2);
         flattenImage(in, &flat, nullptr, eDepthFront, rows);
-        std::vector<float> m( (size_t)iw * ih ), m2( (size_t)iw * ih );
-        // smallest alpha of a row / column window
-        const auto least = [](const float* s, int n, size_t step, int rad, float* o, std::vector<int>* q) {
-            q->assign(n + 1, 0);
+        const size_t n = (size_t)iw * ih;
+        std::vector<float> alpha(n), m(n), m2(n);
+        for (size_t i = 0; i < n; ++i) { alpha[i] = flat.d[i * 4 + 3]; }
+        // smallest value of a window along a line
+        const auto least = [](const float* s, int count, size_t step, int rad, float* o, std::vector<int>* q) {
+            q->assign(count + 1, 0);
             int head = 0, tail = 0;
-            for (int i = 0, j = 0; i < n; ++i) {
-                for (; (j < n) && (j <= i + rad); ++j) {
+            for (int i = 0, j = 0; i < count; ++i) {
+                for (; (j < count) && (j <= i + rad); ++j) {
                     while ( (tail > head) && (s[(size_t)(*q)[tail - 1] * step] >= s[(size_t)j * step]) ) { --tail; }
                     (*q)[tail++] = j;
                 }
@@ -556,34 +560,40 @@ defocus(const Image& in, const Defocus& d, Flat* out, const std::function<bool()
                 o[(size_t)i * step] = s[(size_t)(*q)[head] * step];
             }
         };
-        rows(ih, [&](int a, int b) {
-            std::vector<int> q;
-            std::vector<float> line(iw);
-            for (int y = a; y < b; ++y) {
-                for (int x = 0; x < iw; ++x) { line[x] = flat.d[( (size_t)y * iw + x ) * 4 + 3]; }
-                least(line.data(), iw, 1, r, &m[(size_t)y * iw], &q);
+        for (int rad = 1; ; rad *= 2) {
+            if ( stop && stop() ) {
+                return false;
             }
-        });
-        rows(iw, [&](int a, int b) {
-            std::vector<int> q;
-            for (int x = a; x < b; ++x) { least(&m[x], ih, iw, r, &m2[x], &q); }
-        });
-        rows(H, [&](int r0, int r1) {
-            for (int y = r0; y < r1; ++y) {
-                for (int x = 0; x < W; ++x) {
-                    if ( !in.inside(x + X1, y + Y1) ) {
-                        continue;
+            const float above = rad == 1 ? -1.f : rad * 0.5f;
+            rows(ih, [&](int a, int b) {
+                std::vector<int> q;
+                for (int y = a; y < b; ++y) { least(&alpha[(size_t)y * iw], iw, 1, rad, &m[(size_t)y * iw], &q); }
+            });
+            rows(iw, [&](int a, int b) {
+                std::vector<int> q;
+                for (int x = a; x < b; ++x) { least(&m[x], ih, iw, rad, &m2[x], &q); }
+            });
+            rows(H, [&](int r0, int r1) {
+                for (int y = r0; y < r1; ++y) {
+                    for (int x = 0; x < W; ++x) {
+                        const size_t i = (size_t)y * W + x;
+                        if ( (reach[i] <= above) || (reach[i] > rad) || !in.inside(x + X1, y + Y1) ) {
+                            continue;
+                        }
+                        float* o = &out->d[i * 4];
+                        const double t = smooth( (m2[in.index(x + X1, y + Y1)] - 0.9) / 0.1 );
+                        if ( (t <= 0.) || (o[3] <= 1e-4f) ) {
+                            continue;
+                        }
+                        const float k = (float)(1. + t * (1. / o[3] - 1.) );
+                        for (int c = 0; c < 4; ++c) { o[c] *= k; }
                     }
-                    float* o = &out->d[( (size_t)y * W + x ) * 4];
-                    const double t = smooth( (m2[in.index(x + X1, y + Y1)] - 0.9) / 0.1 );
-                    if ( (t <= 0.) || (o[3] <= 1e-4f) ) {
-                        continue;
-                    }
-                    const float k = (float)(1. + t * (1. / o[3] - 1.) );
-                    for (int c = 0; c < 4; ++c) { o[c] *= k; }
                 }
+            });
+            if (rad >= d.maxSize) {
+                break;
             }
-        });
+        }
     }
 
     return true;

@@ -118,6 +118,7 @@
 #include "Engine/SolvfxHalf.h"
 #include "Engine/SolvfxStamp.h"
 #include "Engine/Solv3D/Solv3DNodes.h"
+#include "Engine/Solv3D/Solv3DDeepNodes.h"
 #include "Engine/Solv3D/SolvCameraTracker.h"
 #include "Engine/ExistenceCheckThread.h"
 #include "Engine/FileSystemModel.h"
@@ -1308,7 +1309,7 @@ AppManager::clearAllCaches()
 
     clearDiskCache();
     clearNodeCache();
-
+    SolvDeepNode::forgetAll();
 
     ///for each app instance clear all its nodes cache
     for (AppInstanceVec::iterator it = copy.begin(); it != copy.end(); ++it) {
@@ -1620,6 +1621,22 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DNormals>(QString(), false, false);
     registerBuiltInPlugin<Solv3DEditGeo>(QString(), false, false);
     registerBuiltInPlugin<Solv3DScanline>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepRead>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepWrite>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepMerge>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepToImage>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepFromImage>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepRecolor>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepTransform>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepReformat>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepCrop>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepSimplify>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepGrade>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepMatte>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepFog>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepDefocus>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepSample>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepToPoints>(QString(), false, false);
     registerBuiltInPlugin<RotoSmear>(QString::fromUtf8(""), false, true);
     registerBuiltInPlugin<PrecompNode>(QString::fromUtf8(NATRON_IMAGES_PATH "precompNodeIcon.png"), false, false);
     registerBuiltInPlugin<TrackerNode>(QString::fromUtf8(NATRON_IMAGES_PATH "trackerNodeIcon.png"), false, false);

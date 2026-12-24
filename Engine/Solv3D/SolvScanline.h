@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "SolvScene.h"
+#include "Engine/Solv3D/Deep/SolvDeepOps.h"
 
 namespace Solv3D {
 
@@ -109,6 +110,9 @@ struct ScanlineAOV
     // shading passes (rgb, premultiplied, filtered like rgba): base + specular + reflection + coat + emission = rgba
     std::vector<float>* pass[6] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
     std::vector<float>* material = nullptr; // closest surface: roughness, metalness, specular weight (data)
+    // deep samples: rows of the picture (row 0 = originY), what every surface adds to its pixels. x from originX,
+    // id = number of the mesh in the scene, from 1. When set, nothing else is rendered.
+    std::vector<std::vector<SolvDeep::Fragment> >* deep = nullptr;
 };
 
 enum ScanlinePass
