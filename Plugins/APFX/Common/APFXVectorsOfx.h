@@ -58,6 +58,7 @@ class Tracker
 public:
     OFX::Clip* plate = NULL;
     OFX::Clip* matte = NULL;        // where to measure (white), optional
+    std::function<void(double, Plane&)> hidden;     // instead of matte: 1 = do not measure here
     OFX::Clip* vectors = NULL;      // files of the MotionVectors node: used instead of measuring, optional
     OfxRectI win = { 0, 0, 0, 0 };
     double scale = 1.;              // render scale
@@ -81,7 +82,11 @@ public:
             APFXFlowOfx::fetchPlane(plate, t, win, 4, p);
             APFXFlowOfx::grayOf(p, *f);
         }
-        if ( matte && matte->isConnected() ) {
+        if (hidden) {
+            Plane m;
+            hidden(t, m);
+            APFXFlowOfx::weightsOf(m, false, *f);
+        } else if ( matte && matte->isConnected() ) {
             Plane m;
             if ( APFXFlowOfx::fetchPlane(matte, t, win, 1, m) ) {
                 APFXFlowOfx::weightsOf(m, true, *f);
@@ -177,6 +182,18 @@ public:
         return m;
     }
 
+    // text for the content of a frame
+    std::string content(const OFX::Clip* c, double t, bool image)
+    {
+        const std::string k = contentKey(c);
+        if ( !k.empty() || !image ) {
+            return k;
+        }
+        const FramePtr f = frame(t);
+
+        return hex(f->hash) + hex(f->whash);
+    }
+
 private:
     // rg: motion to the next frame, ba: to the previous one, pixels of the full size
     Field fileField(double t, bool ahead)
@@ -205,17 +222,6 @@ private:
         }, h);
 
         return f;
-    }
-
-    std::string content(const OFX::Clip* c, double t, bool image)
-    {
-        const std::string k = contentKey(c);
-        if ( !k.empty() || !image ) {
-            return k;
-        }
-        const FramePtr f = frame(t);
-
-        return hex(f->hash) + hex(f->whash);
     }
 
     std::string key(double t, double ref)
