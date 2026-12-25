@@ -5,6 +5,7 @@
 
 #include "SolvScanline.h"
 #include "SolvSplatRender.h"
+#include "SolvSplatOps.h"
 
 #include <algorithm>
 #include <array>
@@ -346,6 +347,7 @@ struct Tri
     unsigned char edges = 0; // face edges among the triangle edges: bit0 = 0-1, bit1 = 1-2, bit2 = 2-0
     int lineMode = 0;        // 0 none, 1 wireframe only, 2 lines over the surface
     bool receiveShadow = true;
+    bool catcher = false;    // shadow catcher
     // tangent frame from the uvs (normal maps), world space, not normalised
     Vec3 tg, bt;
     bool hasTangent = false;
@@ -520,6 +522,34 @@ struct ShadowView
     int R = 0;
     double k = 1.;          // texels per scene unit (orthographic) or per unit at distance 1 (perspective)
     std::vector<float> z;
+    std::vector<float> low; // nearest of every kCell x kCell texels
+    int lowR = 0;
+    enum { kCell = 16 };
+
+    void finish()
+    {
+        lowR = (R + kCell - 1) / kCell;
+        low.assign( (size_t)lowR * lowR, std::numeric_limits<float>::max() );
+        for (int y = 0; y < R; ++y) {
+            float* l = &low[(size_t)(y / kCell) * lowR];
+            const float* q = &z[(size_t)y * R];
+            for (int x = 0; x < R; ++x) { l[x / kCell] = std::min(l[x / kCell], q[x]); }
+        }
+    }
+
+    // nothing nearer than d within r texels
+    bool freeAround(double u, double v, double r, double d) const
+    {
+        const auto cell = [&](double q) { return std::max( 0, std::min(R - 1, (int)q) ) / kCell; };
+        const int x0 = cell(u - r), x1 = cell(u + r), y0 = cell(v - r), y1 = cell(v + r);
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                if (low[(size_t)y * lowR + x] < d) { return false; }
+            }
+        }
+
+        return true;
+    }
 
     double lin(const double* c) const
     {
@@ -660,10 +690,12 @@ struct LightEval
     int samples = 16;
     double bias = 0.1;
     std::vector<ShadowView> views; // spot / distant: 1, point: 6 faces
+    std::vector<ShadowView> bare;  // without the shadows of splats: for the splats themselves (empty = the same)
 
     // 1 = lit, 0 = in shadow. PCSS: blocker search, then a filter as wide as the penumbra.
-    double visibility(const Vec3& P, double NdotL, double rot) const
+    double visibility(const Vec3& P, double NdotL, double rot, bool forSplats = false) const
     {
+        const std::vector<ShadowView>& views = forSplats && !bare.empty() ? bare : this->views;
         if ( !shadows || views.empty() ) {
             return 1.;
         }
@@ -691,6 +723,9 @@ struct LightEval
             rs = kR * size * 4.;
         }
         rs = std::max( 1.5, std::min(48., rs) );
+        if ( sv->freeAround(u, v, rs, ref) ) {
+            return 1.;
+        }
         // receiver slope: a tilted surface changes depth across the filter -> bias grows with the radius
         const double slope = std::min(4., tanT) / std::max(1e-9, kR);
         double sumB = 0.;
@@ -761,7 +796,7 @@ struct Geo
     const Mesh* mesh = 0;              // points
     Mat4 world, nrm;
     std::vector<std::array<int, 3> > t3, fv;
-    bool hasN = false, hasUV = false, receiveShadow = true, castShadow = true, textured = true;
+    bool hasN = false, hasUV = false, receiveShadow = true, castShadow = true, textured = true, catcher = false;
     int lineMode = 0;
 
     // world space part of a triangle; lodArea = uv area per world area
@@ -769,6 +804,7 @@ struct Geo
     {
         t->mesh = look;
         t->receiveShadow = receiveShadow;
+        t->catcher = catcher;
         t->hasUV = hasUV;
         t->textured = textured;
         t->lineMode = lineMode;
@@ -1330,7 +1366,8 @@ struct Shader
         }
         const double cosT = std::max( 0., dot(N, V) );
         const double coatF = (mt.coat > 0.) ? mt.coat * ( 0.04 + 0.96 * std::pow(1. - cosT, 5.) ) : 0.;
-        if (!stp.anyLight || mt.emission >= 1.) {
+        double caught = 0.;
+        if ( !stp.anyLight || ( (mt.emission >= 1.) && !t.catcher ) ) {
             // no lights: headlight lambert for the lit part
             const double lam = std::max( s.ambient, dot(N, V) );
             const double lit = mt.emission + (1. - mt.emission) * lam;
@@ -1397,6 +1434,19 @@ struct Shader
             if ( shadow && (unlitLum > 1e-12) ) {
                 *shadow = (float)( 1. - litLum / unlitLum );
             }
+            if (t.catcher) {
+                // how much of all the light that comes here is taken away
+                double around = stp.ambientLight.x + stp.ambientLight.y + stp.ambientLight.z;
+                for (const DomeEval& de : stp.domes) {
+                    if (de.diffuse > 0.) {
+                        float ir[3];
+                        de.data->irradiance( normalize( de.toLocal.vector(N) ), ir );
+                        de.tint(ir);
+                        around += (ir[0] + ir[1] + ir[2]) * de.diffuse;
+                    }
+                }
+                caught = (unlitLum - litLum) / std::max(1e-9, unlitLum + around);
+            }
             const double em = mt.emission, kd = (1. - em) * (1. - mt.metalness);
             const double ks = (1. - em) * std::max(mt.specular, mt.metalness);
             const double dl[3] = { dif.x, dif.y, dif.z }, sl[3] = { spc.x, spc.y, spc.z }, cl[3] = { cspc.x, cspc.y, cspc.z };
@@ -1407,6 +1457,14 @@ struct Shader
                 L_spec[ch] = ks * sl[ch] * sc;
                 L_coat[ch] = (1. - em) * mt.coat * 0.04 * cl[ch] * a;
             }
+        }
+        if (t.catcher) {
+            // only the shadow
+            std::memset( pv, 0, sizeof(double) * 3 * eScanlinePassCount );
+            c[0] = c[1] = c[2] = 0.f;
+            c[3] = (float)( std::max( 0., std::min(1., caught) ) * a );
+
+            return;
         }
         // environment reflection (split-sum style, Schlick Fresnel)
         const double reflW = std::max(mt.specular, mt.metalness);
@@ -1578,6 +1636,8 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             it.opacity = p.mesh->material.opacity;
             it.tint = p.mesh->material.baseColor;
             it.mesh = p.mesh.get();
+            it.receiveShadow = p.receiveShadow;
+            it.castShadow = p.castShadow;
             stp.splats.push_back(it);
             continue;
         }
@@ -1588,6 +1648,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         g.nrm = g.world.inverse().transposed();
         g.receiveShadow = p.receiveShadow;
         g.castShadow = p.castShadow;
+        g.catcher = p.shadowCatcher;
         g.textured = p.render >= 4;
         g.lineMode = (p.render == 1) ? 1 : ( (p.render == 3) || (p.render == 5) ) ? 2 : 0;
         g.look->triangulate(&g.t3, &g.fv);
@@ -1825,6 +1886,18 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
     }
     // shadow maps: heavy scenes on the graphics card
+    // splats that throw shadows
+    std::vector<SplatItem> casting;
+    for (const SplatItem& it : stp.splats) {
+        if (it.mesh->splatCast && it.castShadow) {
+            casting.push_back(it);
+            for (const Vec3& q : it.mesh->points) {
+                const Vec3 w = it.world.point(q);
+                casLo = Vec3( std::min(casLo.x, w.x), std::min(casLo.y, w.y), std::min(casLo.z, w.z) );
+                casHi = Vec3( std::max(casHi.x, w.x), std::max(casHi.y, w.y), std::max(casHi.z, w.z) );
+            }
+        }
+    }
     std::vector<float> casterXyz;
     double farthest = 0.;
     bool casterUpload = true;
@@ -1919,7 +1992,37 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         const double half = L.coneAngle * 0.5, pen = std::max(0., L.conePenumbra) * 0.5;
         le.cosInner = std::cos( std::max(0., half - pen) * kPi / 180. );
         le.cosOuter = std::cos( std::min(89.9, half + pen) * kPi / 180. );
-        le.shadows = L.castShadows && !casters.empty();
+        le.shadows = L.castShadows && ( !casters.empty() || !casting.empty() );
+        // the map of the surfaces is ready: the splats go into it where they are more than half closed
+        const auto addSplats = [&](ShadowView* sv) {
+            if ( casting.empty() ) {
+                return;
+            }
+            sv->finish();
+            le.bare.push_back(*sv);
+            std::vector<SplatItem> items(casting);
+            for (SplatItem& it : items) {
+                for (int q = 0; q < 4; ++q) {
+                    it.pixel.m[0][q] = (sv->vp.m[0][q] * 0.5 + sv->vp.m[3][q] * 0.5) * sv->R;
+                    it.pixel.m[1][q] = (sv->vp.m[1][q] * 0.5 + sv->vp.m[3][q] * 0.5) * sv->R;
+                    it.pixel.m[2][q] = sv->ortho ? sv->vp.m[2][q] * 0.5 * (sv->f - sv->n) + (q == 3 ? 0.5 * (sv->f - sv->n) + sv->n : 0.) : sv->vp.m[3][q];
+                    it.pixel.m[3][q] = sv->vp.m[3][q];
+                }
+                it.eye = le.pos;
+                it.orthographic = sv->ortho;
+                it.degree = 0;
+            }
+            SplatSettings q;
+            q.width = q.height = sv->R;
+            q.nearClip = std::max(1e-6, sv->n);
+            q.threads = s.threads;
+            q.full = 0.51;
+            SplatImage o;
+            renderSplats(items, q, nullptr, false, false, &o);
+            for (size_t k = 0; k < sv->z.size(); ++k) {
+                if ( (o.rgba[k * 4 + 3] > 0.5f) && (o.depth[k] > 0.f) ) { sv->z[k] = std::min(sv->z[k], o.depth[k]); }
+            }
+        };
         le.samples = std::max(4, std::min(256, L.shadowSamples) );
         le.bias = std::max(0., L.shadowBias);
         le.size = (le.kind == 2) ? std::tan( std::max(0., L.shadowSoftness) * 0.5 * kPi / 180. ) : std::max(0., L.shadowSoftness);
@@ -1964,6 +2067,8 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 sv.vp = P * v2;
                 sv.k = P.m[0][0] * R * 0.5;
                 shadowMap(sv);
+                addSplats(&sv);
+                sv.finish();
                 le.views.push_back(sv);
             } else if (le.kind == 1) {
                 ShadowView sv;
@@ -1974,6 +2079,8 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 sv.n = nearC; sv.f = farC2;
                 sv.k = P.m[0][0] * R * 0.5;
                 shadowMap(sv);
+                addSplats(&sv);
+                sv.finish();
                 le.views.push_back(sv);
             } else {
                 // point: cube of 6 perspective maps (+x -x +y -y +z -z)
@@ -1990,6 +2097,8 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     sv.n = nearC; sv.f = farC2;
                     sv.k = P.m[0][0] * Rp * 0.5;
                     shadowMap(sv);
+                    addSplats(&sv);
+                    sv.finish();
                     le.views.push_back(sv);
                 }
             }
@@ -2022,6 +2131,74 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             it.eye = camPos;
             it.orthographic = stp.orthographic;
         }
+    }
+    // light on the splats
+    for (SplatItem& it : stp.splats) {
+        const double relight = stp.anyLight ? std::max( 0., std::min(1., it.mesh->splatRelight) ) : 0.;
+        const double dark = std::max( 0., std::min(1., it.mesh->splatShadow) );
+        bool shadows = false;
+        for (const LightEval& le : stp.lights) { shadows = shadows || (le.shadows && it.receiveShadow); }
+        if ( (relight <= 0.) && ( !shadows || (dark <= 0.) ) ) {
+            continue;
+        }
+        const double shape = std::max( 0., std::min(1., it.mesh->splatShape) );
+        const std::shared_ptr<const std::vector<float> > dirs = (relight > 0.) && (shape > 0.) ? splatNormals(*it.splats) : nullptr;
+        const Mat4 turn = it.world.inverse().transposed();
+        const Step* step = &stp;
+        const bool receive = it.receiveShadow;
+        it.light = [=](size_t i, const double* at, float* f) {
+            const Vec3 P(at[0], at[1], at[2]), V = normalize(step->camPos - P);
+            Vec3 N;
+            double flat = 0.;
+            if (dirs) {
+                const float* n = &(*dirs)[i * 4];
+                N = normalize( turn.vector( Vec3(n[0], n[1], n[2]) ) );
+                if (dot(N, V) < 0.) { N = N * -1.; }
+                flat = n[3] * shape;
+            }
+            Vec3 sum = step->ambientLight;
+            if (relight > 0.) {
+                for (const DomeEval& de : step->domes) {
+                    if (de.diffuse > 0.) {
+                        float ir[3];
+                        de.data->irradiance( normalize( de.toLocal.vector(dirs ? N : V) ), ir );
+                        de.tint(ir);
+                        sum = sum + Vec3(ir[0], ir[1], ir[2]) * de.diffuse;
+                    }
+                }
+            }
+            double all = 0., gone = 0.;
+            for (const LightEval& le : step->lights) {
+                Vec3 L = le.dir * -1.;
+                double w = 1.;
+                if (le.kind != 2) {
+                    const Vec3 d = le.pos - P;
+                    const double dist = std::max( 1e-6, std::sqrt( dot(d, d) ) );
+                    L = d * (1. / dist);
+                    w = (le.falloff == 1) ? 1. / dist : (le.falloff == 2) ? 1. / (dist * dist) : 1.;
+                    if (le.kind == 1) {
+                        const double t = (dot(L * -1., le.dir) - le.cosOuter) / std::max(1e-6, le.cosInner - le.cosOuter), m = std::max( 0., std::min(1., t) );
+                        w *= m * m * (3. - 2. * m);
+                    }
+                }
+                if (w <= 0.) {
+                    continue;
+                }
+                // the same pattern for all the splats: they overlap, so it evens out without noise
+                const double vis = receive && le.shadows ? le.visibility(P, 1., 0.4, true) : 1.;
+                if (le.shadows) {
+                    const double lum = (le.col.x + le.col.y + le.col.z) * w;
+                    all += lum;
+                    gone += lum * (1. - vis);
+                }
+                if (flat > 0.) { w *= 1. - flat + flat * std::max( 0., dot(N, L) ); }
+                sum = sum + le.col * (w * vis);
+            }
+            const double own = (1. - relight) * ( 1. - dark * (all > 1e-12 ? gone / all : 0.) );
+            f[0] = (float)(own + relight * sum.x);
+            f[1] = (float)(own + relight * sum.y);
+            f[2] = (float)(own + relight * sum.z);
+        };
     }
     stp.tris.swap(tris);
     stp.occMaps.swap(occMaps);
@@ -2489,7 +2666,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     if (mix) {
                         sampleZ[k] = (float)( -stp.view.point(P).z );
                     }
-                    if (aov.depth) {
+                    if (aov.depth && !t.catcher) {
                         const double zc = -stp.view.point(P).z;
                         const float dv = (float)( aov.depthInverse ? (zc > 1e-9 ? 1. / zc : 0.) : zc );
                         float& dd = (*aov.depth)[k];
@@ -2501,7 +2678,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     if (dot(N, V) < 0.) {
                         N = N * -1.;                         // two-sided
                     }
-                    if (dataAov) {
+                    if (dataAov && !t.catcher) {
                         const float zc = (float)( -stp.view.point(P).z );
                         if ( zc < closest[k] ) {
                             closest[k] = zc;
@@ -2746,6 +2923,29 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             }
             sampleCol.swap(sm);
         }
+        // with splats: the part of every row that has surfaces at all, the rest is only splats
+        std::vector<int> from, to;
+        float whole = 0.f;      // the weights of all the samples around a pixel
+        if (mix) {
+            for (int j = -fri; j <= fri; ++j) {
+                const double wy = filterWeight(s.filter, j + oy - 0.5, fr);
+                for (int i = -fri; (wy != 0.) && i <= fri; ++i) { whole += (float)( wy * filterWeight(s.filter, i + ox - 0.5, fr) ); }
+            }
+            from.assign(H, W);
+            to.assign(H, -1);
+            runRows([&](int y0, int y1) {
+                for (int y = y0; y < y1; ++y) {
+                    for (int x = 0; x < W; ++x) {
+                        const size_t k = (size_t)y * W + x;
+                        const float* c = &sampleCol[k * C];
+                        if ( (triId[k] >= 0) || (c[0] != 0.f) || (c[1] != 0.f) || (c[2] != 0.f) || (c[3] != 0.f) ) {
+                            from[y] = std::min(from[y], x);
+                            to[y] = x;
+                        }
+                    }
+                }
+            });
+        }
         // filter pass (gather): every pixel takes the weighted samples around it
         runRows([&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
@@ -2755,6 +2955,22 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     float ws = 0.f;
                     const size_t here = (size_t)y * W + x;
                     const float* all = mix && (splat.rgba[here * 4 + 3] > 0.f) ? &splat.rgba[here * 4] : 0;
+                    if ( mix && (x >= fri) && (y >= fri) && (x + fri < W) && (y + fri < H) ) {
+                        bool alone = true;
+                        for (int yy = std::max(0, y - fri); alone && yy <= std::min(H - 1, y + fri); ++yy) {
+                            alone = (x + fri < from[yy]) || (x - fri > to[yy]);
+                        }
+                        if (alone) {
+                            for (int ch = 0; all && ch < 4; ++ch) {
+                                (*out)[here * 4 + ch] += whole * all[ch];
+                                if ( (ch < 3) && (passSlot[eScanlinePassBase] >= 0) ) {
+                                    passAcc[here * 3 * nPass + 3 * passSlot[eScanlinePassBase] + ch] += whole * all[ch];
+                                }
+                            }
+                            wsum[here] += whole;
+                            continue;
+                        }
+                    }
                     for (int j = -fri; j <= fri; ++j) {
                         const int yy = y + j;
                         if ( (yy < 0) || (yy >= H) ) {

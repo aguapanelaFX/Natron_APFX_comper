@@ -1634,6 +1634,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DHDRILight>(QString(), false, false);
     registerBuiltInPlugin<Solv3DNormals>(QString(), false, false);
     registerBuiltInPlugin<Solv3DEditGeo>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DSplatCrop>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DSplatGrade>(QString(), false, false);
     registerBuiltInPlugin<Solv3DScanline>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepRead>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepWrite>(QString(), false, false);

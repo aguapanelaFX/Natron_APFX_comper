@@ -46,6 +46,8 @@
 #define PLUGINID_SOLV3D_HDRILIGHT      "com.aguapanelafx.solv3d.HDRILight"
 #define PLUGINID_SOLV3D_NORMALS        "com.aguapanelafx.solv3d.Normals"
 #define PLUGINID_SOLV3D_EDITGEO        "com.aguapanelafx.solv3d.EditGeo"
+#define PLUGINID_SOLV3D_SPLATCROP      "com.aguapanelafx.solv3d.SplatCrop"
+#define PLUGINID_SOLV3D_SPLATGRADE     "com.aguapanelafx.solv3d.SplatGrade"
 
 NATRON_NAMESPACE_ENTER
 
@@ -107,7 +109,7 @@ struct Solv3DDisplayKnobs
 struct Solv3DGeoKnobs
 {
     KnobChoiceWPtr display, render;
-    KnobBoolWPtr selectable, editable, castShadow, receiveShadow;
+    KnobBoolWPtr selectable, editable, castShadow, receiveShadow, shadowCatcher;
 
     void create(EffectInstance* fx, const KnobPagePtr& page); // mesh attributes group on 'page'
     void createDisplay(EffectInstance* fx);                   // the Display page
@@ -486,7 +488,8 @@ private:
     KnobGroupWPtr _splatGroup;
     KnobBoolWPtr _sequence, _upright;
     KnobChoiceWPtr _splatColor, _splatDegree;
-    KnobDoubleWPtr _splatSize, _splatOpacity;
+    KnobDoubleWPtr _splatSize, _splatOpacity, _splatShadow, _splatRelight, _splatShape;
+    KnobBoolWPtr _splatCast;
 
     struct Cache;
     std::shared_ptr<Cache> _cache;
@@ -756,6 +759,83 @@ private:
     std::string _selPath;
     std::vector<int> _selFaces;
     int _selSerial = 0;
+};
+
+// what the nodes that work on a part of Gaussian splats share
+class Solv3DSplatOp
+    : public Solv3DNode
+{
+public:
+    explicit Solv3DSplatOp(NodePtr n) : Solv3DNode(n) {}
+
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 1; }
+    virtual std::string getInputLabel(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return "geo"; }
+    virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return false; }
+
+protected:
+    // the shape with its handle in the viewer
+    void createShape(const KnobPagePtr& page);
+    void createPlace(const KnobPagePtr& page);
+    void showShape(double time, bool sphere, Solv3D::Scene* scene) const;
+    bool fitToSplats(double time, bool sphere);
+    bool placeUntouched() const;
+
+    Solv3DXformKnobs _xf;
+    KnobDoubleWPtr _soft;
+    KnobButtonWPtr _fit;
+};
+
+// SplatCrop: keeps or removes a part of Gaussian splats, and cleans them up
+class Solv3DSplatCrop
+    : public Solv3DSplatOp
+{
+public:
+    explicit Solv3DSplatCrop(NodePtr n) : Solv3DSplatOp(n) {}
+
+    static EffectInstance* BuildEffect(NodePtr n) { return new Solv3DSplatCrop(n); }
+
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_SPLATCROP; }
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "SplatCrop"; }
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double time, Solv3D::Scene* scene) OVERRIDE FINAL;
+
+    // from the 3D view (main thread): a rectangle was drawn. kind: Solv3D::SplatCut::Kind, clip: this node's world -> view
+    void addCut(int kind, const Solv3D::Mat4& clip, double x0, double y0, double x1, double y1);
+
+private:
+    virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
+    void changeCuts(const std::string& text, const std::string& what);
+
+    KnobChoiceWPtr _region, _shape;
+    KnobIntWPtr _loose;
+    KnobDoubleWPtr _largest, _faintest;
+    KnobStringWPtr _cuts;
+    KnobButtonWPtr _undoCut, _clearCuts;
+};
+
+// SplatGrade: colours, strength and size of Gaussian splats, everywhere or in a region
+class Solv3DSplatGrade
+    : public Solv3DSplatOp
+{
+public:
+    explicit Solv3DSplatGrade(NodePtr n) : Solv3DSplatOp(n) {}
+
+    static EffectInstance* BuildEffect(NodePtr n) { return new Solv3DSplatGrade(n); }
+
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_SPLATGRADE; }
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "SplatGrade"; }
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double time, Solv3D::Scene* scene) OVERRIDE FINAL;
+
+private:
+    virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
+
+    KnobChoiceWPtr _region;
+    KnobBoolWPtr _invert;
+    KnobDoubleWPtr _saturation, _contrast, _opacity, _size, _shine;
+    KnobColorWPtr _gain, _offset, _gamma;
 };
 
 class Solv3DScanline

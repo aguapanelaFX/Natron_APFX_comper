@@ -10,6 +10,7 @@
 #ifndef SOLVFX_SOLVSPLATRENDER_H
 #define SOLVFX_SOLVSPLATRENDER_H
 
+#include <functional>
 #include <vector>
 
 #include "Engine/Solv3D/Deep/SolvDeepOps.h"
@@ -32,8 +33,11 @@ struct SplatItem
     int degree = 3;
     double size = 1., opacity = 1.;
     Vec3 tint = Vec3(1, 1, 1);
+    // light: factors for the linear colour of splat i at a world position (empty = as it is)
+    std::function<void(size_t i, const double* at, float* rgb)> light;
     int id = 0;                     // for the deep samples
     const Mesh* mesh = nullptr;     // of the scene (not used here)
+    bool receiveShadow = true, castShadow = true; // (not used here)
 };
 
 struct SplatSettings
@@ -46,6 +50,7 @@ struct SplatSettings
     double motionFrom = 0., motionTo = 0.;
     // depth of field: radius of the blur in pixels = focusScale * |1 / focus - 1 / z|
     double focusScale = 0., focus = 1.;
+    double full = 0.998;            // a pixel this closed takes no more splats
     int threads = 0;
 };
 
@@ -65,6 +70,9 @@ struct SplatImage
 // nodes: kSplatNodes rising depths per pixel or null. wantMotion / wantDeep: fills those parts
 void renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const std::vector<float>* nodes,
                   bool wantMotion, bool wantDeep, SplatImage* out);
+
+// values of the terms of the direction part (3, 8 or 15 for degree 1, 2, 3)
+void splatDirectionTerms(int degree, const double* d, double* w);
 
 // adds the direction part to rgb. d: unit vector from the camera to the splat, in the space of the splats
 void splatDirectionColor(const Splats& s, size_t i, int degree, const double* d, float* rgb);

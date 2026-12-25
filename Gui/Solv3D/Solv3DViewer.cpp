@@ -494,7 +494,7 @@ Solv3DGLWidget::drawScene(const Scene& s, const Mat4& V, bool templ)
         if ( primHidden(s, kv.first) ) {
             continue;
         }
-        const int mode = (_displayOverride >= 0 && p.display != 0) ? _displayOverride : p.display;
+        const int mode = (_displayOverride >= 0 && p.display != 0 && !p.region) ? _displayOverride : p.display;
         if (mode == 0) {
             continue;
         }
@@ -1972,7 +1972,7 @@ Solv3DGLWidget::mousePressEvent(QMouseEvent* e)
         if (h != ePartNone) {
             beginManip(h, e->pos());
             _moved = true; // no pick on release
-        } else if (_component != eCompObject) {
+        } else if ( (_component != eCompObject) || _cutMode ) {
             _rubber = true;
             _rubberFrom = e->pos();
         }
@@ -2065,6 +2065,20 @@ Solv3DGLWidget::mouseReleaseEvent(QMouseEvent* e)
     if ( _rubber && (e->button() == Qt::LeftButton) ) {
         _rubber = false;
         const bool ctrl = e->modifiers() & Qt::ControlModifier;
+        if (_cutMode) {
+            _dragMode = 0;
+            const QRect r = QRect( _rubberFrom, e->pos() ).normalized();
+            if ( onCut && (r.width() > 3) && (r.height() > 3) ) {
+                Mat4 P, V;
+                viewMatrices(&P, &V);
+                const double w = width(), h = height();
+                onCut( ctrl ? 2 : (e->modifiers() & Qt::ShiftModifier ? 1 : 0), P * V, 2. * r.left() / w - 1., 1. - 2. * (r.top() + r.height() ) / h,
+                       2. * (r.left() + r.width() ) / w - 1., 1. - 2. * r.top() / h );
+            }
+            update();
+
+            return;
+        }
         pickComponents( QRect( _rubberFrom, e->pos() ).normalized(), !_moved, e->modifiers() & Qt::ShiftModifier, ctrl );
         _dragMode = 0;
 
@@ -2944,6 +2958,13 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
             QObject::connect( _compBtn[i], SIGNAL(clicked()), this, SLOT(onComponentButton()) );
             h->addWidget(_compBtn[i]);
         }
+        _cutBtn = new QToolButton(bar);
+        _cutBtn->setText( tr("cut") );
+        _cutBtn->setToolTip( tr("Cut the splats of the selected SplatCrop node: drag a rectangle to remove what is inside, as deep as the scene goes. "
+                                "Shift keeps only what is inside, Ctrl brings it back.") );
+        _cutBtn->setCheckable(true);
+        _cutBtn->hide();
+        h->addWidget(_cutBtn);
     }
     h->addStretch(1);
     _display = new QComboBox(bar);
@@ -2972,6 +2993,16 @@ Solv3DView::Solv3DView(ViewerTab* viewer, Gui* gui)
     QObject::connect( _lock, SIGNAL(toggled(bool)), this, SLOT(onLockToggled(bool)) );
     QObject::connect( frame, SIGNAL(clicked()), this, SLOT(onFrameClicked()) );
     _gl->onPick = [this](const std::string& n, bool add) { pickNode(n, add); };
+    QObject::connect( _cutBtn, &QToolButton::toggled, this, [this](bool on) {
+        _gl->setCutMode(on);
+        _gl->setFocus();
+    } );
+    _gl->onCut = [this](int kind, const Mat4& clip, double x0, double y0, double x1, double y1) {
+        EffectInstancePtr e = editGeoOf(_cropNode);
+        if ( Solv3DSplatCrop* c = dynamic_cast<Solv3DSplatCrop*>( e.get() ) ) {
+            c->addCut(kind, clip * _cropView, x0, y0, x1, y1);
+        }
+    };
     _gl->onPresetChanged = [this](int p) {
         if (onPresetChanged) {
             onPresetChanged(p);
@@ -3346,6 +3377,18 @@ Solv3DView::refresh()
         if ( !sceneHasNode(main, name) ) {
             Scene s;
             n->buildScene(t, &s);
+            // a node that works on a part: only its shape, what it works on is there already (or not looked at)
+            bool region = false;
+            for (const auto& kv : s.prims()) {
+                region = region || kv.second.region;
+            }
+            if (region && !main.empty()) {
+                for (std::map<std::string, Prim>::iterator p = s.prims().begin(); p != s.prims().end(); ) {
+                    if ( !p->second.region && (p->first != "/") ) { p = s.prims().erase(p); } else { ++p; }
+                }
+            } else if ( !main.empty() && dynamic_cast<Solv3DSplatOp*>(n) ) {
+                continue;
+            }
             // its own prims get the highlight
             for (auto& kv : s.prims()) {
                 if ( kv.second.node.empty() ) {
@@ -3357,6 +3400,10 @@ Solv3DView::refresh()
     }
     for (const auto& kv : templ.prims()) {
         sel.insert(kv.second.node);
+    }
+    // shapes of regions: only with their node selected
+    for (std::map<std::string, Prim>::iterator p = main.prims().begin(); p != main.prims().end(); ) {
+        if ( p->second.region && !sel.count(p->second.node) ) { p = main.prims().erase(p); } else { ++p; }
     }
     _gl->setScenes(main, templ, sel);
 
@@ -3381,6 +3428,37 @@ Solv3DView::refresh()
             }
             setComponent(Solv3DGLWidget::eCompObject);
         }
+        // cutting splats: the last selected SplatCrop node
+        Solv3DSplatCrop* crop = 0;
+        _cropNode.clear();
+        for (NodesGuiList::const_reverse_iterator it = selection.rbegin(); it != selection.rend() && !crop && !eg; ++it) {
+            NodePtr node = (*it) ? (*it)->getNode() : NodePtr();
+            crop = node ? dynamic_cast<Solv3DSplatCrop*>( node->getEffectInstance().get() ) : 0;
+            _cropNode = crop ? node->getFullyQualifiedName() : std::string();
+        }
+        if (!crop) {
+            _cutBtn->setChecked(false);
+        } else {
+            // nodes after it can have moved the splats: from where the view shows them back to where the node has them
+            _cropView = Mat4();
+            Scene own;
+            crop->buildScene(t, &own);
+            bool found = false;
+            for (const auto& kv : own.prims()) {
+                if ( found || !kv.second.mesh || !kv.second.mesh->splats ) {
+                    continue;
+                }
+                for (const auto& mk : main.prims()) {
+                    if ( mk.second.mesh && mk.second.mesh->splats && (mk.first.size() >= kv.first.size()) &&
+                         (mk.first.compare(mk.first.size() - kv.first.size(), kv.first.size(), kv.first) == 0) ) {
+                        _cropView = main.worldMatrix(mk.first) * own.worldMatrix(kv.first).inverse();
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        }
+        _cutBtn->setVisible(crop != 0);
         std::vector<Solv3DGLWidget::EditMesh> meshes;
         if ( eg && (_component != Solv3DGLWidget::eCompObject) ) {
             Scene own;

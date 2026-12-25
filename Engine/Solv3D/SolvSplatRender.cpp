@@ -74,6 +74,11 @@ float srgbToLinear(float v)
     return v < 0.f ? -l : l;
 }
 
+float linearToSrgb(float v)
+{
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+}
+
 // colours of the files -> linear
 void
 toLinear(int space, float* c)
@@ -265,6 +270,13 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                     }
                 }
                 for (int k = 0; k < 3; ++k) { c[k] = std::max(0.f, c[k]) * tint[k]; }
+                if (it.light) {
+                    const Vec3 w = M.point( Vec3(v[0], v[1], v[2]) );
+                    const double at[3] = { w.x, w.y, w.z };
+                    float f[3] = { 1.f, 1.f, 1.f };
+                    it.light(i, at, f);
+                    for (int k = 0; k < 3; ++k) { c[k] = it.space == 2 ? c[k] * f[k] : linearToSrgb(srgbToLinear(c[k]) * f[k]); }
+                }
                 if (linearFirst) {
                     toLinear(it.space, c);
                 }
@@ -317,16 +329,10 @@ struct Pixel
 };
 } // namespace
 
-// direction part of the colour. d: unit vector from the camera to the splat, in the space of the splats
 void
-splatDirectionColor(const Splats& s, size_t i, int degree, const double* d, float* rgb)
+splatDirectionTerms(int n, const double* d, double* w)
 {
-    const int n = std::min(degree, s.degree), T = s.terms(), t = Splats::termsOf(n);
-    if (t <= 0) {
-        return;
-    }
     const float x = (float)d[0], y = (float)d[1], z = (float)d[2];
-    float w[15];
     w[0] = -0.48860251f * y; w[1] = 0.48860251f * z; w[2] = -0.48860251f * x;
     if (n > 1) {
         const float xx = x * x, yy = y * y, zz = z * z;
@@ -338,10 +344,22 @@ splatDirectionColor(const Splats& s, size_t i, int degree, const double* d, floa
             w[13] = 1.44530572f * z * (xx - yy); w[14] = -0.59004359f * x * (xx - 3.f * yy);
         }
     }
+}
+
+// direction part of the colour. d: unit vector from the camera to the splat, in the space of the splats
+void
+splatDirectionColor(const Splats& s, size_t i, int degree, const double* d, float* rgb)
+{
+    const int n = std::min(degree, s.degree), T = s.terms(), t = Splats::termsOf(n);
+    if (t <= 0) {
+        return;
+    }
+    double w[15];
+    splatDirectionTerms(n, d, w);
     const std::int16_t* h = &s.sh[i * T * 3];
     float o[3] = { 0.f, 0.f, 0.f };
     for (int k = 0; k < t; ++k) {
-        for (int c = 0; c < 3; ++c) { o[c] += w[k] * (float)h[k * 3 + c]; }
+        for (int c = 0; c < 3; ++c) { o[c] += (float)w[k] * (float)h[k * 3 + c]; }
     }
     for (int c = 0; c < 3; ++c) { rgb[c] += o[c] * s.shScale; }
 }
@@ -370,6 +388,7 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
 {
     const int W = s.width, H = s.height, threads = threadCount(s.threads);
     const size_t N = (size_t)std::max(0, W) * std::max(0, H);
+    const float full = (float)s.full;
     out->rgba.assign(N * 4, 0.f);
     out->depth.assign(N, 0.f);
     out->motion.assign(wantMotion ? N * 2 : 0, 0.f);
@@ -481,7 +500,7 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                         q.a = k;
                         deep[(y - y0) * kTile + x - x0].push_back(q);
                     }
-                    if ( (was < 0.998f) && (p.c[3] >= 0.998f) ) {
+                    if ( (was < full) && (p.c[3] >= full) ) {
                         --open;
                     }
                 };
@@ -504,7 +523,7 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                             }
                             const int x = xa + i;
                             Pixel& p = px[(y - y0) * kTile + x - x0];
-                            if (p.c[3] >= 0.998f) {
+                            if (p.c[3] >= full) {
                                 continue;
                             }
                             // exp(-e / 2)
@@ -539,20 +558,20 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                 for (int y = y0; y < y1; ++y) {
                     for (int x = x0; x < x1; ++x) {
                         Pixel& p = px[(y - y0) * kTile + x - x0];
-                        for (int i = 0; (i < p.waiting) && (p.c[3] < 0.998f); ++i) { put(p, p.wait[i], x, y); }
+                        for (int i = 0; (i < p.waiting) && (p.c[3] < full); ++i) { put(p, p.wait[i], x, y); }
                         const size_t k = (size_t)y * W + x;
                         if (nodes) {
                             // nearly closed is closed
                             for (int i = 0; i < kSplatNodes; ++i) {
                                 float* f = &out->front[(k * kSplatNodes + i) * 4];
                                 toLinearMul(space, f);
-                                if (f[3] >= 0.998f) { const float g = 1.f / f[3]; for (int c = 0; c < 4; ++c) { f[c] *= g; } }
+                                if (f[3] >= full) { const float g = 1.f / f[3]; for (int c = 0; c < 4; ++c) { f[c] *= g; } }
                             }
                         }
                         float* o = &out->rgba[k * 4];
                         std::memcpy(o, p.c, 16);
                         toLinearMul(space, o);
-                        if (o[3] >= 0.998f) { const float g = 1.f / o[3]; for (int c = 0; c < 4; ++c) { o[c] *= g; } }
+                        if (o[3] >= full) { const float g = 1.f / o[3]; for (int c = 0; c < 4; ++c) { o[c] *= g; } }
                         out->depth[k] = p.depth;
                         if ( wantMotion && (p.mw > 0.f) ) {
                             out->motion[k * 2] = p.m[0] / p.mw;

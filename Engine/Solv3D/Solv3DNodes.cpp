@@ -14,6 +14,8 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <functional>
+#include <list>
 #include <sstream>
 #include <cstring>
 #include <cstdlib>
@@ -46,6 +48,7 @@
 #include "Engine/RenderScale.h"
 #include "Engine/Solv3D/SolvAlembic.h"
 #include "Engine/Solv3D/SolvEditGeo.h"
+#include "Engine/Solv3D/SolvSplatOps.h"
 #include "Engine/Solv3D/SolvGpuRaster.h"
 #include "Engine/Solv3D/SolvScanline.h"
 #include "Engine/Solv3D/SolvSplats.h"
@@ -358,7 +361,11 @@ Solv3DGeoKnobs::create(EffectInstance* fx, const KnobPagePtr& page)
 {
     KnobGroupPtr g = makeGroup(fx, page, "mesh_attributes", "Mesh Attributes", false);
     castShadow = makeBool(fx, g, "cast_shadow", "cast shadow", true, "Blocks the light of lights with shadows on.", false);
-    receiveShadow = makeBool(fx, g, "receive_shadow", "receive shadow", true, "Shadows fall on it.");
+    receiveShadow = makeBool(fx, g, "receive_shadow", "receive shadow", true, "Shadows fall on it.", false);
+    shadowCatcher = makeBool(fx, g, "shadow_catcher", "shadow catcher", false,
+                             "Only the shadows that fall on it are rendered: black, with the darkness in alpha. Put a card where the ground "
+                             "of the plate or of the splats is and merge the render over. Needs a light with shadows on. "
+                             "The opacity sets how dark it gets.");
     render = makeChoice(fx, g, "render_mode", "render", std::vector<std::string>(kDisplayModes, kDisplayModes + 6), 4,
                         "How ScanlineRender draws it: off, wireframe (edges in the colour), solid (colour, no texture / projections), "
                         "solid+lines, textured (everything), textured+lines (dark edges over the surface).");
@@ -382,6 +389,7 @@ Solv3DGeoKnobs::apply(Scene* scene, double t, const std::string& node, const std
     const bool sel = selectable.lock() ? selectable.lock()->getValueAtTime(t) : true;
     const bool ed = editable.lock() ? editable.lock()->getValueAtTime(t) : true;
     const bool cs = castShadow.lock() ? castShadow.lock()->getValueAtTime(t) : true;
+    const bool ct = shadowCatcher.lock() ? shadowCatcher.lock()->getValueAtTime(t) : false;
     const bool rs = receiveShadow.lock() ? receiveShadow.lock()->getValueAtTime(t) : true;
     for (auto& kv : scene->prims()) {
         const std::string& path = kv.first;
@@ -394,6 +402,7 @@ Solv3DGeoKnobs::apply(Scene* scene, double t, const std::string& node, const std
         kv.second.editable = ed;
         kv.second.castShadow = cs;
         kv.second.receiveShadow = rs;
+        kv.second.shadowCatcher = ct;
         kv.second.node = node;
     }
 }
@@ -413,7 +422,8 @@ solv3DGrouping(const std::string& id,
     const char* sub = 0;
     if ( (id == PLUGINID_SOLV3D_CARD) || (id == PLUGINID_SOLV3D_CUBE) || (id == PLUGINID_SOLV3D_SPHERE) ||
          (id == PLUGINID_SOLV3D_CYLINDER) || (id == PLUGINID_SOLV3D_READGEO) || (id == PLUGINID_SOLV3D_WRITEGEO) ||
-         (id == PLUGINID_SOLV3D_NORMALS) || (id == PLUGINID_SOLV3D_EDITGEO) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
+         (id == PLUGINID_SOLV3D_NORMALS) || (id == PLUGINID_SOLV3D_EDITGEO) ||
+         (id == PLUGINID_SOLV3D_SPLATCROP) || (id == PLUGINID_SOLV3D_SPLATGRADE) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
         sub = "Geometry";
     } else if ( (id == PLUGINID_SOLV3D_TRANSFORMGEO) || (id == PLUGINID_SOLV3D_AXIS) ) {
         sub = "Transform";
@@ -714,6 +724,10 @@ Solv3DNode::inputScene(EffectInstance* fx, int inputNb, double time, Scene* scen
         return false;
     }
     n->buildScene(time, scene);
+    // the shape of a region is only for the viewer, on the node itself
+    for (std::map<std::string, Prim>::iterator it = scene->prims().begin(); it != scene->prims().end(); ) {
+        if (it->second.region) { it = scene->prims().erase(it); } else { ++it; }
+    }
 
     return true;
 }
@@ -2838,6 +2852,16 @@ Solv3DReadGeo::initializeKnobs()
     }
     _splatSize = makeDouble(this, sp, "splat_size", "splat size", 1, 1., 0., 2., "Size of every splat. Small: shows how the set is made.");
     _splatOpacity = makeDouble(this, sp, "splat_opacity", "opacity", 1, 1., 0., 1., "Strength of all the splats.");
+    _splatShadow = makeDouble(this, sp, "splat_shadow", "shadows on them", 1, 0.5, 0., 1.,
+                              "How dark the shadows of the other geometry get on the splats (a light with shadows on; receive shadow below "
+                              "turns it off). They keep the light they were captured with everywhere else.");
+    _splatCast = makeBool(this, sp, "splat_cast", "throw shadows", false,
+                          "The splats throw shadows on the other geometry. Crop away a sky or walls around the scene first: they block every light.");
+    _splatRelight = makeDouble(this, sp, "relight", "relight", 1, 0., 0., 1.,
+                               "0 = the light they were captured with. 1 = their colours lit by the lights of the scene (add an AmbientLight or "
+                               "HDRILight). The captured light and shadows stay in the colours, so it works best with soft ones.");
+    _splatShape = makeDouble(this, sp, "relight_shape", "surface shape", 1, 0.5, 0., 1.,
+                             "Relight: how much the direction of the surface counts. 0 = flat light. Lower it when the light looks grainy.");
     makeDivider(this, page, "geo_divider");
     KnobBoolPtr lit = AppManager::createKnob<KnobBool>( this, std::string("lit") );
     lit->setName("lit");
@@ -3184,6 +3208,10 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
                 m->splatDegree = _splatDegree.lock()->getValueAtTime(t);
                 m->splatSize = std::max( 0., _splatSize.lock()->getValueAtTime(t) );
                 m->material.opacity = std::max( 0., std::min( 1., _splatOpacity.lock()->getValueAtTime(t) ) );
+                m->splatShadow = _splatShadow.lock()->getValueAtTime(t);
+                m->splatRelight = _splatRelight.lock()->getValueAtTime(t);
+                m->splatShape = _splatShape.lock()->getValueAtTime(t);
+                m->splatCast = _splatCast.lock()->getValueAtTime(t);
             } else if (img) {
                 m->texture = texRef(img);
             } else if ( !m->textureFile.empty() ) {
@@ -3214,7 +3242,8 @@ Solv3DWriteGeo::getPluginDescription() const
 {
     return "Writes the 3D input to a file: .usd / .usdc (binary USD), .usda (text USD), .usdz (packed USD) or .abc (Alembic, "
            "current frame). USD files can hold the animation of a frame range (meshes, cameras, lights, transforms, "
-           "UsdPreviewSurface values), 1 unit = 1 cm, Y up. Press 'write'.";
+           "UsdPreviewSurface values), 1 unit = 1 cm, Y up. Gaussian splats: .ply, .splat or .spz, all the sets of the scene "
+           "moved, scaled and put together in one file (numbered files for a frame range). Press 'write'.";
 }
 
 void
@@ -3223,13 +3252,13 @@ Solv3DWriteGeo::initializeKnobs()
     KnobPagePtr page = makePage(this, "WriteGeo");
     KnobOutputFilePtr f = AppManager::createKnob<KnobOutputFile>( this, std::string("file") );
     f->setName("file");
-    f->setHintToolTip( std::string(".usd, .usdc, .usda, .usdz or .abc") );
+    f->setHintToolTip( std::string(".usd, .usdc, .usda, .usdz, .abc, or splats: .ply (everything), .splat (no shine), .spz (small)") );
     f->setAnimationEnabled(false);
     page->addKnob(f);
     _file = f;
     const char* rg[3] = { "current frame", "project range", "custom" };
     _range = makeChoice(this, page, "frame_range", "frame range", std::vector<std::string>(rg, rg + 3), 0,
-                        "USD: the frames written as animation. Alembic always writes the current frame.");
+                        "USD: the frames written as animation. Splats: one numbered file per frame. Alembic always writes the current frame.");
     KnobIntPtr fi = AppManager::createKnob<KnobInt>( this, std::string("first") );
     fi->setName("first_frame");
     fi->setDefaultValue(1);
@@ -3263,7 +3292,7 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
     }
     std::string file = _file.lock()->getValue();
     if ( file.empty() ) {
-        setPersistentMessage(eMessageTypeError, "Set the output file first (.usd, .usdc, .usda, .usdz or .abc).");
+        setPersistentMessage(eMessageTypeError, "Set the output file first (.usd, .usdc, .usda, .usdz, .abc, .ply, .splat or .spz).");
 
         return true;
     }
@@ -3286,7 +3315,52 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
             }
         }
     };
-    if ( ends(".abc") ) {
+    double first = time, last = time;
+    const int rg = _range.lock()->getValue();
+    if (rg == 1) {
+        getApp()->getProject()->getFrameRange(&first, &last);
+    } else if (rg == 2) {
+        first = _first.lock()->getValue();
+        last = std::max(first, (double)_last.lock()->getValue() );
+    }
+    if ( isSplatName(lower) ) {
+        std::string pat = sequencePattern(file);
+        if ( pat.empty() && (last > first) ) {
+            const size_t dot = file.find_last_of('.');
+            pat = file.substr(0, dot) + "_%04d" + file.substr(dot);
+        }
+        ok = true;
+        for (double f = first; ok && f <= last + 1e-9; f += 1.) {
+            Scene s;
+            buildScene(f, &s);
+            std::vector<SplatPart> parts;
+            for (const auto& kv : s.prims()) {
+                if (!kv.second.mesh || !kv.second.mesh->splats) {
+                    continue;
+                }
+                bool seen = true;
+                for (std::string q = kv.first; !q.empty() && (q != "/"); q = parentPath(q)) {
+                    const Prim* p = s.find(q);
+                    seen = seen && ( !p || p->visible );
+                }
+                if (seen) {
+                    SplatPart p;
+                    p.splats = kv.second.mesh->splats;
+                    p.world = s.worldMatrix(kv.first);
+                    p.size = kv.second.mesh->splatSize;
+                    p.opacity = kv.second.mesh->material.opacity;
+                    p.degree = kv.second.mesh->splatDegree;
+                    parts.push_back(p);
+                }
+            }
+            if ( parts.empty() ) {
+                ok = false;
+                err = "There are no splats in the scene. Use .usd or .abc for other geometry.";
+            } else {
+                ok = writeSplats( last > first ? sequenceFile(pat, (int)f) : file, *joinSplats(parts), &err );
+            }
+        }
+    } else if ( ends(".abc") ) {
         Scene s;
         buildScene(time, &s);
         noSplats(&s);
@@ -3303,14 +3377,6 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
             err = "cannot write " + file;
         }
     } else {
-        double first = time, last = time;
-        const int rg = _range.lock()->getValue();
-        if (rg == 1) {
-            getApp()->getProject()->getFrameRange(&first, &last);
-        } else if (rg == 2) {
-            first = _first.lock()->getValue();
-            last = std::max(first, (double)_last.lock()->getValue() );
-        }
         std::vector<Scene> scenes;
         for (double f = first; f <= last + 1e-9; f += 1.) {
             scenes.push_back( Scene() );
@@ -3328,7 +3394,7 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
     if (ok) {
         clearPersistentMessage(false);
         if (splats) {
-            setPersistentMessage(eMessageTypeWarning, "WriteGeo: splats are not written, only the rest of the scene");
+            setPersistentMessage(eMessageTypeWarning, "WriteGeo: splats are not written in this kind of file, only the rest of the scene (use .ply, .splat or .spz for them)");
         }
     } else {
         setPersistentMessage(eMessageTypeError, err);
@@ -4838,6 +4904,455 @@ Solv3DEditGeo::buildScene(double t,
             computeMeshNormals(*kv.second, 0, cusp, 0, &kv.second->normals);
         }
         scene->find(kv.first)->mesh = kv.second;
+    }
+}
+
+// ============================================================================ SplatCrop / SplatGrade
+namespace {
+// results of the last changes, so that a set is not worked out again for every frame and view
+struct SplatResults
+{
+    struct Entry { SplatsPtr from, to; std::string how; };
+    std::mutex m, working;
+    std::list<Entry> list;
+
+    SplatsPtr find(const SplatsPtr& from, const std::string& how)
+    {
+        std::lock_guard<std::mutex> l(m);
+        for (std::list<Entry>::iterator it = list.begin(); it != list.end(); ++it) {
+            if ( (it->from == from) && (it->how == how) ) {
+                list.splice(list.begin(), list, it);
+
+                return list.front().to;
+            }
+        }
+
+        return SplatsPtr();
+    }
+
+    SplatsPtr get(const SplatsPtr& from, const std::string& how, const std::function<SplatsPtr()>& work)
+    {
+        if ( SplatsPtr s = find(from, how) ) {
+            return s;
+        }
+        std::lock_guard<std::mutex> w(working);
+        if ( SplatsPtr s = find(from, how) ) {
+            return s;
+        }
+        const SplatsPtr s = work();
+        std::lock_guard<std::mutex> l(m);
+        Entry e = { from, s, how };
+        list.push_front(e);
+        size_t total = 0, n = 0;
+        for (std::list<Entry>::iterator it = list.begin(); it != list.end(); ++it, ++n) {
+            total += it->to->bytes();
+            if ( n && ( (n >= 24) || (total > (size_t)2 << 30) ) ) {
+                list.erase( it, list.end() );
+                break;
+            }
+        }
+
+        return s;
+    }
+};
+
+SplatResults&
+splatResults()
+{
+    static SplatResults r;
+
+    return r;
+}
+
+struct HowText
+{
+    std::ostringstream o;
+    HowText(const char* what) { o.precision(12); o << what; }
+    HowText& operator<<(double v) { o << ' ' << v; return *this; }
+    HowText& operator<<(const Vec3& v) { return *this << v.x << v.y << v.z; }
+    HowText& operator<<(const Mat4& m)
+    {
+        for (int i = 0; i < 16; ++i) { *this << m.m[i / 4][i % 4]; }
+
+        return *this;
+    }
+    HowText& operator<<(const SplatRegion& r) { return *this << (double)r.shape << r.place << r.soft << (r.invert ? 1. : 0.); }
+};
+
+// new splats on a prim: the mesh around them is copied, the incoming one is shared
+void
+putSplats(Prim* p, const SplatsPtr& s)
+{
+    std::shared_ptr<Mesh> box = makeSplatMesh(s), m = std::make_shared<Mesh>(*p->mesh);
+    m->splats = s;
+    m->points = box->points;
+    p->mesh = m;
+}
+
+// work of the EditGeo undo step on any text parameter
+void
+setTextWithUndo(EffectInstance* fx, const KnobStringPtr& k, const std::string& text, const std::string& what)
+{
+    const std::string before = k->getValue();
+    if (before == text) {
+        return;
+    }
+    k->setValue(text);
+    NodeGuiIPtr gui = fx->getNode()->getNodeGui();
+    if (gui) {
+        gui->pushUndoCommand( UndoCommandPtr( new EditGeoUndo(k, before, text, what) ) );
+    }
+}
+} // anon
+
+void
+Solv3DSplatOp::createShape(const KnobPagePtr& page)
+{
+    _soft = makeDouble(this, page, "soft_edge", "soft edge", 1, 0., 0., 1.,
+                       "Inside of the shape: 0 = hard border, 1 = fades all the way to the middle.");
+}
+
+void
+Solv3DSplatOp::createPlace(const KnobPagePtr& page)
+{
+    KnobButtonPtr b = AppManager::createKnob<KnobButton>( this, std::string("fit to the splats") );
+    b->setName("fit");
+    b->setHintToolTip( std::string("Puts the shape around the incoming splats (without the few that are far out).") );
+    page->addKnob(b);
+    _fit = b;
+    _xf.create(this, page);
+}
+
+void
+Solv3DSplatOp::showShape(double t, bool sphere, Scene* scene) const
+{
+    Prim& p = scene->define(primPath(), PrimType::Mesh);
+    p.mesh = sphere ? makeSphere(0.5, 8, 16) : makeCube(1.);
+    p.local = _xf.matrix(t);
+    p.display = 1;
+    p.render = 0;
+    p.selectable = false;
+    p.castShadow = p.receiveShadow = false;
+    p.region = true;
+    p.node = nodeName();
+    p.attributes["purpose"] = "guide";
+}
+
+bool
+Solv3DSplatOp::placeUntouched() const
+{
+    const KnobDoublePtr v[3] = { _xf.translate.lock(), _xf.rotate.lock(), _xf.scale.lock() };
+    for (int i = 0; i < 3; ++i) {
+        for (int d = 0; v[i] && d < 3; ++d) {
+            if ( (v[i]->getValue(d) != (i == 2 ? 1. : 0.) ) || v[i]->isAnimated(d, ViewIdx(0)) ) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool
+Solv3DSplatOp::fitToSplats(double t, bool sphere)
+{
+    Scene in;
+    inputScene(this, 0, t, &in);
+    Vec3 lo(1e30, 1e30, 1e30), hi(-1e30, -1e30, -1e30);
+    bool any = false;
+    for (const auto& kv : in.prims()) {
+        if (kv.second.mesh && kv.second.mesh->splats) {
+            const Mat4 w = in.worldMatrix(kv.first);
+            for (const Vec3& q : kv.second.mesh->points) {
+                const Vec3 p = w.point(q);
+                lo = Vec3( std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) );
+                hi = Vec3( std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) );
+                any = true;
+            }
+        }
+    }
+    if (!any) {
+        return false;
+    }
+    const Vec3 c = (lo + hi) * 0.5, s = (hi - lo) * (sphere ? 1.7321 : 1.); // the sphere goes through the corners
+    const double pos[3] = { c.x, c.y, c.z }, size[3] = { std::max(1e-4, s.x), std::max(1e-4, s.y), std::max(1e-4, s.z) };
+    const KnobDoubleWPtr all[7] = { _xf.translate, _xf.scale, _xf.rotate, _xf.skew, _xf.pivot, _xf.pivotRotate, _xf.uniform };
+    beginChanges();
+    for (int i = 0; i < 7; ++i) {
+        KnobDoublePtr k = all[i].lock();
+        for (int d = 0; k && d < k->getDimension(); ++d) {
+            k->setValue( i == 0 ? pos[d] : (i == 1 ? size[d] : (i == 6 ? 1. : 0.) ), ViewSpec::all(), d );
+        }
+    }
+    endChanges();
+
+    return true;
+}
+
+std::string
+Solv3DSplatCrop::getPluginDescription() const
+{
+    return "Cuts Gaussian splats and cleans them up. A box or a sphere with a handle in the 3D view keeps or removes a part. "
+           "With this node selected, the 'cut' button of the 3D view removes what is inside a rectangle you drag, from any side "
+           "(Shift keeps only that, Ctrl brings it back). Clean up takes away loose bits, giant and nearly invisible splats. "
+           "The file is never changed. Other geometry passes through.";
+}
+
+void
+Solv3DSplatCrop::initializeKnobs()
+{
+    KnobPagePtr page = makePage(this, "SplatCrop");
+    const char* rg[3] = { "off", "keep inside", "remove inside" };
+    _region = makeChoice(this, page, "region", "region", std::vector<std::string>(rg, rg + 3), 0,
+                         "Keeps or removes what is inside the shape. Turned on for the first time, the shape goes around all the splats.", false);
+    const char* sh[2] = { "box", "sphere" };
+    _shape = makeChoice(this, page, "shape", "shape", std::vector<std::string>(sh, sh + 2), 0, "Shape of the region.");
+    createShape(page);
+    makeDivider(this, page, "cuts_divider");
+    KnobStringPtr info = AppManager::createKnob<KnobString>( this, std::string("cuts_info") );
+    info->setName("cuts_info");
+    info->setAsLabel();
+    info->setDefaultValue("Cuts by hand: 'cut' button in the bar of the 3D view.");
+    info->setIsPersistent(false);
+    info->setEvaluateOnChange(false);
+    page->addKnob(info);
+    const auto button = [&](const char* name, const char* label, const char* hint, bool newLine) {
+        KnobButtonPtr b = AppManager::createKnob<KnobButton>( this, std::string(label) );
+        b->setName(name);
+        b->setHintToolTip( std::string(hint) );
+        b->setAddNewLine(newLine);
+        page->addKnob(b);
+
+        return b;
+    };
+    _undoCut = button("remove_last", "remove last cut", "Takes back the last rectangle.", false);
+    _clearCuts = button("clear_cuts", "clear cuts", "Takes back all the rectangles.", true);
+    KnobStringPtr c = AppManager::createKnob<KnobString>( this, std::string("cuts") );
+    c->setName("cuts");
+    c->setAsMultiLine();
+    c->setAnimationEnabled(false);
+    c->setSecretByDefault(true);
+    c->setHintToolTip( std::string("The rectangles drawn in the 3D view, one per line.") );
+    page->addKnob(c);
+    _cuts = c;
+    KnobGroupPtr g = makeGroup(this, page, "clean_up", "Clean up", true);
+    KnobIntPtr l = AppManager::createKnob<KnobInt>( this, std::string("loose bits") );
+    l->setName("loose_bits");
+    l->setDefaultValue(0);
+    l->setMinimum(0);
+    l->setDisplayMinimum(0);
+    l->setDisplayMaximum(2000);
+    l->setHintToolTip( std::string("Groups of fewer splats than this that touch nothing else go away (floating bits). 0 = off, try 200.") );
+    g->addKnob(l);
+    _loose = l;
+    _largest = makeDouble(this, g, "largest", "largest size", 1, 0., 0., 10., "Splats larger than this go away (units of the scene). 0 = off.");
+    _faintest = makeDouble(this, g, "faintest", "faintest", 1, 0., 0., 1., "Splats with less opacity than this go away. 0 = off.");
+    makeDivider(this, page, "xform_divider");
+    createPlace(page);
+}
+
+bool
+Solv3DSplatCrop::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool mainThread)
+{
+    const KnobChoicePtr region = _region.lock();
+    if ( ( k == _fit.lock().get() ) ||
+         ( (k == region.get() ) && (reason == eValueChangedReasonUserEdited) && (region->getValue() != 0) && placeUntouched() ) ) {
+        fitToSplats(time, _shape.lock()->getValue() == 1);
+
+        return true;
+    }
+    if ( ( k == _undoCut.lock().get() ) || ( k == _clearCuts.lock().get() ) ) {
+        std::vector<SplatCut> l = cutsFromText( _cuts.lock()->getValue() );
+        if ( !l.empty() ) {
+            const bool all = k == _clearCuts.lock().get();
+            if (all) {
+                l.clear();
+            } else {
+                l.pop_back();
+            }
+            changeCuts(cutsToText(l), all ? "clear cuts" : "remove last cut");
+        }
+
+        return true;
+    }
+
+    return Solv3DNode::knobChanged(k, reason, view, time, mainThread);
+}
+
+void
+Solv3DSplatCrop::changeCuts(const std::string& text, const std::string& what)
+{
+    setTextWithUndo(this, _cuts.lock(), text, what);
+}
+
+void
+Solv3DSplatCrop::addCut(int kind, const Mat4& clip, double x0, double y0, double x1, double y1)
+{
+    std::vector<SplatCut> l = cutsFromText( _cuts.lock()->getValue() );
+    SplatCut c;
+    c.kind = kind;
+    c.clip = clip;
+    c.x0 = std::min(x0, x1);
+    c.x1 = std::max(x0, x1);
+    c.y0 = std::min(y0, y1);
+    c.y1 = std::max(y0, y1);
+    l.push_back(c);
+    changeCuts(cutsToText(l), kind == SplatCut::eKeep ? "keep splats" : (kind == SplatCut::eRestore ? "bring splats back" : "cut splats") );
+}
+
+void
+Solv3DSplatCrop::buildScene(double t, Scene* scene)
+{
+    inputScene(this, 0, t, scene);
+    SplatCrop clean, crop;
+    clean.looseBelow = std::max( 0, _loose.lock()->getValueAtTime(t) );
+    clean.largest = std::max( 0., _largest.lock()->getValueAtTime(t) );
+    clean.faintest = std::max( 0., _faintest.lock()->getValueAtTime(t) );
+    crop.region = _region.lock()->getValueAtTime(t);
+    const bool sphere = _shape.lock()->getValueAtTime(t) == 1;
+    crop.where.shape = sphere ? SplatRegion::eSphere : SplatRegion::eBox;
+    crop.where.place = _xf.matrix(t);
+    crop.where.soft = std::max( 0., std::min( 1., _soft.lock()->getValueAtTime(t) ) );
+    const std::string cuts = _cuts.lock()->getValue();
+    crop.cuts = cutsFromText(cuts);
+    for (auto& kv : scene->prims()) {
+        if (!kv.second.mesh || !kv.second.mesh->splats) {
+            continue;
+        }
+        const Mat4 world = scene->worldMatrix(kv.first);
+        const SplatsPtr in = kv.second.mesh->splats;
+        SplatsPtr s = in;
+        // clean up on its own: it takes the longest and does not change while the shape is moved
+        if ( (clean.looseBelow > 0) || (clean.largest > 0.) || (clean.faintest > 0.) ) {
+            HowText how("clean");
+            how << (double)clean.looseBelow << clean.largest << clean.faintest;
+            if (clean.largest > 0.) {
+                how << world;
+            }
+            s = splatResults().get( s, how.o.str(), [&]() { return cropSplats(in, world, clean); } );
+        }
+        if ( crop.region || !crop.cuts.empty() ) {
+            HowText how("crop");
+            how << (double)crop.region << world;
+            if (crop.region) {
+                how << crop.where;
+            }
+            how.o << '\n' << cuts;
+            const SplatsPtr from = s;
+            s = splatResults().get( s, how.o.str(), [&]() { return cropSplats(from, world, crop); } );
+        }
+        if (s != in) {
+            putSplats(&kv.second, s);
+        }
+    }
+    if (crop.region) {
+        showShape(t, sphere, scene);
+    }
+}
+
+std::string
+Solv3DSplatGrade::getPluginDescription() const
+{
+    return "Grades Gaussian splats: saturation, contrast, gain, offset, gamma, opacity, size and shine, on everything or only in a box or "
+           "sphere with a soft edge (handle in the 3D view). The colours are graded in linear light. The file is never changed.";
+}
+
+void
+Solv3DSplatGrade::initializeKnobs()
+{
+    KnobPagePtr page = makePage(this, "SplatGrade");
+    const auto colour = [&](const char* name, const char* label, double def, double lo, double hi, const char* hint) {
+        KnobColorPtr c = AppManager::createKnob<KnobColor>( this, std::string(label), 3 );
+        c->setName(name);
+        c->setHintToolTip( std::string(hint) );
+        for (int d = 0; d < 3; ++d) {
+            c->setDefaultValue(def, d);
+            c->setDisplayMinimum(lo, d);
+            c->setDisplayMaximum(hi, d);
+        }
+        page->addKnob(c);
+
+        return c;
+    };
+    _saturation = makeDouble(this, page, "saturation", "saturation", 1, 1., 0., 4., "0 = grey.");
+    _contrast = makeDouble(this, page, "contrast", "contrast", 1, 1., 0., 4., "Around 18% grey.");
+    _gamma = colour("gamma", "gamma", 1., 0.2, 5., "Higher = brighter middle tones.");
+    _gain = colour("gain", "gain", 1., 0., 4., "Multiplies the colours.");
+    _offset = colour("offset", "offset", 0., -1., 1., "Adds to the colours.");
+    makeDivider(this, page, "splat_divider");
+    _opacity = makeDouble(this, page, "opacity", "opacity", 1, 1., 0., 1., "Strength of the splats.");
+    _size = makeDouble(this, page, "size", "splat size", 1, 1., 0., 2., "Size of every splat.");
+    _shine = makeDouble(this, page, "shine", "shine", 1, 1., 0., 2., "Strength of the colours that change with the direction they are seen from.");
+    makeDivider(this, page, "region_divider");
+    const char* rg[3] = { "everything", "box", "sphere" };
+    _region = makeChoice(this, page, "region", "region", std::vector<std::string>(rg, rg + 3), 0,
+                         "Where the grade works. The shape has a handle in the 3D view; used for the first time, it goes around all the splats.", false);
+    _invert = makeBool(this, page, "outside", "outside", false, "Works outside of the shape instead of inside.");
+    createShape(page);
+    makeDivider(this, page, "xform_divider");
+    createPlace(page);
+}
+
+bool
+Solv3DSplatGrade::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool mainThread)
+{
+    const KnobChoicePtr region = _region.lock();
+    if ( ( k == _fit.lock().get() ) ||
+         ( (k == region.get() ) && (reason == eValueChangedReasonUserEdited) && (region->getValue() != 0) && placeUntouched() ) ) {
+        fitToSplats(time, region->getValue() == 2);
+
+        return true;
+    }
+
+    return Solv3DNode::knobChanged(k, reason, view, time, mainThread);
+}
+
+void
+Solv3DSplatGrade::buildScene(double t, Scene* scene)
+{
+    inputScene(this, 0, t, scene);
+    const auto rgb = [&](const KnobColorWPtr& w) {
+        KnobColorPtr k = w.lock();
+
+        return Vec3( k->getValueAtTime(t, 0), k->getValueAtTime(t, 1), k->getValueAtTime(t, 2) );
+    };
+    SplatGrade g;
+    const int region = _region.lock()->getValueAtTime(t);
+    g.where.shape = region == 2 ? SplatRegion::eSphere : (region == 1 ? SplatRegion::eBox : SplatRegion::eAll);
+    g.where.place = _xf.matrix(t);
+    g.where.soft = std::max( 0., std::min( 1., _soft.lock()->getValueAtTime(t) ) );
+    g.where.invert = region && _invert.lock()->getValueAtTime(t);
+    g.saturation = _saturation.lock()->getValueAtTime(t);
+    g.contrast = _contrast.lock()->getValueAtTime(t);
+    g.gain = rgb(_gain);
+    g.offset = rgb(_offset);
+    g.gamma = rgb(_gamma);
+    g.opacity = std::max( 0., _opacity.lock()->getValueAtTime(t) );
+    g.size = std::max( 0., _size.lock()->getValueAtTime(t) );
+    g.shine = std::max( 0., _shine.lock()->getValueAtTime(t) );
+    HowText values("grade");
+    values << g.saturation << g.contrast << g.gain << g.offset << g.gamma << g.opacity << g.size << g.shine;
+    HowText none("grade");
+    none << 1. << 1. << Vec3(1, 1, 1) << Vec3() << Vec3(1, 1, 1) << 1. << 1. << 1.;
+    if ( values.o.str() != none.o.str() ) {
+        for (auto& kv : scene->prims()) {
+            if (!kv.second.mesh || !kv.second.mesh->splats) {
+                continue;
+            }
+            const Mat4 world = scene->worldMatrix(kv.first);
+            const SplatsPtr in = kv.second.mesh->splats;
+            const bool linear = kv.second.mesh->splatSpace == 2;
+            HowText how("");
+            how.o << values.o.str();
+            how << (linear ? 1. : 0.);
+            if (region) {
+                how << g.where << world;
+            }
+            putSplats( &kv.second, splatResults().get( in, how.o.str(), [&]() { return gradeSplats(in, world, g, linear); } ) );
+        }
+    }
+    if (region) {
+        showShape(t, region == 2, scene);
     }
 }
 

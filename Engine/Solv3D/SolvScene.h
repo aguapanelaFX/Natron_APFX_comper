@@ -132,6 +132,10 @@ struct Mesh
     int splatSpace = 0;            // colours of the file: 0 sRGB -> linear, 1 sRGB -> ACEScg, 2 used as they are
     int splatDegree = 3;           // colour that changes with the direction: highest degree used
     double splatSize = 1.;         // size of the splats
+    double splatRelight = 0.;      // 0 = the light of the pictures they were made from, 1 = the colours times the lights of the scene
+    double splatShape = 0.5;       // relight: how much the direction of the surface counts
+    double splatShadow = 0.5;      // how dark shadows of the scene make the light they were made with
+    bool splatCast = false;        // they throw shadows on the surfaces
     std::shared_ptr<void> texture; // opaque image handle (resolved by the renderer), null = none
     std::string textureFile;       // diffuse texture file from the source file (USD), loaded by the reader node
     Material material;
@@ -202,6 +206,8 @@ struct Prim
     bool editable = true;     // the 3D viewer handles can move it
     bool castShadow = true;   // blocks light (lights with shadows on)
     bool receiveShadow = true;
+    bool region = false;        // shape of a node that works on a part of the scene: only the viewer shows it, for that node
+    bool shadowCatcher = false; // only the shadows on it are seen (black, alpha = shadow)
     std::string node;         // script name of the node that made the prim (viewer selection / highlight)
     double axisSize = 0.;     // > 0: the viewer draws a locator (Axis node) of this size
     std::shared_ptr<Mesh> mesh;

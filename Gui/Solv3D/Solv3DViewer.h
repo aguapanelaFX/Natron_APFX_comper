@@ -103,6 +103,10 @@ public:
     Solv3D::Mat4 pickedFrame() const;
     std::function<void()> onComponentsPicked;
 
+    // cutting splats (SplatCrop): a rectangle over the view. kind 0 remove, 1 keep only, 2 bring back; -1..1, y up
+    void setCutMode(bool on) { _cutMode = on; if (!on && _component == eCompObject) { _rubber = false; } update(); }
+    std::function<void(int kind, const Solv3D::Mat4& clip, double x0, double y0, double x1, double y1)> onCut;
+
     // survey points of a camera tracker on its model: shown with their track number; with a track selected a click on
     // the model places it
     struct SurveyMark { int track; Solv3D::Vec3 pos; bool selected; };
@@ -141,7 +145,7 @@ private:
     // manipulator internals (see the manipulator spec)
     enum Part { ePartNone = -1, ePartX = 0, ePartY, ePartZ, ePartPlaneX, ePartPlaneY, ePartPlaneZ, ePartCenter, ePartFree };
     int tool() const { return _pivotMode ? 4 : _manipMode; } // 4 = pivot
-    bool gizmoVisible() const { return _gizmoOn && ( (_manipMode != 0) || _pivotMode ); }
+    bool gizmoVisible() const { return _gizmoOn && !_cutMode && ( (_manipMode != 0) || _pivotMode ); }
     void gizmoAxes(Solv3D::Vec3 ax[3]) const;                 // unit world axes for the current tool / space
     double gizmoLength() const;                                // L (world units, constant on screen)
     Solv3D::Vec3 eyePos() const;
@@ -234,7 +238,7 @@ private:
     std::string _pickPath;
     std::vector<int> _pickPoints, _pickFaces;
     std::vector<std::pair<int, int> > _pickEdges;
-    bool _rubber = false;
+    bool _rubber = false, _cutMode = false;
     QPoint _rubberFrom;
     Solv3D::Mat4 _gFrame;            // axes of the handle inside the node (picked faces)
 
@@ -315,6 +319,10 @@ private:
     std::vector<int> _editPoints;
     std::string _editPath;
     QToolButton* _compBtn[4];
+    // cutting splats: the SplatCrop node that is selected
+    QToolButton* _cutBtn;
+    std::string _cropNode;
+    Solv3D::Mat4 _cropView;          // world of the view -> world of that node
     Solv3DGLWidget::Xform _manipStart;
     int _manipWhat = 0;
 

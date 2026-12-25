@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.." || exit 1
 CXX=x86_64-w64-mingw32-g++
 INC="-I. -IEngine -IEngine/Solv3D -IEngine/Solv3D/CamTrack -IGlobal -IGlobal/gladRel/include -Ilibs/Eigen3 -idirafter /usr/include"
 bad=0
-for f in Engine/SolvfxHalf.cpp Engine/Solv3D/SolvScene.cpp Engine/Solv3D/SolvScanline.cpp Engine/Solv3D/SolvSplats.cpp Engine/Solv3D/SolvSplatRender.cpp Gui/Solv3D/SolvSplatGL.cpp Engine/Solv3D/SolvGpuRaster.cpp \
+for f in Engine/SolvfxHalf.cpp Engine/Solv3D/SolvScene.cpp Engine/Solv3D/SolvScanline.cpp Engine/Solv3D/SolvSplats.cpp Engine/Solv3D/SolvSplatRender.cpp Engine/Solv3D/SolvSplatOps.cpp Gui/Solv3D/SolvSplatGL.cpp Engine/Solv3D/SolvGpuRaster.cpp \
          Engine/Solv3D/SolvEditGeo.cpp Engine/Solv3D/SolvSurveyGeo.cpp Engine/Solv3D/CamTrack/*.cpp Engine/Solv3D/Deep/*.cpp; do
     out=$($CXX -std=gnu++17 -fsyntax-only -w -D__NATRON_WIN32__ -DNOMINMAX -DGLOG_NO_ABBREVIATED_SEVERITIES -include windows.h $INC "$f" 2>&1 | grep -E "error" | head -3)
     if [ -n "$out" ]; then echo "$f"; echo "$out"; bad=1; else echo "ok $f"; fi
