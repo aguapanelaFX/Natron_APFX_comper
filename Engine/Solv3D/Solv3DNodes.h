@@ -480,6 +480,13 @@ public:
 private:
     void refreshStatus();
     bool fileRange(double* first, double* last);
+    double fileTime(double t) const;            // frame of the file at a frame of the timeline
+    std::string fileAt(double fileFrame) const; // numbered files: the one of this frame
+    void refreshSplatKnobs();
+    KnobGroupWPtr _splatGroup;
+    KnobBoolWPtr _sequence, _upright;
+    KnobChoiceWPtr _splatColor, _splatDegree;
+    KnobDoubleWPtr _splatSize, _splatOpacity;
 
     struct Cache;
     std::shared_ptr<Cache> _cache;
@@ -802,7 +809,7 @@ private:
     KnobBoolWPtr _aovPass[7]; // base, specular, reflection, coat, emission, albedo, material
     KnobDoubleWPtr _filterWidth, _ambient, _shutter, _shutterCustom;
     KnobIntWPtr _overscan, _mbSamples;
-    KnobBoolWPtr _texFilter, _transparency, _zBuffer, _shutterFromCam, _applyDistortion;
+    KnobBoolWPtr _texFilter, _transparency, _zBuffer, _shutterFromCam, _applyDistortion, _dof;
 };
 
 NATRON_NAMESPACE_EXIT

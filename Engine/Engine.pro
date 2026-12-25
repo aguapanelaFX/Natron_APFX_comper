@@ -87,6 +87,9 @@ SOURCES += \
     SolvRotoTrack.cpp \
     Solv3D/SolvScene.cpp \
     Solv3D/SolvScanline.cpp \
+    Solv3D/SolvSplats.cpp \
+    Solv3D/SolvSplatRender.cpp \
+    Solv3D/zstd/zstddeclib.c \
     Solv3D/SolvGpuRaster.cpp \
     Solv3D/SolvEditGeo.cpp \
     Solv3D/SolvSurveyGeo.cpp \
@@ -269,6 +272,8 @@ HEADERS += \
     SolvRotoTrack.h \
     Solv3D/SolvScene.h \
     Solv3D/SolvScanline.h \
+    Solv3D/SolvSplats.h \
+    Solv3D/SolvSplatRender.h \
     Solv3D/SolvGpuRaster.h \
     Solv3D/SolvEditGeo.h \
     Solv3D/SolvSurveyGeo.h \

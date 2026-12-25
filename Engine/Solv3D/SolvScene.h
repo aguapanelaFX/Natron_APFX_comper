@@ -115,6 +115,8 @@ struct Projection
     bool orthographic = false;
 };
 
+struct Splats;
+
 struct Mesh
 {
     std::vector<Vec3> points;
@@ -125,6 +127,11 @@ struct Mesh
     Vec3 displayColor = Vec3(0.18, 0.18, 0.18);
     std::vector<Vec3> pointColors; // point cloud (no faces): colour per point, or empty = displayColor
     double pointSize = 3.;         // point cloud: viewer point size (pixels)
+    // Gaussian splats instead of a surface (SolvSplats.h). The points are then the corners of their bounds
+    std::shared_ptr<const Splats> splats;
+    int splatSpace = 0;            // colours of the file: 0 sRGB -> linear, 1 sRGB -> ACEScg, 2 used as they are
+    int splatDegree = 3;           // colour that changes with the direction: highest degree used
+    double splatSize = 1.;         // size of the splats
     std::shared_ptr<void> texture; // opaque image handle (resolved by the renderer), null = none
     std::string textureFile;       // diffuse texture file from the source file (USD), loaded by the reader node
     Material material;

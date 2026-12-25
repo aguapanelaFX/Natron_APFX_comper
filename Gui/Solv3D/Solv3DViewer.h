@@ -27,6 +27,7 @@
 #include <QWidget>
 
 #include "Engine/EngineFwd.h"
+#include "Gui/Solv3D/SolvSplatGL.h"
 #include "Engine/Solv3D/SolvBvh.h"
 #include "Engine/Solv3D/SolvScene.h"
 #include "Engine/Solv3D/SolvSurveyGeo.h"
@@ -56,6 +57,7 @@ public:
     void setDisplayOverride(int mode) { _displayOverride = mode; update(); } // -1 = as set on the nodes
     void setGrid(bool g) { _grid = g; update(); }
     // 0 perspective, 1 top, 2 bottom, 3 front, 4 back, 5 right, 6 left
+    bool splatsReady() { return _splatGl.ready(); }     // sorted again: paint
     void setPreset(int p);
     int preset() const { return _preset; }
     void frameAll();
@@ -261,6 +263,12 @@ private:
     GpuMesh* gpuMesh(const Solv3D::Mesh& m);
     void indexMeshes(const Solv3D::Scene& s, std::map<const Solv3D::Mesh*, U64>* out);
     std::shared_ptr<Solv3DTexJob> _job;
+
+    // splats: drawn after the surfaces
+    Solv3D::SplatGL _splatGl;
+    struct SplatDraw { std::shared_ptr<Solv3D::Mesh> mesh; Solv3D::Mat4 world; int mode; bool selected, templ; double z; };
+    std::vector<SplatDraw> _splatDraw;
+    void drawSplats(const Solv3D::Mat4& P, const Solv3D::Mat4& V);
 };
 
 class Solv3DView

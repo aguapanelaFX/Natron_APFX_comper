@@ -1,0 +1,70 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of SOLVFX (Natron fork) by AGUAPANELA FX.
+ * GNU General Public License v2 or later.
+ * ***** END LICENSE BLOCK ***** */
+
+// SOLVFX 3D: Gaussian splats. A splat is a soft ellipsoid with a colour that may change with the direction it is seen
+// from (spherical harmonics). Pure standard C++17.
+//  - readers: .ply (plain and compressed), .splat, .spz (all versions)
+//  - renderer: SolvSplatRender.h
+
+#ifndef SOLVFX_SOLVSPLATS_H
+#define SOLVFX_SOLVSPLATS_H
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "SolvScene.h"
+
+namespace Solv3D {
+
+struct Splats
+{
+    size_t count = 0;
+    std::vector<float> pos;         // xyz
+    std::vector<float> rot;         // quaternion wxyz, unit length
+    std::vector<float> scale;       // xyz, standard deviations (not logarithmic)
+    std::vector<float> alpha;       // 0..1
+    std::vector<float> color;       // rgb seen from everywhere, in the space the file was trained in (mostly sRGB)
+    int degree = 0;                 // of the direction part, 0..3
+    std::vector<std::int16_t> sh;   // direction part: count * terms() * rgb, times shScale
+    float shScale = 0.f;
+    bool antialiased = false;       // trained with a filter for small splats
+    bool yDown = false;             // the usual .ply / .splat world: x right, y down, z forward
+    Vec3 lo, hi;                    // where nearly all of them are (stray ones far away are left out)
+    std::uint64_t id = 0;           // different for every set that is made
+
+    static int termsOf(int degree) { return (degree + 1) * (degree + 1) - 1; }
+    int terms() const { return termsOf(degree); }
+    size_t bytes() const;
+    void resize(size_t n, int degree);
+    void setSh(const std::vector<float>& v);    // count * terms() * rgb
+    // drops broken splats, makes the quaternions unit length, finds the bounds, gives an id. Call when it is filled
+    void finish();
+};
+
+typedef std::shared_ptr<const Splats> SplatsPtr;
+
+// true when the file is a .splat / .spz or a .ply that holds splats
+bool isSplatFile(const std::string& filename);
+bool isSplatName(const std::string& filename);      // by its ending only (.ply too)
+
+// one file. progress: may be null
+std::shared_ptr<Splats> readSplats(const std::string& filename, std::string* error);
+std::shared_ptr<Splats> readSplatData(const unsigned char* d, size_t n, const std::string& name, std::string* error);
+
+// a .ply without splats: points (with colours) or a surface
+std::shared_ptr<Mesh> readPlyMesh(const std::string& filename, std::string* error);
+
+// mesh prim that holds the splats (its points are the corners of the bounds: framing, snapping)
+std::shared_ptr<Mesh> makeSplatMesh(const SplatsPtr& s);
+
+// numbered files: "name.0012.ply", "name.####.ply", "name.%04d.ply". pattern: printf style, empty when the name has no
+// number
+std::string sequencePattern(const std::string& filename);
+std::string sequenceFile(const std::string& pattern, int frame);
+} // namespace Solv3D
+
+#endif // SOLVFX_SOLVSPLATS_H

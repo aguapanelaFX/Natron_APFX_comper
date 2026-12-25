@@ -204,6 +204,7 @@ SOURCES += \
     ScaleSliderQWidget.cpp \
     ScriptEditor.cpp \
     Solv3D/Solv3DViewer.cpp \
+    Solv3D/SolvSplatGL.cpp \
     ScriptTextEdit.cpp \
     SequenceFileDialog.cpp \
     SerializableWindow.cpp \
@@ -356,6 +357,7 @@ HEADERS += \
     ScaleSliderQWidget.h \
     ScriptEditor.h \
     Solv3D/Solv3DViewer.h \
+    Solv3D/SolvSplatGL.h \
     ScriptTextEdit.h \
     SequenceFileDialog.h \
     SerializableWindow.h \

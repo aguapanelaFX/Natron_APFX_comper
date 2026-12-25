@@ -69,6 +69,10 @@ struct ScanlineSettings
     int aoSamples = 16;                       // ambient occlusion: rays per pixel
     double aoDistance = 0.;                   // ambient occlusion: longest ray (scene units), 0 = from the scene size
     double displacementEdge = 3.;             // displaced surfaces: size of the added triangles (pixels)
+    // depth of field from the camera (focus distance, f-stop, focal length; 1 unit = 1 cm). Surfaces need many samples,
+    // splats do not
+    bool depthOfField = false;
+    bool splatSortPixels = false;             // splats: see SplatSettings
     // draws triangles faster than this code (graphics card), null or a failure = done here
     class RasterBackend* raster = nullptr;
 };

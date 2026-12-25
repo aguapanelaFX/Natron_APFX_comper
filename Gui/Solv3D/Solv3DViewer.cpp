@@ -97,6 +97,7 @@ Solv3DGLWidget::~Solv3DGLWidget()
             GLuint b[2] = { it->second.vbo, it->second.lineVbo };
             glDeleteBuffers(2, b);
         }
+        _splatGl.release();
         doneCurrent();
     }
 }
@@ -499,6 +500,17 @@ Solv3DGLWidget::drawScene(const Scene& s, const Mat4& V, bool templ)
         }
         const bool sel = templ || ( !p.node.empty() && _selected.count(p.node) );
         const Mat4 W = s.worldMatrix(kv.first);
+        if ( (p.type == PrimType::Mesh) && p.mesh && p.mesh->splats ) {
+            SplatDraw d;
+            d.mesh = p.mesh;
+            d.world = W;
+            d.mode = mode;
+            d.selected = sel && !templ;
+            d.templ = templ;
+            d.z = (V * W).point( (p.mesh->splats->lo + p.mesh->splats->hi) * 0.5 ).z;
+            _splatDraw.push_back(d);
+            continue;
+        }
         loadMat(GL_MODELVIEW, V * W);
         if ( (p.type == PrimType::Mesh) && p.mesh && p.mesh->faceVertexCounts.empty() ) {
             // point cloud (camera tracker): dots, own colours
@@ -828,6 +840,62 @@ Solv3DGLWidget::drawLightIcon(bool sel, const Light& L)
     }
 }
 
+// after the surfaces: splats are soft, they need what is behind them
+void
+Solv3DGLWidget::drawSplats(const Mat4& P, const Mat4& V)
+{
+    std::sort( _splatDraw.begin(), _splatDraw.end(), [](const SplatDraw& a, const SplatDraw& b) { return a.z < b.z; } );
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    for (const SplatDraw& d : _splatDraw) {
+        const Splats& s = *d.mesh->splats;
+        bool drawn = false;
+        if (d.mode != 1) {
+            SplatGL::Look look;
+            look.size = d.mesh->splatSize;
+            look.opacity = d.mesh->material.opacity * (d.templ ? 0.35 : 1.);
+            look.tint = d.mesh->material.baseColor;
+            look.degree = d.mesh->splatDegree;
+            look.linear = d.mesh->splatSpace == 2;
+            look.light = _dragMode != 0;
+            drawn = _splatGl.draw( d.mesh->splats, V * d.world, P, (int)(width() * devicePixelRatio()), (int)(height() * devicePixelRatio()), look );
+        }
+        loadMat(GL_MODELVIEW, V * d.world);
+        if (!drawn) {
+            // wireframe, or a driver without shaders: dots
+            const size_t step = std::max( (size_t)1, s.count / 150000 );
+            glPointSize(2.f);
+            glBegin(GL_POINTS);
+            for (size_t i = 0; i < s.count; i += step) {
+                glColor4f(s.color[i * 3], s.color[i * 3 + 1], s.color[i * 3 + 2], d.templ ? 0.35f : 1.f);
+                glVertex3fv(&s.pos[i * 3]);
+            }
+            glEnd();
+            glPointSize(1.f);
+        }
+        if (d.selected || d.templ) {
+            // selected: the box around them
+            const Vec3 c[2] = { s.lo, s.hi };
+            glLineWidth(1.f);
+            glColor4f(0.85f, 0.7f, 0.3f, 0.8f);
+            glBegin(GL_LINES);
+            for (int i = 0; i < 8; ++i) {
+                for (int k = 0; k < 3; ++k) {
+                    if ( !(i & (1 << k)) ) {
+                        const int j = i | (1 << k);
+                        glVertex3d(c[i & 1].x, c[(i >> 1) & 1].y, c[(i >> 2) & 1].z);
+                        glVertex3d(c[j & 1].x, c[(j >> 1) & 1].y, c[(j >> 2) & 1].z);
+                    }
+                }
+            }
+            glEnd();
+        }
+    }
+    _splatDraw.clear();
+    _splatGl.endFrame();
+    loadMat(GL_MODELVIEW, V);
+}
+
 void
 Solv3DGLWidget::paintGL()
 {
@@ -886,8 +954,10 @@ Solv3DGLWidget::paintGL()
     glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
 
     ++_frameNo;
+    _splatDraw.clear();
     drawScene(_scene, V, false);
     drawScene(_templ, V, true);
+    drawSplats(P, V);
     if (_component != eCompObject) {
         drawComponents(V);
     }
@@ -962,6 +1032,18 @@ Solv3DGLWidget::pick(const QPoint& pt) const
                 continue;
             }
             if ( (p.type != PrimType::Mesh) || !p.mesh ) {
+                continue;
+            }
+            if (p.mesh->splats) {
+                // a splat that is solid enough, right under the mouse
+                const Splats& sp = *p.mesh->splats;
+                for (size_t i = 0; i < sp.count; ++i) {
+                    double sx, sy, sz;
+                    if ( (sp.alpha[i] > 0.4f) && toScreen(Vec3(sp.pos[i * 3], sp.pos[i * 3 + 1], sp.pos[i * 3 + 2]), &sx, &sy, &sz) && (sz > -1.) && (sz < bestZ) && (std::hypot(sx - px, sy - py) < 5.) ) {
+                        bestZ = sz;
+                        best = p.node;
+                    }
+                }
                 continue;
             }
             std::vector<std::array<int, 3> > tris, fv;
@@ -2006,6 +2088,7 @@ Solv3DGLWidget::mouseReleaseEvent(QMouseEvent* e)
         onPick( pick( e->pos() ), e->modifiers() & Qt::ShiftModifier );
     }
     _dragMode = 0;
+    update();
 }
 
 void
@@ -3133,6 +3216,9 @@ Solv3DView::refresh()
 {
     if ( !isVisible() || !_gui || !_gui->getApp() ) {
         return;
+    }
+    if ( _gl->splatsReady() ) {
+        _gl->update();
     }
     const double t = _gui->getApp()->getTimeLine()->currentFrame();
     const NodesGuiList& selection = _gui->getSelectedNodes();

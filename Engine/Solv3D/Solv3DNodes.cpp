@@ -21,6 +21,7 @@
 
 #include "Global/GLIncludes.h"
 
+#include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDateTime>
 #include <QtCore/QDebug>
@@ -47,6 +48,7 @@
 #include "Engine/Solv3D/SolvEditGeo.h"
 #include "Engine/Solv3D/SolvGpuRaster.h"
 #include "Engine/Solv3D/SolvScanline.h"
+#include "Engine/Solv3D/SolvSplats.h"
 #include "Engine/Solv3D/SolvVanishingCamera.h"
 #include "Engine/Solv3D/SolvCameraPresets.h"
 #include "Engine/Solv3D/SolvLineAlign.h"
@@ -2576,6 +2578,157 @@ Solv3DSceneNode::onEffectCreated(bool /*mayCreateFileDialog*/, const CreateNodeA
 }
 
 // ============================================================================ ReadGeo
+namespace {
+// splat files in memory, shared by all the nodes: the oldest ones go first
+struct SplatStore
+{
+    struct Entry { std::string file; long long stamp; SplatsPtr splats; };
+    std::mutex m, reading;
+    std::vector<Entry> list;
+
+    SplatsPtr find(const std::string& f, long long stamp)
+    {
+        std::lock_guard<std::mutex> l(m);
+        for (size_t i = 0; i < list.size(); ++i) {
+            if ( (list[i].file == f) && (list[i].stamp == stamp) ) {
+                std::rotate(list.begin(), list.begin() + i, list.begin() + i + 1);
+
+                return list[0].splats;
+            }
+        }
+
+        return SplatsPtr();
+    }
+
+    SplatsPtr get(const std::string& f, std::string* error)
+    {
+        const long long stamp = fileStamp(f);
+        if ( SplatsPtr s = find(f, stamp) ) {
+            return s;
+        }
+        std::lock_guard<std::mutex> r(reading);     // the same file is not read twice
+        if ( SplatsPtr s = find(f, stamp) ) {
+            return s;
+        }
+        const SplatsPtr s = readSplats(f, error);
+        if (s) {
+            std::lock_guard<std::mutex> l(m);
+            Entry e = { f, stamp, s };
+            list.insert(list.begin(), e);
+            size_t total = 0;
+            for (size_t i = 0; i < list.size(); ++i) {
+                total += list[i].splats->bytes();
+                if ( i && (total > (size_t)3 << 30) ) {
+                    list.resize(i);
+                    break;
+                }
+            }
+        }
+
+        return s;
+    }
+};
+
+SplatStore&
+splatStore()
+{
+    static SplatStore s;
+
+    return s;
+}
+
+// first and last number of the files of a sequence
+bool
+sequenceRange(const std::string& file, int* first, int* last)
+{
+    const std::string pat = sequencePattern(file);
+    if ( pat.empty() ) {
+        return false;
+    }
+    QFileInfo any( QString::fromUtf8( sequenceFile(pat, 0).c_str() ) );
+    const QStringList names = any.dir().entryList(QDir::Files);
+    bool found = false;
+    for (const QString& n : names) {
+        const std::string f = (any.path() + QLatin1Char('/') + n).toUtf8().constData();
+        const std::string p = sequencePattern(f);
+        if ( p.empty() ) {
+            continue;
+        }
+        // the number of this file
+        size_t e = f.find_last_of('.');
+        e = f.find_last_of("0123456789", e == std::string::npos ? e : e - 1);
+        size_t b = e;
+        while ( (b > 0) && std::isdigit( (unsigned char)f[b - 1] ) ) { --b; }
+        const int k = std::atoi( f.substr(b, e - b + 1).c_str() );
+        if ( QFileInfo( QString::fromUtf8( sequenceFile(pat, k).c_str() ) ) != QFileInfo( QString::fromUtf8( f.c_str() ) ) ) {
+            continue;
+        }
+        *first = found ? std::min(*first, k) : k;
+        *last = found ? std::max(*last, k) : k;
+        found = true;
+    }
+
+    return found;
+}
+
+// file of a frame; a missing one: the closest before it, then after it
+std::string
+frameFile(const std::string& file, double t)
+{
+    const std::string pat = sequencePattern(file);
+    if ( pat.empty() ) {
+        return file;
+    }
+    const int f = (int)std::floor(t + 1e-4);
+    const auto there = [&](int k) { return QFileInfo( QString::fromUtf8( sequenceFile(pat, k).c_str() ) ).isFile(); };
+    if ( there(f) ) {
+        return sequenceFile(pat, f);
+    }
+    int a = 0, b = 0;
+    if ( !sequenceRange(file, &a, &b) ) {
+        return sequenceFile(pat, f);
+    }
+    if (f <= a) {
+        return sequenceFile(pat, a);
+    }
+    for (int k = std::min(f, b); k >= a; --k) {
+        if ( there(k) ) {
+            return sequenceFile(pat, k);
+        }
+    }
+
+    return sequenceFile(pat, b);
+}
+
+// .ply, .splat, .spz: one prim. upright: turns the usual y-down world of these files around
+bool
+readSplatScene(const std::string& file, const std::string& root, bool upright, Scene* scene, std::string* error)
+{
+    std::shared_ptr<Mesh> m;
+    Mat4 turn;
+    if ( isSplatFile(file) ) {
+        const SplatsPtr s = splatStore().get(file, error);
+        if (!s) {
+            return false;
+        }
+        m = makeSplatMesh(s);
+        if (upright && s->yDown) {
+            turn.m[1][1] = turn.m[2][2] = -1.;
+        }
+    } else {
+        m = readPlyMesh(file, error);
+        if (!m) {
+            return false;
+        }
+    }
+    Prim& p = scene->define(root + (m->splats ? "/splats" : "/mesh"), PrimType::Mesh);
+    p.mesh = m;
+    p.local = turn;
+
+    return true;
+}
+} // anon
+
 struct Solv3DReadGeo::Cache
 {
     std::mutex m;
@@ -2594,7 +2747,7 @@ Solv3DReadGeo::Solv3DReadGeo(NodePtr n)
 std::string
 Solv3DReadGeo::getPluginDescription() const
 {
-    return std::string("Reads geometry: OBJ (meshes with uv / normals), ") +
+    return std::string("Reads geometry: OBJ (meshes with uv / normals), Gaussian splats (.ply, .splat, .spz, also numbered files), ") +
            ( alembicAvailable() ? "Alembic (.abc: animated meshes, xforms and cameras, read at the current frame)" : "Alembic (not in this build)" ) +
            ( usdAvailable() ? " and USD (.usd .usda .usdc .usdz: meshes, cameras, lights, animation, UsdPreviewSurface values; "
                               "converted to 1 unit = 1 cm, Y up)." : " and USD (bridge not installed)." ) +
@@ -2607,7 +2760,7 @@ Solv3DReadGeo::initializeKnobs()
     KnobPagePtr page = makePage(this, "ReadGeo");
     KnobFilePtr f = AppManager::createKnob<KnobFile>( this, std::string("file") );
     f->setName("file");
-    f->setHintToolTip( std::string(".obj, .abc, .usd, .usda, .usdc or .usdz file") );
+    f->setHintToolTip( std::string(".obj, .abc, .usd, .usda, .usdc, .usdz, or splats: .ply, .splat, .spz") );
     f->setAnimationEnabled(false);
     page->addKnob(f);
     _file = f;
@@ -2656,6 +2809,35 @@ Solv3DReadGeo::initializeKnobs()
     info->setIsPersistent(false);
     page->addKnob(info);
     _info = info;
+    KnobGroupPtr sp = makeGroup(this, page, "splats_group", "Splats", true);
+    _splatGroup = sp;
+    _sequence = makeBool(this, sp, "sequence", "numbered files", false,
+                         "One file per frame: the number in the file name follows the timeline (time offset and scale count too). "
+                         "Turned on when the files next to it have numbers that follow each other.");
+    _upright = makeBool(this, sp, "turn_upright", "turn upright", true,
+                        "Splats in .ply and .splat files are usually upside down (Y down, like in the programs that train them): turns them "
+                        "around. A set trained with the cameras of the CameraTracker (COLMAP export) lines up with it when this is on.");
+    {
+        std::vector<std::string> c;
+        c.push_back("sRGB to linear");
+        c.push_back("sRGB to ACEScg");
+        c.push_back("as in the file");
+        _splatColor = makeChoice(this, sp, "splat_colorspace", "colour", c, 0,
+                                 "Splats are nearly always trained on sRGB pictures: the render is made linear. "
+                                 "as in the file: for sets trained on linear pictures.");
+    }
+    {
+        std::vector<std::string> c;
+        c.push_back("off");
+        c.push_back("low");
+        c.push_back("medium");
+        c.push_back("full");
+        _splatDegree = makeChoice(this, sp, "view_dependent", "shine", c, 3,
+                                  "Colours that change with the direction they are seen from (reflections caught in the splats). "
+                                  "Off: calmer when the camera leaves the places the pictures were taken from.");
+    }
+    _splatSize = makeDouble(this, sp, "splat_size", "splat size", 1, 1., 0., 2., "Size of every splat. Small: shows how the set is made.");
+    _splatOpacity = makeDouble(this, sp, "splat_opacity", "opacity", 1, 1., 0., 1., "Strength of all the splats.");
     makeDivider(this, page, "geo_divider");
     KnobBoolPtr lit = AppManager::createKnob<KnobBool>( this, std::string("lit") );
     lit->setName("lit");
@@ -2676,6 +2858,29 @@ Solv3DReadGeo::initializeKnobs()
     _graph = g;
 
     _geo.createDisplay(this);
+}
+
+double
+Solv3DReadGeo::fileTime(double t) const
+{
+    return t * _timeScale.lock()->getValueAtTime(t) + _frameOffset.lock()->getValueAtTime(t);
+}
+
+std::string
+Solv3DReadGeo::fileAt(double ft) const
+{
+    const std::string f = _file.lock()->getValue();
+
+    return _sequence.lock()->getValue() ? frameFile(f, ft) : f;
+}
+
+void
+Solv3DReadGeo::refreshSplatKnobs()
+{
+    KnobGroupPtr g = _splatGroup.lock();
+    if (g) {
+        g->setSecret( !isSplatName( _file.lock()->getValue() ) );
+    }
 }
 
 std::string
@@ -2705,12 +2910,13 @@ Solv3DReadGeo::refreshTree()
         const double t = getApp()->getTimeLine()->currentFrame();
         std::string lower = file;
         std::transform( lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); } );
-        const bool ok = (lower.find(".abc") != std::string::npos) ?
+        const bool ok = isSplatName(lower) ? readSplatScene(fileAt( fileTime(t) ), "", true, &sc, &err) :
+                        (lower.find(".abc") != std::string::npos) ?
                         readAlembic(file, t / std::max( 1., getApp()->getProjectFrameRate() ), "", &sc, &err) :
                         readObj(file, "", &sc, &err);
         if (ok) {
             for (const auto& kv : sc.prims()) {
-                const char* ty = kv.second.mesh ? "Mesh" : kv.second.camera ? "Camera" : kv.second.light ? "Light" : "Xform";
+                const char* ty = kv.second.mesh ? (kv.second.mesh->splats ? "Splats" : "Mesh") : kv.second.camera ? "Camera" : kv.second.light ? "Light" : "Xform";
                 tree += kv.first + "\t" + ty + "\t\t\tl\n";
             }
         }
@@ -2724,12 +2930,31 @@ Solv3DReadGeo::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec vie
     holdKnobChanged(this, k, reason, _holdOn, _holdFrame);
     Solv3DNode::knobChanged(k, reason, view, time, mainThread);
     if ( ( k == _file.lock().get() ) || ( k == _units.lock().get() ) || ( k == _reload.lock().get() ) ||
-         ( k == _graph.lock().get() ) ) {
+         ( k == _graph.lock().get() ) || ( k == _sequence.lock().get() ) || ( k == _upright.lock().get() ) ) {
         {
             std::lock_guard<std::mutex> l(_cache->m);
             _cache->file.clear();
         }
+        if ( k == _sequence.lock().get() ) {
+            double a, b;
+            if ( (reason == eValueChangedReasonUserEdited) && fileRange(&a, &b) ) {
+                _range.lock()->setValue( (int)std::floor(a), ViewSpec::all(), 0 );
+                _range.lock()->setValue( (int)std::ceil(b), ViewSpec::all(), 1 );
+            }
+        }
         if ( k == _file.lock().get() ) {
+            refreshSplatKnobs();
+            if (reason == eValueChangedReasonUserEdited) {
+                // numbers that follow each other: a sequence
+                const std::string f = _file.lock()->getValue();
+                int s0 = 0, s1 = 0;
+                bool seq = isSplatName(f) && sequenceRange(f, &s0, &s1) && (s1 > s0);
+                if (seq) {
+                    const std::string p = sequencePattern(f);
+                    seq = QFileInfo( QString::fromUtf8( sequenceFile(p, s0 + 1).c_str() ) ).isFile();
+                }
+                _sequence.lock()->setValue(seq);
+            }
             double a, b;
             if ( fileRange(&a, &b) ) {
                 _range.lock()->setValue( (int)std::floor(a), ViewSpec::all(), 0 );
@@ -2765,6 +2990,7 @@ Solv3DReadGeo::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec vie
 void
 Solv3DReadGeo::onKnobsLoaded()
 {
+    refreshSplatKnobs();
     refreshTree();
     refreshStatus();
     refreshMatrices();
@@ -2781,7 +3007,12 @@ Solv3DReadGeo::fileRange(double* first, double* last)
     std::transform( lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); } );
     double s0 = 0, s1 = 0, fps = 24;
     bool ok = false;
-    if ( lower.find(".usd") != std::string::npos ) {
+    if ( isSplatName(lower) ) {
+        int a = 0, b = 0;
+        ok = _sequence.lock()->getValue() && sequenceRange(file, &a, &b);
+        s0 = a;
+        s1 = b;
+    } else if ( lower.find(".usd") != std::string::npos ) {
         ok = usdTimeRange(file, &s0, &s1, &fps);
     } else if ( (lower.size() > 4) && (lower.compare(lower.size() - 4, 4, ".abc") == 0) ) {
         ok = alembicTimeRange(file, &s0, &s1);
@@ -2840,6 +3071,8 @@ Solv3DReadGeo::refreshStatus()
     if (isUsd) {
         ok = readUsd(file, t * _timeScale.lock()->getValue() + _frameOffset.lock()->getValue(), "", &sc, &err,
                      _units.lock()->getValue() == 1, edits() );
+    } else if ( isSplatName(lower) ) {
+        ok = readSplatScene(fileAt( fileTime(t) ), "", true, &sc, &err);
     } else if (isAbc) {
         ok = readAlembic(file, t / std::max( 1., getApp()->getProjectFrameRate() ), "", &sc, &err);
     } else {
@@ -2861,6 +3094,14 @@ Solv3DReadGeo::refreshStatus()
         cams += kv.second.camera ? 1 : 0;
         lights += kv.second.light ? 1 : 0;
     }
+    size_t splats = 0, splatBytes = 0;
+    for (const auto& kv : sc.prims()) {
+        if (kv.second.mesh && kv.second.mesh->splats) {
+            splats += kv.second.mesh->splats->count;
+            splatBytes += kv.second.mesh->splats->bytes();
+            --meshes;
+        }
+    }
     std::string s = std::to_string(meshes) + " meshes, " + std::to_string(cams) + " cameras, " + std::to_string(lights) + " lights";
     double a, b;
     if ( fileRange(&a, &b) ) {
@@ -2880,6 +3121,11 @@ Solv3DReadGeo::refreshStatus()
     if ( !d.empty() ) {
         setPersistentMessage(eMessageTypeWarning, d);
         s += " | " + d.substr(0, d.find('\n'));
+    } else if (splats) {
+        s = std::to_string(splats) + " splats, " + std::to_string( (splatBytes + (1 << 19)) >> 20 ) + " MB in memory";
+        if ( fileRange(&a, &b) ) {
+            s += ", frames " + std::to_string( (int)std::floor(a) ) + "-" + std::to_string( (int)std::ceil(b) );
+        }
     } else if (meshes + cams + lights == 0) {
         s += " (nothing found: check payloads / references next to the file)";
     }
@@ -2898,16 +3144,20 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
     const bool isAbc = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".abc") == 0;
     const bool isUsd = (lower.find(".usd") != std::string::npos) && (lower.rfind(".usd") >= lower.size() - 5);
     const double ht = holdTime(_holdOn, _holdFrame, t);
-    const double ft = ht * _timeScale.lock()->getValueAtTime(ht) + _frameOffset.lock()->getValueAtTime(ht);
+    const double ft = fileTime(ht);
+    const bool isSplat = isSplatName(lower);
     const std::string ed = edits();
+    const std::string from = isSplat ? fileAt(ft) : file;       // the file of this frame
     Scene loaded;
     {
         std::lock_guard<std::mutex> l(_cache->m);
-        if ( (_cache->file != file) || ( (isAbc || isUsd) && (_cache->time != ft) ) ) {
+        if ( (_cache->file != from) || ( (isAbc || isUsd) && (_cache->time != ft) ) ) {
             _cache->scene = Scene();
             _cache->error.clear();
             bool ok;
-            if (isUsd) {
+            if (isSplat) {
+                ok = readSplatScene(from, "/geo", _upright.lock()->getValue(), &_cache->scene, &_cache->error);
+            } else if (isUsd) {
                 ok = readUsd(file, ft, "/geo", &_cache->scene, &_cache->error, _units.lock()->getValue() == 1, ed);
             } else if (isAbc) {
                 const double fps = std::max( 1., getApp()->getProjectFrameRate() );
@@ -2918,7 +3168,7 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
             if (!ok && _cache->error.empty()) {
                 _cache->error = "cannot read " + file;
             }
-            _cache->file = file;
+            _cache->file = from;
             _cache->time = ft;
         }
         loaded = _cache->scene;
@@ -2929,7 +3179,12 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
         if (kv.second.mesh) {
             std::shared_ptr<Mesh> m = std::make_shared<Mesh>(*kv.second.mesh); // keep the cache intact
             m->material.emission = lit ? 0. : 1.;
-            if (img) {
+            if (m->splats) {
+                m->splatSpace = _splatColor.lock()->getValueAtTime(t);
+                m->splatDegree = _splatDegree.lock()->getValueAtTime(t);
+                m->splatSize = std::max( 0., _splatSize.lock()->getValueAtTime(t) );
+                m->material.opacity = std::max( 0., std::min( 1., _splatOpacity.lock()->getValueAtTime(t) ) );
+            } else if (img) {
                 m->texture = texRef(img);
             } else if ( !m->textureFile.empty() ) {
                 // texture of the file's material
@@ -3020,15 +3275,27 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
         return (lower.size() > n) && (lower.compare(lower.size() - n, n, e) == 0);
     };
     std::string err;
-    bool ok;
+    bool ok, splats = false;
+    // these files have no splats: their boxes must not become points
+    const auto noSplats = [&splats](Scene* sc) {
+        for (auto& kv : sc->prims()) {
+            if (kv.second.mesh && kv.second.mesh->splats) {
+                kv.second.mesh.reset();
+                kv.second.type = PrimType::Xform;
+                splats = true;
+            }
+        }
+    };
     if ( ends(".abc") ) {
         Scene s;
         buildScene(time, &s);
+        noSplats(&s);
         ok = writeAlembic(file, s, &err);
     } else if ( ends(".usda") && !usdAvailable() ) {
         // built-in text writer (current frame) when the bridge is not installed
         Scene s;
         buildScene(time, &s);
+        noSplats(&s);
         std::ofstream o( file.c_str() );
         o << s.toUsda(0.01); // 1 unit = 1 cm
         ok = (bool)o;
@@ -3048,6 +3315,7 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
         for (double f = first; f <= last + 1e-9; f += 1.) {
             scenes.push_back( Scene() );
             buildScene(f, &scenes.back() );
+            noSplats( &scenes.back() );
         }
         std::vector<std::pair<double, const Scene*> > frames;
         double f = first;
@@ -3059,6 +3327,9 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
     }
     if (ok) {
         clearPersistentMessage(false);
+        if (splats) {
+            setPersistentMessage(eMessageTypeWarning, "WriteGeo: splats are not written, only the rest of the scene");
+        }
     } else {
         setPersistentMessage(eMessageTypeError, err);
     }
@@ -4758,6 +5029,10 @@ Solv3DScanline::initializeKnobs()
     _shutterFromCam = makeBool(this, ms, "shutter_from_camera", "shutter from camera", false,
                                "Use the shutter length / offset of the render camera (Camera > Shutter) instead of the values above.");
 
+    _dof = makeBool(this, ms, "depth_of_field", "depth of field", false,
+                    "Blurs what is out of focus, with the focus distance, f-stop and focal length of the camera (1 unit = 1 cm: lower the f-stop "
+                    "in large scenes). Splats are smooth at any number of samples; surfaces need many (8x8 or more). Not in the deep output.");
+
     // rays
     KnobPagePtr rp = makePage(this, "Rays");
     _sceneRefl = makeBool(this, rp, "scene_reflections", "scene reflections", true,
@@ -5173,6 +5448,7 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
     st.zBuffer = _zBuffer.lock()->getValueAtTime(t);
     st.projectionMode = _projMode.lock()->getValueAtTime(t);
     st.timeSamples = mbSamples;
+    st.depthOfField = _dof.lock()->getValueAtTime(t);
     st.sceneReflections = _sceneRefl.lock()->getValueAtTime(t);
     st.reflectionBounces = std::max( 1, _reflBounces.lock()->getValueAtTime(t) );
     st.reflectionSamples = std::max( 1, _reflSamples.lock()->getValueAtTime(t) );
@@ -5490,6 +5766,10 @@ Solv3DReadGeo::isContentTimeVarying() const
     KnobFilePtr f = _file.lock();
     if ( !f || (hold && hold->getValue()) ) {
         return false;
+    }
+    KnobBoolPtr seq = _sequence.lock();
+    if ( seq && seq->getValue() && isSplatName( f->getValue() ) ) {
+        return true;
     }
 
     return fileIsAnimated( f->getValue() );
