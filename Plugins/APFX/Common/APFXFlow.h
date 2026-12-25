@@ -182,6 +182,7 @@ struct Params
     float detail = 0.5f;       // finest level: 1 = full resolution, 0.5 = half, 0.25 = quarter
     float smoothness = 0.5f;   // 0 = raw patch vectors, 1 = very smooth fields
     int iterations = 10;       // Gauss-Newton steps per patch
+    bool lookAround = true;    // searches farther where nothing fits (small things that move fast)
 };
 
 typedef std::vector<Gray> Pyramid;
@@ -494,7 +495,7 @@ refineLevel(const Gray& I0, const Gray& I1, const Gray* W, Field& flow, std::vec
                     f = fitPatch<false>(P, I1, px + u, py + v);
                 }
                 // nothing like it there: small things that move fast. Looks around, on the levels where that is cheap
-                if ( !finest && (w <= 640) && (f.cost > 2e-3f * P.sw) ) {
+                if ( prm.lookAround && !finest && (w <= 640) && (f.cost > 2e-3f * P.sw) ) {
                     float fu = u, fv = v, fc = f.cost;
                     for (int dy = -8; dy <= 8; dy += 2) {
                         for (int dx = -8; dx <= 8; dx += 2) {

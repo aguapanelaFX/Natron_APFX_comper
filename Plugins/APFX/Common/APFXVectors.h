@@ -313,12 +313,12 @@ rescue(Field& f, const std::vector<float>& like, const Gray& now, const Gray& re
                             continue;
                         }
                         const Hit& b = hit[(size_t)(r + j) * nx + c + i];
-                        if ( b.ok && (std::fabs(a.u - b.u) < 3.f) && (std::fabs(a.v - b.v) < 3.f) ) {
+                        if ( b.ok && (std::fabs(a.u - b.u) < 2.f) && (std::fabs(a.v - b.v) < 2.f) ) {
                             ++agree;
                         }
                     }
                 }
-                if (agree >= 2) {
+                if (agree >= 3) {
                     f.u[(size_t)y * f.w + x] = a.u;
                     f.v[(size_t)y * f.w + x] = a.v;
                 }
@@ -447,6 +447,7 @@ step(const Map& before, const Field& F, const Field& B, const Step& s, const Par
     APFXFlow::Params prm;
     prm.smoothness = std::max(0.5f, s.smoothness);
     prm.iterations = 6;
+    prm.lookAround = false;     // small corrections only
     if (s.nowHalf) {
         const Gray wh = APFXFlow::half(W, pf);
         d.resize(wh.w, wh.h, 2.f);
@@ -475,13 +476,31 @@ step(const Map& before, const Field& F, const Field& B, const Step& s, const Par
     // the correction is used where it makes the pictures more alike, softly
     std::vector<float> g(n);
     for (size_t i = 0; i < n; ++i) {
-        g[i] = ramp(0.3f, 0.7f, like1[i]) * ramp(-0.05f, 0.02f, like1[i] - like0[i]);
+        const float l = std::sqrt(d.u[i] * d.u[i] + d.v[i] * d.v[i]);
+        g[i] = ramp(0.3f, 0.7f, like1[i]) * ramp(-0.05f, 0.02f, like1[i] - like0[i]) * ( 1.f - ramp(4.f, 8.f, l) );
     }
     blur(g, w, h, 2, 1, pf);
     blur(like1, w, h, 2, 1, pf);
     for (size_t i = 0; i < n; ++i) {
         m->f.u[i] += (c.u[i] - m->f.u[i]) * g[i];
         m->f.v[i] += (c.v[i] - m->f.v[i]) * g[i];
+    }
+    // look-alikes found here and there make a torn map; a surface that is really seen gives a smooth one
+    // (differences between neighbours: exact for long vectors too)
+    std::vector<float> torn(n, 0.f);
+    pf([&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (size_t)y * w + x, r = x + 1 < w ? i + 1 : i, d = y + 1 < h ? i + w : i;
+                torn[i] = std::min( 4.f, std::fabs(m->f.u[r] - m->f.u[i]) + std::fabs(m->f.v[r] - m->f.v[i]) + std::fabs(m->f.u[d] - m->f.u[i]) + std::fabs(m->f.v[d] - m->f.v[i]) );
+            }
+        }
+    }, h);
+    blur(torn, w, h, 3, 1, pf);
+    for (size_t i = 0; i < n; ++i) { torn[i] = ramp(0.6f, 1.4f, torn[i]); }
+    blur(torn, w, h, 3, 1, pf);
+    for (size_t i = 0; i < n; ++i) {
+        like1[i] *= 1.f - std::min(1.f, 1.5f * torn[i]);
         // seen again: trusted again. Different from the reference: loses trust little by little
         const float l = like1[i];
         m->trust[i] = std::max( l * ramp(0.5f, 0.9f, l), m->trust[i] * (l < 0.3f ? 0.6f : 1.f) );

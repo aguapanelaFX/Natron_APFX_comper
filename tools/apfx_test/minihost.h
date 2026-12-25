@@ -27,7 +27,7 @@ struct Props { std::map<std::string, std::vector<Val>> m; Val& at(const std::str
     void S(const char* n, const std::string& v, int i = 0) { at(n, i).s = v; } void I(const char* n, int v, int i = 0) { at(n, i).i = v; } void D(const char* n, double v, int i = 0) { at(n, i).d = v; } void P(const char* n, void* v, int i = 0) { at(n, i).p = v; } };
 struct Img { int x1 = 0, y1 = 0, x2 = 0, y2 = 0, c = 4; std::vector<float> d; unsigned tex = 0; Img() {} Img(int w, int h, int comps = 4) : x2(w), y2(h), c(comps), d((size_t)w * h * comps) {} float* px(int x, int y) { return &d[((size_t)(y - y1) * (x2 - x1) + x - x1) * c]; } };
 struct Param { std::string type; Props props; std::vector<double> v; std::string s; };
-struct Clip { Props props; Img* img = nullptr; };
+struct Clip { Props props; Img* img = nullptr; std::function<Img*(double)> at; /* sequences */ int fetched = 0; };
 struct Effect { Props props, params; std::map<std::string, std::unique_ptr<Param>> p; std::map<std::string, std::unique_ptr<Clip>> clips; std::vector<std::string> order; };
 inline int& threads() { static int n = std::max(1u, std::thread::hardware_concurrency()); return n; }
 inline thread_local int tIndex = -1;
@@ -61,9 +61,9 @@ static OfxStatus fxParams(OfxImageEffectHandle h, OfxParamSetHandle* p) { *p = (
 static OfxStatus clipDefine(OfxImageEffectHandle h, const char* n, OfxPropertySetHandle* p) { auto& c = FX(h)->clips[n]; c.reset(new Clip); c->props.S(kOfxPropName, n); c->props.S(kOfxPropType, kOfxTypeClip); if (p) *p = H(c->props); return 0; }
 static OfxStatus clipHandle(OfxImageEffectHandle h, const char* n, OfxImageClipHandle* c, OfxPropertySetHandle* p) { auto it = FX(h)->clips.find(n); if (it == FX(h)->clips.end()) return kOfxStatErrBadHandle; if (c) *c = (OfxImageClipHandle)it->second.get(); if (p) *p = H(it->second->props); return 0; }
 static OfxStatus clipProps(OfxImageClipHandle c, OfxPropertySetHandle* p) { *p = H(((Clip*)c)->props); return 0; }
-inline Props* imageProps(Clip* c, bool texture)
+inline Props* imageProps(Clip* c, bool texture, double t = 0)
 {
-    Img* im = c->img; Props* p = new Props; const int b[4] = { im->x1, im->y1, im->x2, im->y2 };
+    Img* im = c->at ? c->at(t) : c->img; ++c->fetched; Props* p = new Props; const int b[4] = { im->x1, im->y1, im->x2, im->y2 };
     for (int i = 0; i < 4; ++i) { p->I(kOfxImagePropBounds, b[i], i); p->I(kOfxImagePropRegionOfDefinition, b[i], i); }
     p->S(kOfxPropType, kOfxTypeImage); p->S(kOfxImageEffectPropPixelDepth, kOfxBitDepthFloat); p->S(kOfxImageEffectPropComponents, im->c == 4 ? kOfxImageComponentRGBA : kOfxImageComponentAlpha);
     p->S(kOfxImageEffectPropPreMultiplication, kOfxImagePreMultiplied); p->D(kOfxImageEffectPropRenderScale, 1, 0); p->D(kOfxImageEffectPropRenderScale, 1, 1); p->D(kOfxImagePropPixelAspectRatio, 1);
@@ -71,7 +71,7 @@ inline Props* imageProps(Clip* c, bool texture)
     if (texture) { p->I(kOfxImageEffectPropOpenGLTextureIndex, (int)im->tex); p->I(kOfxImageEffectPropOpenGLTextureTarget, 0x0DE1); } else p->P(kOfxImagePropData, im->d.data());
     return p;
 }
-static OfxStatus clipImage(OfxImageClipHandle c, OfxTime, const OfxRectD*, OfxPropertySetHandle* p) { if (!((Clip*)c)->img) return kOfxStatFailed; *p = (OfxPropertySetHandle)imageProps((Clip*)c, false); return 0; }
+static OfxStatus clipImage(OfxImageClipHandle c, OfxTime t, const OfxRectD*, OfxPropertySetHandle* p) { if (!((Clip*)c)->img) return kOfxStatFailed; *p = (OfxPropertySetHandle)imageProps((Clip*)c, false, t); return 0; }
 static OfxStatus clipTexture(OfxImageClipHandle c, OfxTime, const char*, const OfxRectD*, OfxPropertySetHandle* p) { if (!((Clip*)c)->img) return kOfxStatFailed; *p = (OfxPropertySetHandle)imageProps((Clip*)c, true); return 0; }
 static OfxStatus clipFree(OfxPropertySetHandle p) { delete (Props*)p; return 0; }
 static OfxStatus clipRod(OfxImageClipHandle c, OfxTime, OfxRectD* r) { Img* i = ((Clip*)c)->img; if (!i) return kOfxStatFailed; r->x1 = i->x1; r->y1 = i->y1; r->x2 = i->x2; r->y2 = i->y2; return 0; }
@@ -159,6 +159,7 @@ public:
     void set(const std::string& n, double a, double b = 0, double c = 0) { auto it = desc.p.find(n); if (it == desc.p.end()) { printf("no param %s\n", n.c_str()); exit(2); } it->second->v = { a, b, c, 0 }; }
     void setText(const std::string& n, const std::string& t) { desc.p.at(n)->s = t; }
     void image(const std::string& clip, Img* i) { if (!desc.clips.count(clip)) { printf("no clip %s\n", clip.c_str()); exit(2); } Clip& c = *desc.clips[clip]; c.img = i; c.props.I(kOfxImageClipPropConnected, i != nullptr); if (i) c.props.S(kOfxImageEffectPropComponents, i->c == 4 ? kOfxImageComponentRGBA : kOfxImageComponentAlpha); }
+    void sequence(const std::string& clip, Img* any, double first, double last, const std::function<Img*(double)>& at, const std::string& key = "") { image(clip, any); Clip& c = *desc.clips[clip]; c.at = at; c.props.D(kOfxImageEffectPropFrameRange, first, 0); c.props.D(kOfxImageEffectPropFrameRange, last, 1); c.props.S("SolvfxClipPropContentKey", key); }
     void create() { if (made) call(kOfxActionDestroyInstance, &desc, nullptr, nullptr); call(kOfxActionCreateInstance, &desc, nullptr, nullptr); made = true; }
     void project(double w, double h) { for (const char* n : { kOfxImageEffectPropProjectSize, kOfxImageEffectPropProjectExtent }) { desc.props.D(n, w, 0); desc.props.D(n, h, 1); } desc.props.D(kOfxImageEffectPropProjectPixelAspectRatio, 1); }
     int render(double t, int x1, int y1, int x2, int y2, bool gl = false, double scale = 1)

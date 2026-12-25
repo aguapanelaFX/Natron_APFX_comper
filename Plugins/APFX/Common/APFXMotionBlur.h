@@ -42,6 +42,7 @@ struct Settings
 {
     float open = -0.25f, close = 0.25f;     // shutter, in frames from this one
     int maxSamples = 64;
+    float order = 0.f;                      // 1: the faster one is in front, -1: the slower one, 0: found out (or the faster one)
     bool transparent = false;               // elements with an alpha: what is outside is empty. false: closed picture
     bool cubic = false;
     bool sharpen = false;                   // measured vectors: sharp borders between motions
@@ -309,7 +310,7 @@ motionBlur(const Input& in, const Settings& st, Plane& out, const ParallelFor& p
     }
 
     // ---- what is in front where two motions meet: the frames around know
-    if ( !in.front && in.now && (in.next || in.previous) ) {
+    if ( !in.front && (st.order == 0.f) && in.now && (in.next || in.previous) ) {
         std::vector<float> votes( (size_t)TW * TH, 0.f );
         pf([&](int r0, int r1) {
             for (int ty = r0; ty < r1; ++ty) {
@@ -453,7 +454,7 @@ motionBlur(const Input& in, const Settings& st, Plane& out, const ParallelFor& p
                 const float inv = 1.f / N;
                 const bool jitter = N < (int)(len * 0.7f);
                 const bool single = t.n == 1;
-                const float order = t.order;
+                const float order = st.order != 0.f ? st.order : t.order;
                 for (int y = ty * TILE; y < std::min(H, (ty + 1) * TILE); ++y) {
                     float* o = out.px(tx * TILE, y);
                     for (int x = tx * TILE; x < std::min(W, (tx + 1) * TILE); ++x, o += 4) {

@@ -11,6 +11,7 @@ static double now() { return std::chrono::duration<double, std::milli>(std::chro
 static int bad = 0;
 static void check(const char* n, bool ok, double v = 0) { printf("%s %-64s %.4g\n", ok ? "ok    " : "FAILED", n, v); bad += !ok; }
 static ParallelFor pool() { return [](const std::function<void(int, int)>& f, int n) { const int T = std::max(1u, std::thread::hardware_concurrency()); std::vector<std::thread> t; for (int i = 0; i < T; ++i) t.emplace_back([&, i] { const int a = (long long)n * i / T, b = (long long)n * (i + 1) / T; if (b > a) f(a, b); }); for (auto& x : t) x.join(); }; }
+static float ramp01(float d) { return std::max(0.f, std::min(1.f, 2.5f - d)); }
 struct Noise { std::vector<float> g; Noise(unsigned s) : g(256 * 256) { std::mt19937 r(s); for (float& v : g) v = (r() & 0xffff) / 65535.f; }
     float at(float x, float y) const { const float fx = std::floor(x), fy = std::floor(y); float a = x - fx, b = y - fy; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b); const int i = (int)fx & 255, j = (int)fy & 255, i1 = (i + 1) & 255, j1 = (j + 1) & 255; const float p = g[j * 256 + i], q = g[j * 256 + i1], r = g[j1 * 256 + i], s = g[j1 * 256 + i1]; return (p + (q - p) * a) * (1 - b) + (r + (s - r) * a) * b; }
     float fbm(float x, float y, int o = 6) const { float v = 0, w = .5f; for (int k = 0; k < o; ++k) { v += w * at(x, y); x = x * 2.03f + 17.3f; y = y * 2.01f + 5.1f; w *= .62f; } return v; } };

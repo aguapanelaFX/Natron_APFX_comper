@@ -98,6 +98,33 @@ OfxClipInstance::OfxClipInstance(const OfxEffectInstancePtr& nodeInstance,
     assert(nodeInstance && effect);
     _imp->optional = isOptional();
     _imp->mask = isMask();
+
+    static const OFX::Host::Property::PropSpec solvfxProps[] = {
+        { kSolvfxClipPropContentKey, OFX::Host::Property::eString, 1, true, "" },
+        OFX::Host::Property::propSpecEnd
+    };
+    getProps().addProperties(solvfxProps);
+    getProps().setGetHook(kSolvfxClipPropContentKey, this);
+}
+
+const std::string&
+OfxClipInstance::getStringProperty(const std::string& name,
+                                   int n) const OFX_EXCEPTION_SPEC
+{
+    if (name != kSolvfxClipPropContentKey) {
+        return OFX::Host::ImageEffect::ClipInstance::getStringProperty(name, n);
+    }
+    // a reference has to be returned: one text per thread
+    thread_local std::string key;
+    key.clear();
+    OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
+    const int inputNb = isOutput() ? -1 : getInputNb();
+    EffectInstancePtr input = (effect && inputNb >= 0) ? effect->getInput(inputNb) : EffectInstancePtr();
+    if ( input && input->getNode() ) {
+        key = QString::number( (qulonglong)input->getRenderHash(), 16 ).toStdString() + "@" + input->getNode()->getFullyQualifiedName();
+    }
+
+    return key;
 }
 
 OfxClipInstance::~OfxClipInstance()

@@ -53,6 +53,10 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
 
+// SOLVFX: string property of an input clip: changes when anything above it in the graph changes. With the frame number it
+// says which picture the clip gives without rendering it (used by the APFX vector nodes to keep their vectors).
+#define kSolvfxClipPropContentKey "SolvfxClipPropContentKey"
+
 NATRON_NAMESPACE_ENTER
 
 class OfxImageCommon;
@@ -160,6 +164,9 @@ public:
     /// with an index exists.
     virtual const std::vector<std::string>& getComponentsPresent() const OFX_EXCEPTION_SPEC OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual int getDimension(const std::string &name) const OFX_EXCEPTION_SPEC OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    // SOLVFX: adds kSolvfxClipPropContentKey to the properties of the host library
+    virtual const std::string& getStringProperty(const std::string& name, int n) const OFX_EXCEPTION_SPEC OVERRIDE FINAL;
 
 
     /// override this to fill in the image at the given time.
