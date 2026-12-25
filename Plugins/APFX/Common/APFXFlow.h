@@ -260,8 +260,172 @@ grid(int n, int ps, int st)
 
 struct PatchResult
 {
-    float u, v, m0, m1, ok;
+    float u, v, m0, m1, ok, cost;
 };
+
+// ---- patches: 8x8, four floats at a time (plain vector types of the compiler: SSE / NEON)
+typedef float f4 __attribute__( ( vector_size(16) ) );
+
+inline f4 ld(const float* p) { f4 v; std::memcpy(&v, p, 16); return v; }
+inline f4 set4(float a) { f4 v = { a, a, a, a }; return v; }
+inline float sum4(f4 v) { return (v[0] + v[1]) + (v[2] + v[3]); }
+
+struct Patch
+{
+    f4 T[16], GX[16], GY[16], W[16];
+    float sw, sgx, sgy;         // sums of the weights and of the weighted gradients
+    float i11, i12, i22;        // inverse of the (zero-mean) Hessian
+    float m0;                   // mean of T
+    bool ok;
+};
+
+struct PatchFit
+{
+    float cost, bx, by, mean;   // zero-mean squared error, gradient sums, mean of (I1 - T)
+};
+
+// 8 values of I at (x, y) with bilinear weights that are the same for all of them
+inline void
+row8(const Gray& I, int ix, int iy, float w00, float w10, float w01, float w11, float* o)
+{
+    if ( (ix >= 0) && (iy >= 0) && (ix + 9 <= I.w) && (iy + 2 <= I.h) ) {
+        const float* a = &I.d[(size_t)iy * I.w + ix];
+        const float* b = a + I.w;
+        for (int k = 0; k < 8; k += 4) {
+            const f4 v = ld(a + k) * w00 + ld(a + k + 1) * w10 + ld(b + k) * w01 + ld(b + k + 1) * w11;
+            std::memcpy(o + k, &v, 16);
+        }
+    } else {
+        for (int k = 0; k < 8; ++k) {
+            o[k] = I.at(ix + k, iy) * w00 + I.at(ix + k + 1, iy) * w10 + I.at(ix + k, iy + 1) * w01 + I.at(ix + k + 1, iy + 1) * w11;
+        }
+    }
+}
+
+template <bool Gradient>
+inline PatchFit
+fitPatch(const Patch& P, const Gray& I1, float x, float y)
+{
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int ix = (int)fx, iy = (int)fy;
+    const float ax = x - fx, ay = y - fy;
+    const float w00 = (1.f - ax) * (1.f - ay), w10 = ax * (1.f - ay), w01 = (1.f - ax) * ay, w11 = ax * ay;
+    f4 se = set4(0.f), see = se, sx = se, sy = se;
+    float s[8];
+    for (int j = 0; j < 8; ++j) {
+        row8(I1, ix, iy + j, w00, w10, w01, w11, s);
+        for (int k = 0; k < 2; ++k) {
+            const int q = j * 2 + k;
+            const f4 e = ld(s + k * 4) - P.T[q], we = P.W[q] * e;
+            se += we;
+            see += we * e;
+            if (Gradient) {
+                sx += P.GX[q] * we;
+                sy += P.GY[q] * we;
+            }
+        }
+    }
+    PatchFit f;
+    const float e = sum4(se);
+    f.mean = e / P.sw;
+    f.cost = std::max(0.f, sum4(see) - e * f.mean);
+    f.bx = Gradient ? sum4(sx) - P.sgx * f.mean : 0.f;
+    f.by = Gradient ? sum4(sy) - P.sgy * f.mean : 0.f;
+
+    return f;
+}
+
+// Gauss-Newton from (u, v); returns the best vector found
+inline PatchFit
+descend(const Patch& P, const Gray& I1, float px, float py, float* u, float* v, int iters)
+{
+    float bu = *u, bv = *v, cu = bu, cv = bv;
+    PatchFit f = fitPatch<true>(P, I1, px + cu, py + cv), best = f;
+    for (int it = 0; it < iters; ++it) {
+        float du = P.i11 * f.bx + P.i12 * f.by, dv = P.i12 * f.bx + P.i22 * f.by;
+        const float sl = du * du + dv * dv;     // limited step
+        if (sl > 4.f) {
+            const float k = 2.f / std::sqrt(sl);
+            du *= k;
+            dv *= k;
+        }
+        cu -= du;
+        cv -= dv;
+        f = fitPatch<true>(P, I1, px + cu, py + cv);
+        if (f.cost < best.cost) {
+            best = f;
+            bu = cu;
+            bv = cv;
+        } else if (f.cost > 1.5f * best.cost) {
+            break;
+        }
+        if (sl < 1e-4f) {
+            break;
+        }
+    }
+    *u = bu;
+    *v = bv;
+
+    return best;
+}
+
+inline void
+loadPatch(const Gray& I0, const Gray& gx, const Gray& gy, const Gray* W, int px, int py, Patch& P)
+{
+    const int w = I0.w;
+    float T[64], GX[64], GY[64], WW[64];
+    float sw = 0.f, st0 = 0.f, sgx = 0.f, sgy = 0.f, h11 = 0.f, h12 = 0.f, h22 = 0.f;
+    for (int j = 0; j < 8; ++j) {
+        const size_t row = (size_t)(py + j) * w + px;
+        std::memcpy(T + j * 8, &I0.d[row], 32);
+        std::memcpy(GX + j * 8, &gx.d[row], 32);
+        std::memcpy(GY + j * 8, &gy.d[row], 32);
+        if (W) {
+            std::memcpy(WW + j * 8, &W->d[row], 32);
+        }
+    }
+    if (!W) {
+        for (int k = 0; k < 64; ++k) { WW[k] = 1.f; }
+    }
+    std::memcpy(P.T, T, 256);
+    std::memcpy(P.GX, GX, 256);
+    std::memcpy(P.GY, GY, 256);
+    std::memcpy(P.W, WW, 256);
+    f4 a = set4(0.f), b = a, c = a, d = a, e = a, f = a, g = a;
+    for (int k = 0; k < 16; ++k) {
+        const f4 wx = P.W[k] * P.GX[k], wy = P.W[k] * P.GY[k];
+        a += P.W[k];
+        b += P.W[k] * P.T[k];
+        c += wx;
+        d += wy;
+        e += wx * P.GX[k];
+        f += wx * P.GY[k];
+        g += wy * P.GY[k];
+    }
+    sw = sum4(a); st0 = sum4(b); sgx = sum4(c); sgy = sum4(d); h11 = sum4(e); h12 = sum4(f); h22 = sum4(g);
+    P.sw = sw;
+    P.sgx = sgx;
+    P.sgy = sgy;
+    P.ok = sw >= 0.05f * 64.f;
+    P.m0 = P.ok ? st0 / sw : 0.f;
+    if (!P.ok) {
+        return;
+    }
+    // the mean is free (brightness changes): gradients without theirs. Flat patches stay where they are
+    const float reg = 1e-6f * sw + 1e-9f;
+    h11 += reg - sgx * sgx / sw;
+    h22 += reg - sgy * sgy / sw;
+    h12 -= sgx * sgy / sw;
+    const float det = h11 * h22 - h12 * h12;
+    if (det <= 1e-18f) {
+        P.ok = false;
+
+        return;
+    }
+    P.i11 = h22 / det;
+    P.i12 = -h12 / det;
+    P.i22 = h11 / det;
+}
 
 // one pyramid level: refines 'flow' (dense, in level pixels) from I0 to I1
 inline void
@@ -269,207 +433,184 @@ refineLevel(const Gray& I0, const Gray& I1, const Gray* W, Field& flow, std::vec
             const Params& prm, bool finest, const ParallelFor& pf)
 {
     const int w = I0.w, h = I0.h;
-    const int ps = std::min( 8, std::min(w, h) );
-    const int st = finest ? std::max(1, ps / 2 - 1) : std::max(1, ps / 2);   // 3 at the finest level, 4 above
+    if ( (w < 9) || (h < 9) ) {
+        conf.assign( (size_t)w * h, 0.f );
+
+        return;
+    }
+    const int ps = 8, st = finest ? 3 : 4;
     Gray gx, gy;
     gradients(I0, gx, gy, pf);
     const std::vector<int> xs = grid(w, ps, st), ys = grid(h, ps, st);
     const int nx = (int)xs.size(), ny = (int)ys.size();
-    std::vector<PatchResult> pr( (size_t)nx * ny );
+    std::vector<PatchResult> pr( (size_t)nx * ny ), pr2;
     const int iters = std::max(1, prm.iterations);
     const float half = 0.5f * (ps - 1);
 
+    const auto load = [&](Patch& P, int px, int py) { loadPatch(I0, gx, gy, W, px, py, P); };
+
     // ---- patch inverse search
     pf([&](int r0, int r1) {
-        std::vector<float> T( (size_t)ps * ps ), GX(T.size()), GY(T.size()), WW(T.size()), S(T.size());
+        Patch P;
         for (int r = r0; r < r1; ++r) {
             for (int c = 0; c < nx; ++c) {
                 PatchResult& out = pr[(size_t)r * nx + c];
                 const int px = xs[c], py = ys[r];
-                double sw = 0., st0 = 0.;
-                double h11 = 0., h12 = 0., h22 = 0.;
-                for (int j = 0, k = 0; j < ps; ++j) {
-                    const size_t row = (size_t)(py + j) * w + px;
-                    for (int i = 0; i < ps; ++i, ++k) {
-                        const float wt = W ? W->d[row + i] : 1.f;
-                        T[k] = I0.d[row + i];
-                        GX[k] = gx.d[row + i];
-                        GY[k] = gy.d[row + i];
-                        WW[k] = wt;
-                        sw += wt;
-                        st0 += wt * T[k];
-                        h11 += wt * GX[k] * GX[k];
-                        h12 += wt * GX[k] * GY[k];
-                        h22 += wt * GY[k] * GY[k];
-                    }
-                }
+                load(P, px, py);
                 float iu, iv;
                 flow.sample(px + half, py + half, &iu, &iv);
-                if ( sw < 0.05 * ps * ps ) {
-                    out = { iu, iv, 0.f, 0.f, 0.f };
+                if (!P.ok) {
+                    out = { iu, iv, P.m0, P.m0, 0.f, 0.f };
                     continue;
                 }
-                const float m0 = (float)(st0 / sw);
-                // tiny regularisation: flat patches keep their initial vector
-                const double reg = 1e-6 * sw + 1e-9;
-                h11 += reg;
-                h22 += reg;
-                const double det = h11 * h22 - h12 * h12;
-                if (det <= 1e-18) {
-                    out = { iu, iv, m0, m0, 0.f };
-                    continue;
-                }
-                const double i11 = h22 / det, i12 = -h12 / det, i22 = h11 / det;
-                auto evalCost = [&](float u, float v, float* mean1) {
-                    double s1 = 0.;
-                    for (int j = 0, k = 0; j < ps; ++j) {
-                        for (int i = 0; i < ps; ++i, ++k) {
-                            S[k] = I1.bil(px + i + u, py + j + v);
-                            s1 += WW[k] * S[k];
-                        }
-                    }
-                    const float m1 = (float)(s1 / sw);
-                    double cost = 0.;
-                    for (int k = 0; k < ps * ps; ++k) {
-                        const float e = (S[k] - m1) - (T[k] - m0);
-                        cost += WW[k] * e * e;
-                    }
-                    *mean1 = m1;
-
-                    return cost;
-                };
-                float bm1;
-                double c0 = evalCost(iu, iv, &bm1);
-                // candidates from the neighbourhood of the coarser estimate (catches objects whose
-                // motion the coarse level blurred into their surroundings)
+                // the start: the coarser estimate here or around here (objects whose motion the coarse level mixed with
+                // their surroundings)
+                float su = iu, sv = iv;
+                float c0 = fitPatch<false>(P, I1, px + su, py + sv).cost;
                 {
                     const float off = (float)ps * 1.5f;
                     const float cxs[8] = { off, -off, 0.f, 0.f, off, -off, off, -off };
                     const float cys[8] = { 0.f, 0.f, off, -off, off, off, -off, -off };
-                    float cu = iu, cv = iv, cm1 = bm1;
                     for (int q = 0; q < 8; ++q) {
                         float qu, qv;
                         flow.sample(px + half + cxs[q], py + half + cys[q], &qu, &qv);
-                        if ( (std::fabs(qu - cu) < 0.25f) && (std::fabs(qv - cv) < 0.25f) ) {
+                        if ( (std::fabs(qu - su) < 0.25f) && (std::fabs(qv - sv) < 0.25f) ) {
                             continue;
                         }
-                        float m1q;
-                        const double cq = evalCost(qu, qv, &m1q);
-                        if (cq < c0 * 0.98) {
+                        const float cq = fitPatch<false>(P, I1, px + qu, py + qv).cost;
+                        if (cq < c0 * 0.98f) {
                             c0 = cq;
-                            cu = qu;
-                            cv = qv;
-                            cm1 = m1q;
+                            su = qu;
+                            sv = qv;
                         }
                     }
-                    iu = cu;
-                    iv = cv;
-                    bm1 = cm1;
-                    evalCost(iu, iv, &bm1);   // S back to the chosen start
                 }
-                float u = iu, v = iv, bu = iu, bv = iv;
-                double best = c0;
-                for (int it = 0; it < iters; ++it) {
-                    // S holds I1 at the current vector (from the last evalCost)
-                    double s1 = 0.;
-                    for (int k = 0; k < ps * ps; ++k) {
-                        s1 += WW[k] * S[k];
-                    }
-                    const float m1 = (float)(s1 / sw);
-                    double bx = 0., by = 0.;
-                    for (int k = 0; k < ps * ps; ++k) {
-                        const float e = WW[k] * ( (S[k] - m1) - (T[k] - m0) );
-                        bx += GX[k] * e;
-                        by += GY[k] * e;
-                    }
-                    float du = (float)(i11 * bx + i12 * by), dv = (float)(i12 * bx + i22 * by);
-                    // limit the step (robust on strong non-linearity)
-                    const float sl = du * du + dv * dv;
-                    if (sl > 4.f) {
-                        const float k = 2.f / std::sqrt(sl);
-                        du *= k;
-                        dv *= k;
-                    }
-                    u -= du;
-                    v -= dv;
-                    float m1n;
-                    const double c = evalCost(u, v, &m1n);
-                    if (c < best) {
-                        best = c;
-                        bu = u;
-                        bv = v;
-                        bm1 = m1n;
-                    }
-                    if (du * du + dv * dv < 1e-4f) {
-                        break;
-                    }
-                }
+                float u = su, v = sv;
+                PatchFit f = descend(P, I1, px, py, &u, &v, iters);
                 // a patch that ran far away from its start is most likely wrong
-                if ( (bu - iu) * (bu - iu) + (bv - iv) * (bv - iv) > (float)(ps * ps) ) {
-                    bu = iu;
-                    bv = iv;
-                    evalCost(bu, bv, &bm1);
+                if ( (u - su) * (u - su) + (v - sv) * (v - sv) > (float)(ps * ps) ) {
+                    u = su;
+                    v = sv;
+                    f = fitPatch<false>(P, I1, px + u, py + v);
                 }
-                out = { bu, bv, m0, bm1, 1.f };
+                // nothing like it there: small things that move fast. Looks around, on the levels where that is cheap
+                if ( !finest && (w <= 640) && (f.cost > 2e-3f * P.sw) ) {
+                    float fu = u, fv = v, fc = f.cost;
+                    for (int dy = -8; dy <= 8; dy += 2) {
+                        for (int dx = -8; dx <= 8; dx += 2) {
+                            const float cq = fitPatch<false>(P, I1, px + iu + dx, py + iv + dy).cost;
+                            if (cq < fc) {
+                                fc = cq;
+                                fu = iu + dx;
+                                fv = iv + dy;
+                            }
+                        }
+                    }
+                    if (fc < 0.7f * f.cost) {
+                        const PatchFit g = descend(P, I1, px, py, &fu, &fv, iters);
+                        if (g.cost < 0.4f * f.cost) {
+                            u = fu;
+                            v = fv;
+                            f = g;
+                        }
+                    }
+                }
+                out = { u, v, P.m0, P.m0 + f.mean, 1.f, f.cost };
             }
         }
     }, ny);
+    // ---- the vectors that fit best go to the patches next to them
+    pr2 = pr;
+    pf([&](int r0, int r1) {
+        Patch P;
+        for (int r = r0; r < r1; ++r) {
+            for (int c = 0; c < nx; ++c) {
+                const PatchResult& me = pr[(size_t)r * nx + c];
+                if ( (me.ok <= 0.f) || (me.cost < 2e-4f * 64.f) ) {
+                    continue;
+                }
+                bool loaded = false;
+                float bu = me.u, bv = me.v, bc = me.cost;
+                for (int q = 0; q < 8; ++q) {
+                    static const int dx[8] = { -1, 1, 0, 0, -2, 2, 0, 0 }, dy[8] = { 0, 0, -1, 1, 0, 0, -2, 2 };
+                    const int cc = c + dx[q], rr = r + dy[q];
+                    if ( (cc < 0) || (rr < 0) || (cc >= nx) || (rr >= ny) ) {
+                        continue;
+                    }
+                    const PatchResult& n = pr[(size_t)rr * nx + cc];
+                    if ( (n.ok <= 0.f) || (n.cost > me.cost) || ( (std::fabs(n.u - bu) < 0.25f) && (std::fabs(n.v - bv) < 0.25f) ) ) {
+                        continue;
+                    }
+                    if (!loaded) {
+                        load(P, xs[c], ys[r]);
+                        loaded = true;
+                    }
+                    const float cq = fitPatch<false>(P, I1, xs[c] + n.u, ys[r] + n.v).cost;
+                    if (cq < 0.9f * bc) {
+                        bc = cq;
+                        bu = n.u;
+                        bv = n.v;
+                    }
+                }
+                if (bc < me.cost) {
+                    const PatchFit f = descend(P, I1, xs[c], ys[r], &bu, &bv, 4);
+                    pr2[(size_t)r * nx + c] = { bu, bv, me.m0, me.m0 + f.mean, 1.f, f.cost };
+                }
+            }
+        }
+    }, ny);
+    pr.swap(pr2);
 
     // ---- densify: every pixel averages the patches covering it, weighted by its own match error
-    std::vector<int> cx0(w), cx1(w), cy0(h), cy1(h);
-    for (int x = 0, a = 0; x < w; ++x) {
-        while ( (a < nx) && (xs[a] + ps <= x) ) {
-            ++a;
-        }
-        int b = a;
-        while ( (b < nx) && (xs[b] <= x) ) {
-            ++b;
-        }
-        cx0[x] = a;
-        cx1[x] = b;
-    }
-    for (int y = 0, a = 0; y < h; ++y) {
-        while ( (a < ny) && (ys[a] + ps <= y) ) {
-            ++a;
-        }
-        int b = a;
-        while ( (b < ny) && (ys[b] <= y) ) {
-            ++b;
-        }
-        cy0[y] = a;
-        cy1[y] = b;
-    }
     Field dense;
     dense.resize(w, h, flow.scale);
     conf.assign( (size_t)w * h, 0.f );
     pf([&](int y0, int y1) {
+        std::vector<float> su(w), sv(w), sw(w);
+        float s[8];
+        int r0 = 0;
         for (int y = y0; y < y1; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const size_t i = (size_t)y * w + x;
-                const float wpix = W ? W->d[i] : 1.f;
-                double su = 0., sv = 0., sw = 0.;
-                const float i0 = I0.d[i];
-                for (int r = cy0[y]; r < cy1[y]; ++r) {
-                    for (int c = cx0[x]; c < cx1[x]; ++c) {
-                        const PatchResult& p = pr[(size_t)r * nx + c];
-                        if (p.ok <= 0.f) {
-                            continue;
+            std::fill(su.begin(), su.end(), 0.f);
+            std::fill(sv.begin(), sv.end(), 0.f);
+            std::fill(sw.begin(), sw.end(), 0.f);
+            const float* i0 = &I0.d[(size_t)y * w];
+            const float* wp = W ? &W->d[(size_t)y * w] : NULL;
+            while ( (r0 < ny) && (ys[r0] + ps <= y) ) {
+                ++r0;
+            }
+            for (int r = r0; (r < ny) && (ys[r] <= y); ++r) {
+                for (int c = 0; c < nx; ++c) {
+                    const PatchResult& p = pr[(size_t)r * nx + c];
+                    if (p.ok <= 0.f) {
+                        continue;
+                    }
+                    const int px = xs[c];
+                    const float X = px + p.u, Y = y + p.v, fx = std::floor(X), fy = std::floor(Y), ax = X - fx, ay = Y - fy;
+                    row8(I1, (int)fx, (int)fy, (1.f - ax) * (1.f - ay), ax * (1.f - ay), (1.f - ax) * ay, ax * ay, s);
+                    const float dm = p.m0 - p.m1;
+                    for (int k = 0; k < 8; k += 4) {
+                        const f4 d = ld(s + k) - ld(i0 + px + k) + dm;
+                        // 1 / sqrt(d^2 + e^2): like 1 / max(|d|, e), smooth
+                        const f4 q = d * d + 1.6e-5f;
+                        f4 wt;
+                        for (int z = 0; z < 4; ++z) { wt[z] = 1.f / std::sqrt(q[z]); }
+                        if (wp) {
+                            wt *= ld(wp + px + k);
                         }
-                        const float e = std::fabs( (I1.bil(x + p.u, y + p.v) - p.m1) - (i0 - p.m0) );
-                        const float wt = wpix / std::max(e, 0.004f);
-                        su += wt * p.u;
-                        sv += wt * p.v;
-                        sw += wt;
+                        const f4 a = ld(&su[px + k]) + wt * p.u, b = ld(&sv[px + k]) + wt * p.v, e = ld(&sw[px + k]) + wt;
+                        std::memcpy(&su[px + k], &a, 16);
+                        std::memcpy(&sv[px + k], &b, 16);
+                        std::memcpy(&sw[px + k], &e, 16);
                     }
                 }
-                if (sw > 0.) {
-                    dense.u[i] = (float)(su / sw);
-                    dense.v[i] = (float)(sv / sw);
-                    conf[i] = (float)( sw / (sw + 25.) );
-                } else {
-                    dense.u[i] = flow.u[i];
-                    dense.v[i] = flow.v[i];
-                }
+            }
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (size_t)y * w + x;
+                const bool any = sw[x] > 0.f;
+                const float inv = any ? 1.f / sw[x] : 0.f;
+                dense.u[i] = any ? su[x] * inv : flow.u[i];
+                dense.v[i] = any ? sv[x] * inv : flow.v[i];
+                conf[i] = sw[x] / (sw[x] + 25.f);
             }
         }
     }, h);
@@ -478,37 +619,62 @@ refineLevel(const Gray& I0, const Gray& I1, const Gray* W, Field& flow, std::vec
     const int nSmooth = (int)std::lround( 1.f + prm.smoothness * (finest ? 6.f : 4.f) );
     const float lambda = 0.15f + prm.smoothness * 1.6f;
     const float inv2s = 1.f / (2.f * 0.03f * 0.03f);
-    std::vector<float> nw( (size_t)w * h * 2 );   // weights to the right and down neighbours
+    // weights to the right and down neighbours, with a border of zeros on the left and above; 1 / (sum of the weights)
+    const size_t stride = (size_t)w + 1;
+    std::vector<float> nr(stride * (h + 1), 0.f), nd(stride * (h + 1), 0.f), is( (size_t)w * h );
     pf([&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
+            const float* a = &I0.d[(size_t)y * w];
+            const float* b = y + 1 < h ? a + w : a;
+            float* r = &nr[(y + 1) * stride + 1];
+            float* d = &nd[(y + 1) * stride + 1];
             for (int x = 0; x < w; ++x) {
-                const size_t i = (size_t)y * w + x;
-                const float a = I0.d[i];
-                const float dr = (x + 1 < w) ? I0.d[i + 1] - a : 0.f;
-                const float dd = (y + 1 < h) ? I0.d[i + w] - a : 0.f;
-                nw[i * 2] = (x + 1 < w) ? lambda * std::exp(-dr * dr * inv2s) : 0.f;
-                nw[i * 2 + 1] = (y + 1 < h) ? lambda * std::exp(-dd * dd * inv2s) : 0.f;
+                const float dr = (x + 1 < w) ? a[x + 1] - a[x] : 0.f, dd = b[x] - a[x];
+                r[x] = (x + 1 < w) ? lambda * std::exp(-dr * dr * inv2s) : 0.f;
+                d[x] = (y + 1 < h) ? lambda * std::exp(-dd * dd * inv2s) : 0.f;
             }
         }
     }, h);
-    Field cur = dense, nxt = dense;
+    pf([&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const float* r = &nr[(y + 1) * stride + 1];
+            const float* d = &nd[(y + 1) * stride + 1];
+            const float* e = &nd[y * stride + 1];
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (size_t)y * w + x;
+                is[i] = 1.f / (conf[i] + r[x] + r[x - 1] + d[x] + e[x] + 1e-9f);
+            }
+        }
+    }, h);
+    Field cur = dense, nxt;
+    nxt.resize(w, h, flow.scale);
     for (int it = 0; it < nSmooth; ++it) {
         pf([&](int y0, int y1) {
-            for (int y = y0; y < y1; ++y) {
-                for (int x = 0; x < w; ++x) {
-                    const size_t i = (size_t)y * w + x;
-                    const float c = conf[i];
-                    float su = c * dense.u[i], sv = c * dense.v[i], sw = c;
-                    if (x > 0) { const float k = nw[(i - 1) * 2]; su += k * cur.u[i - 1]; sv += k * cur.v[i - 1]; sw += k; }
-                    if (x + 1 < w) { const float k = nw[i * 2]; su += k * cur.u[i + 1]; sv += k * cur.v[i + 1]; sw += k; }
-                    if (y > 0) { const float k = nw[(i - w) * 2 + 1]; su += k * cur.u[i - w]; sv += k * cur.v[i - w]; sw += k; }
-                    if (y + 1 < h) { const float k = nw[i * 2 + 1]; su += k * cur.u[i + w]; sv += k * cur.v[i + w]; sw += k; }
-                    if (sw > 1e-9f) {
-                        nxt.u[i] = su / sw;
-                        nxt.v[i] = sv / sw;
-                    } else {
-                        nxt.u[i] = cur.u[i];
-                        nxt.v[i] = cur.v[i];
+            for (int comp = 0; comp < 2; ++comp) {
+                const float* C = comp ? cur.v.data() : cur.u.data();
+                const float* D = comp ? dense.v.data() : dense.u.data();
+                float* O = comp ? nxt.v.data() : nxt.u.data();
+                for (int y = y0; y < y1; ++y) {
+                    const size_t o = (size_t)y * w;
+                    const float* r = &nr[(y + 1) * stride + 1];
+                    const float* d = &nd[(y + 1) * stride + 1];
+                    const float* e = &nd[y * stride + 1];
+                    const float* m = C + o;
+                    const float* up = y > 0 ? m - w : m;
+                    const float* dn = y + 1 < h ? m + w : m;
+                    const float* k = &conf[o];
+                    const float* n = &is[o];
+                    O[o] = (k[0] * D[o] + 1e-9f * m[0] + r[0] * m[1] + e[0] * up[0] + d[0] * dn[0]) * n[0];
+                    float* q = O + o;
+                    const float* t = D + o;
+                    int x = 1;
+                    for (; x + 4 < w; x += 4) {
+                        const f4 z = ( ld(k + x) * ld(t + x) + ld(m + x) * 1e-9f + ld(r + x) * ld(m + x + 1) + ld(r + x - 1) * ld(m + x - 1) +
+                                       ld(e + x) * ld(up + x) + ld(d + x) * ld(dn + x) ) * ld(n + x);
+                        std::memcpy(q + x, &z, 16);
+                    }
+                    for (; x < w; ++x) {
+                        q[x] = (k[x] * t[x] + 1e-9f * m[x] + r[x] * m[std::min(w - 1, x + 1)] + r[x - 1] * m[x - 1] + e[x] * up[x] + d[x] * dn[x]) * n[x];
                     }
                 }
             }
