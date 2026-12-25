@@ -14,7 +14,7 @@ echo '#define SHIBOKEN_VERSION "0"
 bad=0
 for f in "$@"; do
     : > "$S/moc_$(basename "$f")"
-    g++ -std=c++17 -fsyntax-only -I/tmp/mocstub -I"$S" -fPIC -w -DOFX_EXTENSIONS_NUKE -DOFX_EXTENSIONS_NATRON -DOFX_EXTENSIONS_TUTTLE -DOFX_EXTENSIONS_VEGAS -DOFX_SUPPORTS_PARAMETRIC \
+    g++ -std=c++17 -fsyntax-only -I/tmp/mocstub -I"$S" -fPIC -w -DOFX_EXTENSIONS_NUKE -DOFX_EXTENSIONS_NATRON -DOFX_EXTENSIONS_TUTTLE -DOFX_EXTENSIONS_VEGAS -DOFX_SUPPORTS_PARAMETRIC -DOFX_SUPPORTS_OPENGLRENDER -DOFX_SUPPORTS_MULTITHREAD -DOFX_SUPPORTS_DIALOG \
         $(pkg-config --cflags Qt5Core Qt5Network Qt5Concurrent Qt5Widgets Qt5OpenGL cairo) $(python3-config --includes) \
         -I. -IEngine -IGui -IGlobal -Ilibs -Ilibs/OpenFX/include -Ilibs/OpenFX/HostSupport/include -Ilibs/OpenFX_extensions \
         -Ilibs/SequenceParsing -Ilibs/hopscotch-map/src -Ilibs/libtess -Ilibs/Eigen3 -IGlobal/gladRel/include "$f" > "$S/out" 2>&1

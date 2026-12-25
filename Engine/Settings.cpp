@@ -54,6 +54,7 @@
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/SolvfxLocalCopies.h"
 #include "Engine/StandardPaths.h"
 #include "Engine/Utils.h"
 #include "Engine/ViewIdx.h"
@@ -1438,6 +1439,27 @@ Settings::initializeKnobsCaching()
     _diskCachePath->setHintToolTip( diskCacheTt + QLatin1Char('\n') + diskCacheTt2 );
     _cachingTab->addKnob(_diskCachePath);
 
+    // SOLVFX: local copies of network files (SolvfxLocalCopies.h)
+    _solvfxLocalCopies = AppManager::createKnob<KnobBool>( this, tr("Copy network files to a local disk") );
+    _solvfxLocalCopies->setName("solvfxLocalCopies");
+    _solvfxLocalCopies->setHintToolTip( tr("The files of the Read nodes that are on a network drive are copied to this computer in the background, and read from there "
+                                           "once each copy is complete. The comp always keeps the original paths. "
+                                           "Each Read can change it with its \"local copy\" parameter.") );
+    _cachingTab->addKnob(_solvfxLocalCopies);
+    _solvfxLocalCopiesGB = AppManager::createKnob<KnobInt>( this, tr("Maximum size of the local copies (GiB)") );
+    _solvfxLocalCopiesGB->setName("solvfxLocalCopiesGB");
+    _solvfxLocalCopiesGB->disableSlider();
+    _solvfxLocalCopiesGB->setMinimum(1);
+    _solvfxLocalCopiesGB->setMaximum(100000);
+    _solvfxLocalCopiesGB->setHintToolTip( tr("When it is full, the copies of the shots that were not opened for the longest time are deleted. "
+                                             "20 GiB of the disk always stay free.") );
+    _cachingTab->addKnob(_solvfxLocalCopiesGB);
+    _solvfxLocalCopiesPath = AppManager::createKnob<KnobPath>( this, tr("Folder of the local copies") );
+    _solvfxLocalCopiesPath->setName("solvfxLocalCopiesPath");
+    _solvfxLocalCopiesPath->setMultiPath(false);
+    _solvfxLocalCopiesPath->setHintToolTip( tr("Choose a folder on your fastest disk. Empty: %1").arg( defaultLocation + QString::fromUtf8("/LocalFiles") ) );
+    _cachingTab->addKnob(_solvfxLocalCopiesPath);
+
     _wipeDiskCache = AppManager::createKnob<KnobButton>( this, tr("Wipe Disk Cache") );
     _wipeDiskCache->setHintToolTip( tr("Cleans-up all caches, deleting all folders that may contain cached data. "
                                        "This is provided in case %1 lost track of cached images "
@@ -1660,6 +1682,8 @@ Settings::setDefaultValues()
     _aggressiveCaching->setDefaultValue(false);
     _maxRAMPercent->setDefaultValue(30, 0); // SOLVFX: 30% node cache + 30% playback cache (was 50% + a 5 GiB playback cache)
     _solvfxHalfFloatCache->setDefaultValue(true);
+    _solvfxLocalCopies->setDefaultValue(true);
+    _solvfxLocalCopiesGB->setDefaultValue(100);
     _unreachableRAMPercent->setDefaultValue(20); // see https://github.com/NatronGitHub/Natron/issues/486
     _maxViewerDiskCacheGB->setDefaultValue(0, 0); // SOLVFX: 0 = automatic (40% of RAM)
     _maxDiskCacheNodeGB->setDefaultValue(10, 0);
@@ -2432,6 +2456,8 @@ Settings::onKnobValueChanged(KnobI* k,
         }
     } else if ( k == _solvfxHalfFloatCache.get() ) {
         appPTR->solvfxSetHalfFloatCache( _solvfxHalfFloatCache->getValue() );
+    } else if ( ( k == _solvfxLocalCopies.get() ) || ( k == _solvfxLocalCopiesGB.get() ) || ( k == _solvfxLocalCopiesPath.get() ) ) {
+        solvfxApplyLocalCopies();
     } else if ( k == _maxRAMPercent.get() ) {
         if (!_restoringSettings) {
             appPTR->setApplicationsCachesMaximumMemoryPercent( getRamMaximumPercent() );
@@ -2711,6 +2737,23 @@ bool
 Settings::solvfxHalfFloatCache() const
 {
     return _solvfxHalfFloatCache->getValue();
+}
+
+void
+Settings::solvfxApplyLocalCopies() const
+{
+    SolvfxLocalCopies* copies = SolvfxLocalCopies::instance();
+    if (!copies) {
+        return;
+    }
+    QString folder = QString::fromUtf8( _solvfxLocalCopiesPath->getValue().c_str() );
+    if ( folder.isEmpty() ) {
+        folder = StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) + QString::fromUtf8("/LocalFiles");
+    }
+    while ( folder.endsWith( QLatin1Char('/') ) ) {
+        folder.chop(1);
+    }
+    copies->configure( _solvfxLocalCopies->getValue(), folder, (U64)_solvfxLocalCopiesGB->getValue() * 1024 * 1024 * 1024 );
 }
 
 double

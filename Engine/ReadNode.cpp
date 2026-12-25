@@ -26,6 +26,8 @@
 #include "ReadNode.h"
 #include "Engine/SolvfxKnobOrder.h"
 
+#include <algorithm>
+#include <atomic>
 #include <sstream> // stringstream
 
 #include "Global/QtCompat.h"
@@ -61,7 +63,9 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
 #include "Engine/Project.h"
+#include "Engine/SolvfxLocalCopies.h"
 #include "Engine/SolvfxPathVars.h"
+#include "Engine/TimeLine.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/KnobSerialization.h" // createDefaultValueForParam
 #include "Engine/Plugin.h"
@@ -246,6 +250,11 @@ public:
 
     bool wasCreatedAsHiddenNode;
 
+    // SOLVFX: local copies
+    KnobChoiceWPtr localCopyKnob;
+    KnobStringWPtr localCopyStatusKnob;
+    std::string localCopyOf;    // files asked for
+    std::atomic<bool> localCopyLater;
 
     ReadNodePrivate(ReadNode* publicInterface)
     : _publicInterface(publicInterface)
@@ -261,6 +270,7 @@ public:
     , creatingReadNode(0)
     , lastPluginIDCreated()
     , wasCreatedAsHiddenNode(false)
+    , localCopyLater(false)
     {
     }
 
@@ -325,6 +335,9 @@ ReadNode::ReadNode(NodePtr n)
 
 ReadNode::~ReadNode()
 {
+    if ( SolvfxLocalCopies* copies = SolvfxLocalCopies::instance() ) {
+        copies->removeClient(this);
+    }
 }
 
 NodePtr
@@ -408,6 +421,7 @@ ReadNodePrivate::placeReadNodeKnobsInPage()
             "solvfxAbsPath", kParamFilename, kParamProxy, kParamProxyThreshold, kParamOriginalProxyScale, kParamCustomProxyScale,
             kParamFirstFrame, kParamBefore, kParamLastFrame, kParamAfter, kParamOnMissingFrame, kParamFrameMode,
             kParamStartingTime, kParamTimeOffset, kParamOriginalFrameRange, kParamTimeDomainUserEdited,
+            "solvfxLocalCopy", "solvfxLocalCopyStatus",
             "solvfxSepReadColor",
             kOCIOParamInputSpaceChoice, kOCIOParamInputSpace, kOCIOParamOutputSpaceChoice, kOCIOParamOutputSpace, kParamInputSpaceSet,
             kParamFilePremult, kParamOutputPremult, kParamOutputComponents,
@@ -1122,6 +1136,110 @@ ReadNode::purgeCaches()
     if (p) {
         p->getEffectInstance()->purgeCaches();
     }
+    // SOLVFX: reload: are the copies still like the originals?
+    if ( SolvfxLocalCopies* copies = SolvfxLocalCopies::instance() ) {
+        copies->recheck(this);
+    }
+}
+
+void
+ReadNode::solvfxLocalCopyLater()
+{
+    if ( SolvfxLocalCopies::instance() && !_imp->localCopyLater.exchange(true) ) {
+        QMetaObject::invokeMethod(this, "solvfxRefreshLocalCopy", Qt::QueuedConnection);
+    }
+}
+
+void
+ReadNode::solvfxRefreshLocalCopy()
+{
+    _imp->localCopyLater = false;
+    SolvfxLocalCopies* copies = SolvfxLocalCopies::instance();
+    KnobFilePtr f = _imp->inputFileKnob.lock();
+    KnobChoicePtr mode = _imp->localCopyKnob.lock();
+    NodePtr node = getNode();
+    AppInstancePtr app = getApp();
+    if (!copies || !f || !mode || !node || !app || _imp->wasCreatedAsHiddenNode) {
+        return;
+    }
+    const int m = mode->getValue();     // 0 auto, 1 on, 2 off
+    std::string pattern = f->getValue();
+    app->getProject()->canonicalizePath(pattern);
+    const bool sequence = (pattern.find('#') != std::string::npos) || (pattern.find('%') != std::string::npos);
+    int first = 0, last = 0;
+    if (sequence) {
+        KnobIntPtr range = std::dynamic_pointer_cast<KnobInt>( getKnobByName(kParamOriginalFrameRange) );
+        if (range) {
+            first = range->getValue(0);
+            last = range->getValue(1);
+        }
+    }
+    const std::vector<std::string>& views = app->getProject()->getProjectViewNames();
+    const bool wanted = !pattern.empty() && (m != 2) && node->isActivated() && (last >= first) && ( (double)last - first < 200000. );
+    std::ostringstream key;
+    if (wanted) {
+        key << pattern << '|' << m << '|' << first << '|' << last << '|' << views.size();
+    }
+    if (key.str() == _imp->localCopyOf) {
+        return;
+    }
+    _imp->localCopyOf = key.str();
+    if (!wanted) {
+        copies->removeClient(this);
+        solvfxShowLocalCopy();
+
+        return;
+    }
+    // from the current frame on, then the ones before it
+    const int now = std::max( first, std::min( last, (int)app->getTimeLine()->currentFrame() ) );
+    std::vector<std::string> files;
+    for (int i = 0; i <= last - first; ++i) {
+        const int t = now + i <= last ? now + i : first + (now + i - last - 1);
+        for (std::size_t v = 0; v < std::max( (std::size_t)1, views.size() ); ++v) {
+            std::string file = f->getFileName( t, ViewIdx( (int)v ) );   // the same steps as OfxStringInstance::get
+            app->getProject()->canonicalizePath(file);
+            files.push_back(file);
+        }
+    }
+    copies->setFiles( this, files, m == 1 ? SolvfxLocalCopies::ePolicyAlways : SolvfxLocalCopies::ePolicyAuto, [this]() {
+        QMetaObject::invokeMethod(this, "solvfxShowLocalCopy", Qt::QueuedConnection);
+    } );
+}
+
+void
+ReadNode::solvfxShowLocalCopy()
+{
+    SolvfxLocalCopies* copies = SolvfxLocalCopies::instance();
+    KnobStringPtr label = _imp->localCopyStatusKnob.lock();
+    if (!copies || !label) {
+        return;
+    }
+    const SolvfxLocalCopies::Status s = copies->status(this);
+    const int there = s.total - s.missing;
+    const double gb = s.bytes / (1024. * 1024. * 1024.);
+    const QString size = gb >= 1. ? QString::number(gb, 'f', 1) + QString::fromUtf8(" GB") : QString::number(gb * 1024., 'f', 0) + QString::fromUtf8(" MB");
+    QString t;
+    if ( (s.total == 0) || (there == 0) ) {
+        // nothing to say
+    } else if (s.off) {
+        t = tr("off in the preferences");
+    } else if (s.onLocalDisk == there) {
+        t = tr("not needed: the files are on a local disk");
+    } else if (s.ready == there) {
+        t = tr("ready (%1)").arg(size);
+    } else if (s.waiting > 0) {
+        t = there == 1 ? tr("copying: %1 %").arg( (int)(s.part * 100.) ) : tr("copying: %1 of %2 files (%3)").arg(s.ready).arg(there).arg(size);
+    } else if (s.full) {
+        t = tr("no more room: %1 of %2 files copied (see Preferences > Caching)").arg(s.ready).arg(there);
+    } else if (s.failed > 0) {
+        t = tr("%1 files could not be copied, the originals are used").arg(s.failed);
+    } else {
+        t = tr("deleted: press Reload to copy again");
+    }
+    const std::string v = t.toStdString();
+    if (label->getValue() != v) {
+        label->setValue(v);
+    }
 }
 
 StatusEnum
@@ -1139,6 +1257,7 @@ ReadNode::onMetadataRefreshed(const NodeMetadata& metadata)
         p->getEffectInstance()->setMetadataInternal(metadata);
         p->getEffectInstance()->onMetadataRefreshed(metadata);
     }
+    solvfxLocalCopyLater();
 }
 
 
@@ -1219,6 +1338,32 @@ ReadNode::initializeKnobs()
         _imp->readNodeKnobs.push_back(reload);
     }
     solvfxCreateAbsPathKnob(this, controlpage);
+    {
+        KnobChoicePtr local = AppManager::createKnob<KnobChoice>( this, tr("local copy") );
+        local->setName("solvfxLocalCopy");
+        std::vector<ChoiceOption> o;
+        o.push_back( ChoiceOption("auto", "auto", "") );
+        o.push_back( ChoiceOption("on", "on", "") );
+        o.push_back( ChoiceOption("off", "off", "") );
+        local->populateChoices(o);
+        local->setAnimationEnabled(false);
+        local->setEvaluateOnChange(false);
+        local->setAddNewLine(false);
+        local->setHintToolTip( tr("Copies the files to a local disk in the background and reads them from there, for smooth playback of plates on "
+                                  "the network. auto: only files on a network drive. on: always (slow local disks too). off: never. "
+                                  "Folder and size: Preferences > Caching. After the files change on the server: Reload.") );
+        controlpage->addKnob(local);
+        _imp->localCopyKnob = local;
+        _imp->readNodeKnobs.push_back(local);
+        KnobStringPtr status = AppManager::createKnob<KnobString>( this, std::string() );
+        status->setName("solvfxLocalCopyStatus");
+        status->setAsLabel();
+        status->setIsPersistent(false);
+        status->setEvaluateOnChange(false);
+        controlpage->addKnob(status);
+        _imp->localCopyStatusKnob = status;
+        _imp->readNodeKnobs.push_back(status);
+    }
 
     KnobChoicePtr pluginSelector = AppManager::createKnob<KnobChoice>( this, tr("Decoder") );
     pluginSelector->setAnimationEnabled(false);
@@ -1262,6 +1407,11 @@ void
 ReadNode::onEffectCreated(bool mayCreateFileDialog,
                           const CreateNodeArgs& args)
 {
+    // SOLVFX: deleted and brought back by undo: the copying stops and goes on
+    QObject::connect( getNode().get(), SIGNAL(activated(bool)), this, SLOT(solvfxRefreshLocalCopy()), Qt::UniqueConnection );
+    QObject::connect( getNode().get(), SIGNAL(deactivated(bool)), this, SLOT(solvfxRefreshLocalCopy()), Qt::UniqueConnection );
+    solvfxLocalCopyLater();
+
     //If we already loaded the Reader, do not do anything
     NodePtr p = getEmbeddedReader();
     if (p) {
@@ -1330,6 +1480,13 @@ ReadNode::knobChanged(KnobI* k,
 {
     bool ret =  true;
 
+    if ( (reason != eValueChangedReasonTimeChanged) && ( ( k == _imp->inputFileKnob.lock().get() ) || ( k == _imp->localCopyKnob.lock().get() ) ||
+                                                         (k->getName() == kParamOriginalFrameRange) ) ) {
+        solvfxLocalCopyLater();
+        if ( k == _imp->localCopyKnob.lock().get() ) {
+            return true;
+        }
+    }
     if ( (k->getName() == "solvfxAbsPath") && (reason != eValueChangedReasonTimeChanged) ) {
         // restored from a comp: it may define a missing path variable, then reload the file
         KnobFilePtr f = _imp->inputFileKnob.lock();

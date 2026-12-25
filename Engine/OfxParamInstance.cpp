@@ -47,6 +47,7 @@
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxClipInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
+#include "Engine/SolvfxLocalCopies.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/Curve.h"
 #include "Engine/OfxOverlayInteract.h"
@@ -3929,6 +3930,10 @@ OfxStringInstance::get(OfxTime time,
     if (fileKnob) {
         str = fileKnob->getFileName( std::floor(time + 0.5), fileKnob->getCurrentView() );
         projectEnvVar_getProxy(str);
+        // SOLVFX: the local copy of a file on a network drive, once it is complete
+        if ( SolvfxLocalCopies* copies = SolvfxLocalCopies::instance() ) {
+            str = copies->resolve(str);
+        }
     } else if (outputFileKnob) {
         str = outputFileKnob->generateFileNameAtTime( std::floor(time + 0.5), outputFileKnob->getCurrentView() ).toStdString();
         projectEnvVar_getProxy(str);

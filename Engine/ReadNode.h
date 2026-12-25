@@ -156,6 +156,15 @@ private:
                                       ViewIdx view,
                                       RoIMap* ret) OVERRIDE FINAL;
     virtual FramesNeededMap getFramesNeeded(double time, ViewIdx view) OVERRIDE WARN_UNUSED_RETURN;
+    // SOLVFX: local copies of network files (SolvfxLocalCopies.h). Any thread: the slots run later, on the main thread
+    void solvfxLocalCopyLater();
+
+private Q_SLOTS:
+
+    void solvfxRefreshLocalCopy();
+    void solvfxShowLocalCopy();
+
+private:
     std::unique_ptr<ReadNodePrivate> _imp;
 };
 

@@ -717,6 +717,12 @@ Gui::createMenuActions()
     _imp->cacheMenu->addAction(_imp->actionClearPlayBackCache);
     _imp->cacheMenu->addAction(_imp->actionClearNodeCache);
     _imp->cacheMenu->addAction(_imp->actionClearAllCaches);
+    {
+        // SOLVFX: copies of network files (Read > local copy)
+        QAction* a = new QAction(tr("Delete Local Copies"), this);
+        _imp->cacheMenu->addAction(a);
+        QObject::connect( a, SIGNAL(triggered()), appPTR, SLOT(solvfxDeleteLocalCopies()) );
+    }
     _imp->cacheMenu->addSeparator();
     _imp->cacheMenu->addAction(_imp->actionClearPluginsLoadingCache);
 

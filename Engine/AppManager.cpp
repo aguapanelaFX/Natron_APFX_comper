@@ -466,6 +466,7 @@ AppManager::~AppManager()
     QThreadPool::globalInstance()->waitForDone();
 
     _imp->_cachePacker.reset();
+    _imp->_localCopies.reset();
 
     ///Kill caches now because decreaseNCacheFilesOpened can be called
     if (_imp->_nodeCache) {
@@ -970,6 +971,11 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
             _imp->_cachePacker->setEnabled( _imp->_settings->solvfxHalfFloatCache() );
             _imp->_cachePacker->start(QThread::LowPriority);
         }
+        if ( !isBackground() ) {
+            _imp->_localCopies.reset( new SolvfxLocalCopies );
+            _imp->_settings->solvfxApplyLocalCopies();
+            _imp->_localCopies->start(QThread::LowPriority);
+        }
         _imp->_diskCache = std::make_shared<Cache<Image> >("DiskCache", NATRON_CACHE_VERSION, maxDiskCacheNode, 0.);
         _imp->_viewerCache = std::make_shared<Cache<FrameEntry> >("ViewerCache", NATRON_CACHE_VERSION, viewerCacheSize, 0.);
         _imp->setViewerCacheTileSize();
@@ -1411,6 +1417,14 @@ AppManager::writeToOutputPipe(const QString & longMessage,
     _imp->_backgroundIPC->writeToOutputChannel(shortMessage);
 
     return true;
+}
+
+void
+AppManager::solvfxDeleteLocalCopies()
+{
+    if (_imp->_localCopies) {
+        _imp->_localCopies->deleteCopies();
+    }
 }
 
 void

@@ -113,6 +113,7 @@ public:
 
     double getUnreachableRamPercent() const;
     bool solvfxHalfFloatCache() const;
+    void solvfxApplyLocalCopies() const; // preferences -> SolvfxLocalCopies
 
     bool getColorPickerLinear() const;
 
@@ -538,6 +539,9 @@ private:
     ///10% seems a reasonable value.
     KnobIntPtr _unreachableRAMPercent;
     KnobBoolPtr _solvfxHalfFloatCache;
+    KnobBoolPtr _solvfxLocalCopies;
+    KnobIntPtr _solvfxLocalCopiesGB;
+    KnobPathPtr _solvfxLocalCopiesPath;
     KnobStringPtr _unreachableRAMLabel;
 
     ///The total disk space allowed for all Natron's caches

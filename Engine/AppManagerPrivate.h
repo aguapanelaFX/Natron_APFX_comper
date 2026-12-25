@@ -73,6 +73,7 @@ GCC_DIAG_ON(deprecated)
 #endif
 
 #include "Engine/SolvfxCachePacker.h"
+#include "Engine/SolvfxLocalCopies.h"
 #include "Engine/EngineFwd.h"
 
 NATRON_NAMESPACE_ENTER
@@ -101,6 +102,7 @@ public:
     std::unique_ptr<OfxHost> ofxHost; //< OpenFX host
     std::unique_ptr<KnobFactory> _knobFactory; //< knob maker
     ImageCachePtr _nodeCache; //< Images cache
+    std::unique_ptr<SolvfxLocalCopies> _localCopies; //< SOLVFX: network files copied to a local disk
     std::unique_ptr<SolvfxCachePacker> _cachePacker; //< SOLVFX: packs its unused images as half floats
     ImageCachePtr _diskCache; //< Images disk cache (used by DiskCache nodes)
     FrameEntryCachePtr _viewerCache; //< Viewer textures cache

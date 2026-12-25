@@ -152,6 +152,7 @@ SOURCES += \
     NodeMain.cpp \
     SolvfxCachePacker.cpp \
     SolvfxHalf.cpp \
+    SolvfxLocalCopies.cpp \
     NodeMetadata.cpp \
     NodeName.cpp \
     NodeOverlay.cpp \
@@ -399,6 +400,7 @@ HEADERS += \
     SolvfxCachePacker.h \
     SolvfxCachePolicy.h \
     SolvfxHalf.h \
+    SolvfxLocalCopies.h \
     RotoContext.h \
     RotoContextPrivate.h \
     RotoContextSerialization.h \

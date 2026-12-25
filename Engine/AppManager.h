@@ -622,6 +622,9 @@ public Q_SLOTS:
 
     void clearPluginsLoadedCache();
 
+    // SOLVFX: the local copies of network files (SolvfxLocalCopies.h)
+    void solvfxDeleteLocalCopies();
+
     void clearAllCaches();
 
     // SOLVFX: release cleared cache memory back to the system
