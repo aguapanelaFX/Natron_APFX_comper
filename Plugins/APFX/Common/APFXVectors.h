@@ -327,6 +327,59 @@ rescue(Field& f, const std::vector<float>& like, const Gray& now, const Gray& re
     }, f.h);
 }
 
+// Motion to the next and from the previous frame, made whole: what is covered in one of the two frames is seen in the
+// other one, so each direction completes the other. next: frame -> next and back; prev: frame -> previous and back. One
+// of them may be null (ends of the shot). Results on the grid of the fields: fwd to the next, bwd to the previous frame
+inline void
+bothWays(const APFXFlow::PairFlows* next, const APFXFlow::PairFlows* prev, Field* fwd, Field* bwd, std::vector<float>* seen, const ParallelFor& pf)
+{
+    const Field& any = next ? next->f01 : prev->f01;
+    const int w = any.w, h = any.h;
+    const size_t n = (size_t)w * h;
+    fwd->resize(w, h, any.scale);
+    bwd->resize(w, h, any.scale);
+    std::vector<float> k(n);
+    if (seen) {
+        seen->assign(n * 2, 1.f);
+    }
+    const auto agree = [&](const Field& F, const Field& R, int x, int y) {
+        const size_t i = (size_t)y * w + x;
+        const float X = x + F.u[i], Y = y + F.v[i];
+        if ( (X < -0.5f) || (Y < -0.5f) || (X > w - 0.5f) || (Y > h - 0.5f) ) {
+            return 0.f;
+        }
+        float bu, bv;
+        R.sample(X, Y, &bu, &bv);
+        const float eu = F.u[i] + bu, ev = F.v[i] + bv, tol = 0.6f + 0.05f * std::sqrt(F.u[i] * F.u[i] + F.v[i] * F.v[i]);
+
+        return std::exp( -(eu * eu + ev * ev) / (tol * tol) );
+    };
+    pf([&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (size_t)y * w + x;
+                const float a = next ? agree(next->f01, next->f10, x, y) : 0.f, b = prev ? agree(prev->f01, prev->f10, x, y) : 0.f;
+                const float fu = next ? next->f01.u[i] : 0.f, fv = next ? next->f01.v[i] : 0.f;
+                const float bu = prev ? prev->f01.u[i] : 0.f, bv = prev ? prev->f01.v[i] : 0.f;
+                // how much of its own direction each one keeps
+                const float ka = std::max( ramp(0.2f, 0.6f, a), (b <= a) && next ? 1.f : 0.f ), kb = std::max( ramp(0.2f, 0.6f, b), (a <= b) && prev ? 1.f : 0.f );
+                fwd->u[i] = fu * ka - bu * (1.f - ka);
+                fwd->v[i] = fv * ka - bv * (1.f - ka);
+                bwd->u[i] = bu * kb - fu * (1.f - kb);
+                bwd->v[i] = bv * kb - fv * (1.f - kb);
+                k[i] = ramp( 0.1f, 0.4f, std::max(a, b) );
+                if (seen) {
+                    (*seen)[i * 2] = next ? a : 1.f;
+                    (*seen)[i * 2 + 1] = prev ? b : 1.f;
+                }
+            }
+        }
+    }, h);
+    std::vector<float> k2 = k;
+    fillWeak(fwd->u, fwd->v, k, w, h, pf);
+    fillWeak(bwd->u, bwd->v, k2, w, h, pf);
+}
+
 // ---------------------------------------------------------------- one step
 
 struct Step
