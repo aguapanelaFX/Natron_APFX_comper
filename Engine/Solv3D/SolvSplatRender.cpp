@@ -86,6 +86,16 @@ struct Dot
     float cut;                      // largest squared distance that is seen
     float mx, my;                   // motion
     int item;
+    int stamp;                      // particles with a picture: place in the list of stamps, or -1
+};
+
+// the picture of a particle
+struct Stamp
+{
+    const APFXParticles::Sprite* sprite;
+    float m[4];                     // pixels from the centre -> -1..1 of the picture
+    float wx, wy;                   // its way (motion blur)
+    int level, variant, steps;
 };
 
 // colours of the files -> linear
@@ -127,13 +137,17 @@ struct Projector
 };
 
 void
-makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion, bool linearFirst, int threads, std::vector<std::vector<Dot> >* parts)
+makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion, bool linearFirst, int threads, std::vector<std::vector<Dot> >* parts, std::vector<std::vector<Stamp> >* stamps)
 {
     const Splats& S = *it.splats;
     const Projector P(it.pixel * it.world);
     const Mat4 nextM = (it.nextPixel ? *it.nextPixel : it.pixel) * (it.nextWorld ? *it.nextWorld : it.world);
     const Projector N(nextM);
-    const bool moves = it.nextPixel || it.nextWorld;
+    // particles fly on their own; without steps in the renderer they blur themselves
+    const bool flies = S.vel.size() == S.count * 3, alone = flies && (s.motionTo == s.motionFrom) && (S.shutter > 0.);
+    const double fly = alone && (it.nextFrames == 0.) ? 1. : it.nextFrames;
+    const APFXParticles::Sprite* const sprite = it.sprite && (S.roll.size() == S.count) && (S.variant.size() == S.count) ? it.sprite.get() : nullptr;
+    const bool moves = it.nextPixel || it.nextWorld || alone;
     const Vec3 eye = it.world.inverse().point(it.eye);
     const double W = s.width, H = s.height, ks = it.size;
     const double half = 0.5 * std::max(W, H);
@@ -147,10 +161,11 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
     };
     const bool filtered = s.antialias || S.antialiased;
     const float tint[3] = { (float)it.tint.x, (float)it.tint.y, (float)it.tint.z };
-    const bool smear = moves && (s.motionTo != s.motionFrom);
-    const double mid = (s.motionFrom + s.motionTo) * 0.5, len = s.motionTo - s.motionFrom;
+    const bool smear = moves && ( alone || (s.motionTo != s.motionFrom) );
+    const double mid = alone ? 0. : (s.motionFrom + s.motionTo) * 0.5, len = alone ? S.shutter / std::fabs(fly) : s.motionTo - s.motionFrom;
     const int G = 8192, blocks = (int)( (S.count + G - 1) / G );
     parts->assign( blocks, std::vector<Dot>() );
+    stamps->assign( sprite ? blocks : 0, std::vector<Stamp>() );
     parallel(blocks, threads, 1, [&](int ba, int bb, int) {
         for (int block = ba; block < bb; ++block) {
             std::vector<Dot>& out = (*parts)[block];
@@ -201,6 +216,36 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                 Dot d;
                 d.mx = d.my = 0.f;
                 double before = -1.;
+                d.stamp = -1;
+                Stamp stamp;
+                bool pictured = false;
+                float mean[4] = { 1.f, 1.f, 1.f, 1.f };
+                if (sprite) {
+                    std::memcpy( mean, &sprite->mean[(size_t)(S.variant[i] % sprite->variants) * 4], sizeof(mean) );
+                    double cxx = xx, cyy = yy, cxy = xy;
+                    if (s.focusScale > 0.) {
+                        const double r = std::min( 0.25 * half, s.focusScale * std::fabs(1. / s.focus - 1. / h[2]) );
+                        cxx += r * r * 0.25;
+                        cyy += r * r * 0.25;
+                    }
+                    const double det = cxx * cyy - cxy * cxy, small_ = std::sqrt( std::sqrt( std::max(0., det) ) ) * 2.;    // radius
+                    if (small_ > 1.5) {
+                        // the picture fills the ellipse of the splat: its radius is two standard deviations
+                        const double sd = std::sqrt(det), tr = std::sqrt(cxx + cyy + 2. * sd), a = (cxx + sd) / tr, b = cxy / tr, c = (cyy + sd) / tr, iq = 0.5 / (a * c - b * b);
+                        const double cs = std::cos(S.roll[i]), sn = std::sin(S.roll[i]);
+                        const double n[4] = { c * iq, -b * iq, -b * iq, a * iq };
+                        pictured = true;
+                        stamp.sprite = sprite;
+                        stamp.variant = S.variant[i];
+                        stamp.level = sprite->levelFor(small_);
+                        stamp.m[0] = (float)(cs * n[0] + sn * n[2]);
+                        stamp.m[1] = (float)(cs * n[1] + sn * n[3]);
+                        stamp.m[2] = (float)(cs * n[2] - sn * n[0]);
+                        stamp.m[3] = (float)(cs * n[3] - sn * n[1]);
+                        stamp.wx = stamp.wy = 0.f;
+                        stamp.steps = 1;
+                    }
+                }
                 const double grow = filtered ? 0.16 : 0.3;
                 if (filtered) {
                     before = (xx + 1e-4) * (yy + 1e-4) - xy * xy;
@@ -214,7 +259,12 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                 double vx = 0., vy = 0.;
                 if ( moves && (smear || wantMotion) ) {
                     double nh[4];
-                    N.row(v, nh);
+                    if (flies) {
+                        const double u[3] = { v[0] + S.vel[i * 3] * fly, v[1] + S.vel[i * 3 + 1] * fly, v[2] + S.vel[i * 3 + 2] * fly };
+                        N.row(u, nh);
+                    } else {
+                        N.row(v, nh);
+                    }
                     if (nh[3] > 1e-9) {
                         vx = nh[0] / nh[3] - x;
                         vy = nh[1] / nh[3] - y;
@@ -225,6 +275,12 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                         x += vx * mid;
                         y += vy * mid;
                         const double lx = vx * len, ly = vy * len;
+                        if (pictured) {
+                            const double way = std::sqrt(lx * lx + ly * ly), r = std::sqrt( std::sqrt( std::max(1e-12, xx * yy - xy * xy) ) ) * 2.;
+                            stamp.wx = (float)lx;
+                            stamp.wy = (float)ly;
+                            stamp.steps = way < 0.5 ? 1 : std::max( 2, std::min( 16, (int)std::ceil( way / std::max(0.75, 0.3 * r) ) ) );
+                        }
                         // spread of this part of the way: enough to run into the parts beside it without ripples
                         xx += lx * lx * kSmear; xy += lx * ly * kSmear; yy += ly * ly * kSmear;
                         blurred = true;
@@ -240,12 +296,26 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                 if ( !(det > 1e-12) ) {
                     continue;
                 }
-                if (blurred) {
+                if (pictured) {
+                    if ( (s.focusScale > 0.) && blurred ) {
+                        const double r = std::min( 0.25 * half, s.focusScale * std::fabs(1. / s.focus - 1. / h[2]) );
+                        const double sharp = std::max(1e-12, before);
+                        // 'before' has no blur in it; the way is in the steps of the picture
+                        const double e = std::sqrt(sharp) + r * r * 0.25;
+                        alpha *= (float)std::min( 1., std::sqrt(sharp) / e );
+                    }
+                } else if (blurred) {
                     // the same light on a larger area
                     alpha *= (float)std::min( 1., std::sqrt(std::max(0., before) / det) );
                 }
                 if (alpha < 0.002f) {
                     continue;
+                }
+                if (sprite && !pictured) {
+                    alpha *= mean[3];
+                    if (alpha < 0.002f) {
+                        continue;
+                    }
                 }
                 const double id = 1. / det;
                 d.a = (float)(yy * id);
@@ -253,7 +323,13 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                 d.c = (float)(xx * id);
                 d.cut = std::min( 9.f, 2.f * std::log(alpha / 0.0015f) );
                 const double cut = std::sqrt( std::max(0.f, d.cut) );
-                const double hx = std::sqrt(xx) * cut, hy = std::sqrt(yy) * cut;
+                double hx = std::sqrt(xx) * cut, hy = std::sqrt(yy) * cut;
+                if (pictured) {
+                    // the square of the picture, turned
+                    const double det2 = 1. / ( (double)stamp.m[0] * stamp.m[3] - (double)stamp.m[1] * stamp.m[2] );
+                    hx = ( std::fabs(stamp.m[3]) + std::fabs(stamp.m[1]) ) * std::fabs(det2) + std::fabs(stamp.wx) * 0.5 + 1.;
+                    hy = ( std::fabs(stamp.m[2]) + std::fabs(stamp.m[0]) ) * std::fabs(det2) + std::fabs(stamp.wy) * 0.5 + 1.;
+                }
                 if ( (x + hx < 0.) || (y + hy < 0.) || (x - hx > W) || (y - hy > H) ) {
                     continue;
                 }
@@ -289,10 +365,17 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                 if (linearFirst) {
                     toLinear(it.space, c);
                 }
+                if (sprite && !pictured) {
+                    for (int k = 0; k < 3; ++k) { c[k] *= mean[k] / std::max(1e-6f, mean[3]); }
+                }
                 d.r = c[0];
                 d.g = c[1];
                 d.bl = c[2];
                 d.item = item;
+                if (pictured) {
+                    d.stamp = (int)(*stamps)[block].size();
+                    (*stamps)[block].push_back(stamp);
+                }
                 out.push_back(d);
             }
         }
@@ -325,7 +408,7 @@ order(const std::vector<Dot>& d, std::vector<std::uint32_t>* o)
     }
 }
 
-struct Frag { float z, a, r, g, b, mx, my; int id; };
+struct Frag { float z, a, r, g, b, mx, my; int id; float keep; };   // keep: 0 = only adds light, covers nothing
 
 // a pixel while the splats go through it, front to back
 struct Pixel
@@ -436,12 +519,21 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
         space = 2;
     }
     std::vector<Dot> dots;
+    std::vector<Stamp> stamps;
+    std::vector<float> keep( items.size(), 1.f );
     for (size_t i = 0; i < items.size(); ++i) {
         if (!items[i].splats || !items[i].splats->count) {
             continue;
         }
         std::vector<std::vector<Dot> > parts;
-        makeDots(items[i], (int)i, s, wantMotion, mixed, threads, &parts);
+        std::vector<std::vector<Stamp> > pictures;
+        makeDots(items[i], (int)i, s, wantMotion, mixed, threads, &parts, &pictures);
+        keep[i] = 1.f - std::max( 0.f, std::min(1.f, items[i].splats->glow) );
+        for (size_t p = 0; p < pictures.size(); ++p) {
+            const int at = (int)stamps.size();
+            stamps.insert( stamps.end(), pictures[p].begin(), pictures[p].end() );
+            for (Dot& d : parts[p]) { if (d.stamp >= 0) { d.stamp += at; } }
+        }
         size_t n = dots.size();
         for (const std::vector<Dot>& p : parts) { n += p.size(); }
         dots.reserve(n);
@@ -505,19 +597,20 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                         for (int i = kSplatNodes - 1; (i >= 0) && (nz[i] > f.z); --i) {
                             float* c = &out->front[(q + i) * 4];
                             const float k = f.a * (1.f - c[3]);
-                            c[0] += f.r * k; c[1] += f.g * k; c[2] += f.b * k; c[3] += k;
+                            c[0] += f.r * k; c[1] += f.g * k; c[2] += f.b * k; c[3] += k * f.keep;
                         }
                     }
                     const float k = f.a * (1.f - p.c[3]), was = p.c[3];
                     p.c[0] += f.r * k;
                     p.c[1] += f.g * k;
                     p.c[2] += f.b * k;
-                    p.c[3] += k;
+                    const float shut = k * f.keep;
+                    p.c[3] += shut;
                     // middle of what is seen: found again when more comes
                     if ( (was < 0.5f) && (p.c[3] >= 0.5f) ) {
                         p.depth = f.z;
-                    } else if (was < 0.5f) {
-                        p.depth = p.depth == 0.f ? f.z : p.depth + (f.z - p.depth) * k / p.c[3];
+                    } else if ( (was < 0.5f) && (shut > 0.f) ) {
+                        p.depth = p.depth == 0.f ? f.z : p.depth + (f.z - p.depth) * shut / p.c[3];
                     }
                     if (wantMotion) {
                         p.m[0] += f.mx * k; p.m[1] += f.my * k;
@@ -534,6 +627,8 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                 };
                 for (std::uint32_t l = first[t]; (l < first[t + 1]) && (open > 0); ++l) {
                     const Dot& d = dots[list[l]];
+                    const Stamp* const stamp = d.stamp >= 0 ? &stamps[d.stamp] : nullptr;
+                    const float kept = keep[d.item];
                     const int xa = std::max( x0, (int)std::floor(d.x - d.rx - 0.5f) + 1 ), xb = std::min( x1 - 1, (int)std::floor(d.x + d.rx - 0.5f) );
                     const int ya = std::max( y0, (int)std::floor(d.y - d.ry - 0.5f) + 1 ), yb = std::min( y1 - 1, (int)std::floor(d.y + d.ry - 0.5f) );
                     for (int y = ya; y <= yb; ++y) {
@@ -546,7 +641,7 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                             e[i] = d.a * dx * dx + bb * dx + cc;
                         }
                         for (int i = 0; i < n; ++i) {
-                            if (e[i] >= d.cut) {
+                            if ( (e[i] >= d.cut) && !stamp ) {
                                 continue;
                             }
                             const int x = xa + i;
@@ -554,13 +649,31 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                             if (p.c[3] >= full) {
                                 continue;
                             }
-                            // exp(-e / 2)
-                            float g = 1.f - e[i] * (0.5f / 64.f);
-                            g *= g; g *= g; g *= g; g *= g; g *= g; g *= g;
-                            g *= 1.f - e[i] * e[i] * (-0.125f / 64.f);
                             Frag f;
-                            f.a = std::min(1.f, d.alpha * g);
+                            f.keep = kept;
                             f.r = d.r; f.g = d.g; f.b = d.bl;
+                            if (stamp) {
+                                const float dx = x + 0.5f - d.x, n1 = 1.f / stamp->steps;
+                                float sum[4] = { 0.f, 0.f, 0.f, 0.f }, v[4];
+                                for (int q = 0; q < stamp->steps; ++q) {
+                                    const float w = (q + 0.5f) * n1 - 0.5f, X = dx - w * stamp->wx, Y = dy - w * stamp->wy;
+                                    if ( stamp->sprite->get(stamp->level, stamp->variant, X * stamp->m[0] + Y * stamp->m[1], X * stamp->m[2] + Y * stamp->m[3], v) ) {
+                                        for (int c = 0; c < 4; ++c) { sum[c] += v[c]; }
+                                    }
+                                }
+                                f.a = std::min(1.f, d.alpha * sum[3] * n1);
+                                if (f.a < 0.0005f) {
+                                    continue;
+                                }
+                                const float ia = 1.f / sum[3];
+                                f.r *= sum[0] * ia; f.g *= sum[1] * ia; f.b *= sum[2] * ia;
+                            } else {
+                                // exp(-e / 2)
+                                float g = 1.f - e[i] * (0.5f / 64.f);
+                                g *= g; g *= g; g *= g; g *= g; g *= g; g *= g;
+                                g *= 1.f - e[i] * e[i] * (-0.125f / 64.f);
+                                f.a = std::min(1.f, d.alpha * g);
+                            }
                             f.mx = d.mx; f.my = d.my;
                             f.id = d.item;
                             f.z = std::max( 1e-6f, d.z + d.zx * (x + 0.5f - d.x) + d.zy * dy );
@@ -618,23 +731,26 @@ renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, const 
                             w.id = 0;
                             w.z = 0.f;
                             float z0 = 0.f;
+                            float any = 0.f;    // of the light too: what only adds light has no alpha
                             const auto flush = [&]() {
-                                if (w.c[3] > 0.f) {
-                                    w.z = (float)(az / w.c[3]);
+                                if (any > 0.f) {
+                                    w.z = (float)(az / any);
                                     for (int c = 0; c < 3; ++c) { sum[c] += w.c[c]; }
                                     row.push_back(w);
                                 }
                                 w.c[0] = w.c[1] = w.c[2] = w.c[3] = 0.f;
                                 az = 0.;
+                                any = 0.f;
                             };
                             for (const Frag& f : q) {
                                 const int id = items[f.id].id;
-                                if ( (w.c[3] > 0.f) && ( (id != w.id) || (w.c[3] > 0.04f) || (f.z > z0 * 1.03f) ) ) { flush(); }
-                                if (w.c[3] == 0.f) { z0 = f.z; w.id = id; }
+                                if ( (any > 0.f) && ( (id != w.id) || (any > 0.04f) || (f.z > z0 * 1.03f) ) ) { flush(); }
+                                if (any == 0.f) { z0 = f.z; w.id = id; }
                                 float v[3] = { f.r, f.g, f.b };
                                 toLinear(space, v);
                                 for (int c = 0; c < 3; ++c) { w.c[c] += v[c] * f.a; }
-                                w.c[3] += f.a;
+                                w.c[3] += f.a * f.keep;
+                                any += f.a;
                                 az += (double)f.z * f.a;
                             }
                             flush();

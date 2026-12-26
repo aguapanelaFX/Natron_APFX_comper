@@ -35,7 +35,7 @@ private:
         std::shared_ptr<const SplatTree> tree;
         Mat4 inverse;
         int space, degree;
-        float opacity, tint[3];
+        float opacity, keep, tint[3];
         std::shared_ptr<std::vector<float> > light;
     };
     std::vector<Set> _sets;

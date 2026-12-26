@@ -633,7 +633,8 @@ NodeGui::solvfxShapeFor() const
                                  "com.aguapanelafx.solv3d.Project3D", "com.aguapanelafx.solv3d.Material",
                                  "com.aguapanelafx.solv3d.AssignMaterial", "com.aguapanelafx.solv3d.Normals",
                                  "com.aguapanelafx.solv3d.EditGeo", "com.aguapanelafx.solv3d.SplatCrop",
-                                 "com.aguapanelafx.solv3d.SplatGrade", "com.aguapanelafx.deep.DeepToPoints" };
+                                 "com.aguapanelafx.solv3d.SplatGrade", "com.aguapanelafx.solv3d.Particles",
+                                 "com.aguapanelafx.deep.DeepToPoints" };
     for (std::size_t i = 0; i < sizeof(geo) / sizeof(geo[0]); ++i) {
         if (id == geo[i]) {
             return NodeGraphRectItem::eSolvfxShapeCapsule;

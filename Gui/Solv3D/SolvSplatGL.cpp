@@ -58,13 +58,13 @@ static const char* kVertex =
     "}\n";
 static const char* kFragment =
     "#version 120\n"
-    "varying vec4 vColor; varying vec3 vInv; varying float vSize;\n"
+    "varying vec4 vColor; varying vec3 vInv; varying float vSize; uniform float uKeep;\n"
     "void main() {\n"
     "  vec2 d = (gl_PointCoord - 0.5) * vSize; d.y = -d.y;\n"
     "  float e = vInv.x * d.x * d.x + 2.0 * vInv.y * d.x * d.y + vInv.z * d.y * d.y;\n"
     "  if (e > 8.0) discard;\n"
     "  float a = vColor.a * exp(-0.5 * e);\n"
-    "  gl_FragColor = vec4(vColor.rgb * a, a);\n"
+    "  gl_FragColor = vec4(vColor.rgb * a, a * uKeep);\n"
     "}\n";
 
 bool
@@ -109,6 +109,7 @@ SplatGL::program()
     _uLook = glGetUniformLocation(p, "uLook");
     _uTint = glGetUniformLocation(p, "uTint");
     _uMost = glGetUniformLocation(p, "uMost");
+    _uKeep = glGetUniformLocation(p, "uKeep");
     GLfloat range[2] = { 1.f, 64.f };
     glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, range);
     _most = std::max(8.f, range[1]);
@@ -146,6 +147,11 @@ SplatGL::sort(Job* j)
             const double l = 1. / std::max( 1e-12, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) );
             for (int k = 0; k < 3; ++k) { v[k] *= l; }
             splatDirectionColor(s, i, j->degree, v, c);
+        }
+        if ( !s.vel.empty() ) {
+            // bright particles keep their colour
+            const float most = std::max( c[0], std::max(c[1], c[2]) );
+            if (most > 1.f) { for (int k = 0; k < 3; ++k) { c[k] /= most; } }
         }
         for (int k = 0; k < 3; ++k) { j->color[i * 4 + k] = (unsigned char)std::max( 0.f, std::min(255.f, c[k] * 255.f + 0.5f) ); }
         j->color[i * 4 + 3] = (unsigned char)std::max( 0.f, std::min(255.f, s.alpha[i] * 255.f + 0.5f) );
@@ -274,6 +280,7 @@ SplatGL::draw(const SplatsPtr& s, const Mat4& view, const Mat4& proj, int w, int
     glUniform4f(_uLook, (float)(look.size * std::sqrt( (double)step )), (float)look.opacity, look.linear ? 1.f : 0.f, look.selected ? 1.f : 0.f);
     glUniform3f(_uTint, (float)look.tint.x, (float)look.tint.y, (float)look.tint.z);
     glUniform1f(_uMost, _most);
+    glUniform1f( _uKeep, 1.f - std::max( 0.f, std::min(1.f, s->glow) ) );
     glEnable(GL_VERTEX_PROGRAM_POINT_SIZE);
     glEnable(GL_POINT_SPRITE);
     glTexEnvi(GL_POINT_SPRITE, GL_COORD_REPLACE, GL_TRUE);

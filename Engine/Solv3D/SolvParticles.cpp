@@ -1,0 +1,361 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of SOLVFX (Natron fork) by AGUAPANELA FX.
+ * GNU General Public License v2 or later.
+ * ***** END LICENSE BLOCK ***** */
+
+#include "SolvParticles.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <thread>
+
+namespace Solv3D {
+namespace P = APFXParticles;
+namespace {
+
+void
+parallel(size_t n, int threads, const std::function<void(size_t, size_t)>& f)
+{
+    threads = threads > 0 ? threads : (int)std::max( 1u, std::thread::hardware_concurrency() );
+    const size_t parts = std::min( (size_t)threads, n / 1000 + 1 );
+    if (parts < 2) {
+        f(0, n);
+
+        return;
+    }
+    std::vector<std::thread> pool;
+    for (size_t i = 0; i < parts; ++i) { pool.emplace_back(f, n * i / parts, n * (i + 1) / parts); }
+    for (std::thread& t : pool) { t.join(); }
+}
+
+// one particle at the asked time
+struct Body
+{
+    double p[3], v[3];          // place, way per frame
+    double age, rest;           // rest: age when it came to lie still (< 0: it flies)
+    bool gone;
+};
+
+struct Flight
+{
+    const ParticleSettings& s;
+
+    // what is hit first between a and b
+    bool meets(const double* a, const double* b, double* at, double* n, double* part) const
+    {
+        const double d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        double best = 2.;
+        if (l < 1e-9) {
+            return false;
+        }
+        if ( s.ground && (a[1] >= s.groundHeight) && (b[1] < s.groundHeight) ) {
+            best = (a[1] - s.groundHeight) / (a[1] - b[1]);
+            n[0] = n[2] = 0.;
+            n[1] = 1.;
+        }
+        if ( s.walls && !s.walls->bvh.empty() ) {
+            const float o[3] = { (float)a[0], (float)a[1], (float)a[2] }, e[3] = { (float)(d[0] / l), (float)(d[1] / l), (float)(d[2] / l) };
+            Bvh::Hit h;
+            if ( s.walls->bvh.closest(o, e, 0.f, &h) && (h.t <= l) && (h.t / l < best) ) {
+                best = h.t / l;
+                const Bvh::Triangle& t = s.walls->tris[h.tri];
+                double u[3], v[3];
+                for (int k = 0; k < 3; ++k) { u[k] = t.v[1][k] - t.v[0][k]; v[k] = t.v[2][k] - t.v[0][k]; }
+                n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
+                const double m = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), q = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0. ? -1. : 1.) / std::max(1e-30, m);
+                for (int k = 0; k < 3; ++k) { n[k] *= q; }
+            }
+        }
+        if (best > 1.) {
+            return false;
+        }
+        for (int k = 0; k < 3; ++k) { at[k] = a[k] + d[k] * best; }
+        *part = best;
+
+        return true;
+    }
+
+    // born at 'birth' in p with speed v
+    Body fly(const double* p0, const double* v0, double birth, double time) const
+    {
+        Body b;
+        b.age = time - birth;
+        b.rest = -1.;
+        b.gone = false;
+        const auto simple = [&](const double* p, const double* v, double from) {
+            double q[3];
+            P::travel(s.air, p, v, time - from, time, b.p);
+            P::travel(s.air, p, v, time - from + 0.25, time + 0.25, q);
+            for (int k = 0; k < 3; ++k) { b.v[k] = (q[k] - b.p[k]) * 4.; }
+        };
+        if (!s.ground && !s.walls) {
+            simple(p0, v0, birth);
+
+            return b;
+        }
+        double p[3] = { p0[0], p0[1], p0[2] }, v[3] = { v0[0], v0[1], v0[2] }, from = birth, a[3] = { p[0], p[1], p[2] };
+        int hits = 0;
+        for (double t = birth; t < time; ) {
+            const double next = std::min(time, t + 1.);
+            double q[3], at[3], n[3], part = 0.;
+            P::travel(s.air, p, v, next - from, next, q);
+            if ( !meets(a, q, at, n, &part) ) {
+                for (int k = 0; k < 3; ++k) { a[k] = q[k]; }
+                t = next;
+                continue;
+            }
+            const double when = t + (next - t) * part;
+            if (s.hit == ParticleSettings::eVanish) {
+                b.gone = true;
+
+                return b;
+            }
+            double w[3], away = 0.;
+            for (int k = 0; k < 3; ++k) {
+                w[k] = (q[k] - a[k]) / std::max(1e-9, next - t);
+                away += w[k] * n[k];
+            }
+            // a little above the surface
+            const double lift = 1e-3 + 1e-4 * ( std::fabs(at[0]) + std::fabs(at[1]) + std::fabs(at[2]) );
+            const double up = -away * std::max(0., s.bounce);
+            for (int k = 0; k < 3; ++k) { v[k] = (w[k] - away * n[k]) * ( 1. - std::max( 0., std::min(1., s.friction) ) ) + n[k] * up; }
+            for (int k = 0; k < 3; ++k) { p[k] = a[k] = at[k] + n[k] * lift; }
+            const double speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            // too slow to leave again: it lies still. Steep surfaces: it goes on sliding for a while
+            if ( (s.hit == ParticleSettings::eStick) || (++hits > 12) || ( (up < std::fabs(s.air.gravity) * 1.5) && ( (n[1] > 0.6) || (speed < 1e-3) ) ) ) {
+                for (int k = 0; k < 3; ++k) { b.p[k] = p[k]; b.v[k] = 0.; }
+                b.rest = when - birth;
+
+                return b;
+            }
+            from = when;
+            t = when + 1e-6;
+        }
+        simple(p, v, from);
+
+        return b;
+    }
+};
+
+Vec3
+apply(const Mat4& m, const double* p)
+{
+    return m.point( Vec3(p[0], p[1], p[2]) );
+}
+} // namespace
+
+std::shared_ptr<const ParticleSurface>
+ParticleSurface::make(const Scene& scene, bool rays, int threads)
+{
+    std::shared_ptr<ParticleSurface> r = std::make_shared<ParticleSurface>();
+    double sum = 0.;
+    for (const auto& kv : scene.prims()) {
+        const Prim& p = kv.second;
+        if ( (p.type != PrimType::Mesh) || !p.mesh || p.mesh->splats || !p.visible || p.region || p.mesh->faceVertexCounts.empty() ) {
+            continue;
+        }
+        std::vector<std::array<int, 3> > t, f;
+        p.mesh->triangulate(&t, &f);
+        const Mat4 w = scene.worldMatrix(kv.first);
+        std::vector<Vec3> q( p.mesh->points.size() );
+        for (size_t i = 0; i < q.size(); ++i) { q[i] = w.point(p.mesh->points[i]); }
+        for (const std::array<int, 3>& c : t) {
+            Bvh::Triangle o;
+            bool ok = true;
+            for (int k = 0; k < 3; ++k) {
+                ok = ok && (c[k] >= 0) && ( c[k] < (int)q.size() );
+                if (ok) { o.v[k][0] = (float)q[c[k]].x; o.v[k][1] = (float)q[c[k]].y; o.v[k][2] = (float)q[c[k]].z; }
+            }
+            if (!ok) {
+                continue;
+            }
+            const Vec3 n = cross(q[c[1]] - q[c[0]], q[c[2]] - q[c[0]]);
+            const double a = 0.5 * std::sqrt( dot(n, n) );
+            if ( !(a > 0.) || !std::isfinite(a) ) {
+                continue;
+            }
+            sum += a;
+            r->tris.push_back(o);
+            r->area.push_back(sum);
+        }
+    }
+    if ( r->tris.empty() ) {
+        return std::shared_ptr<const ParticleSurface>();
+    }
+    if (rays) {
+        r->bvh.build( r->tris, threads > 0 ? threads : (int)std::max( 1u, std::thread::hardware_concurrency() ) );
+    }
+
+    return r;
+}
+
+SplatsPtr
+makeParticles(const ParticleSettings& s, double time)
+{
+    std::shared_ptr<Splats> o = std::make_shared<Splats>();
+    const Flight flight = { s };
+    const auto store = [&](size_t i, const double* p, const double* v, const P::Seen& l) {
+        const float sd = (float)(l.size * 0.5);
+        float* r = &o->rot[i * 4];
+        r[0] = 1.f; r[1] = r[2] = r[3] = 0.f;
+        for (int k = 0; k < 3; ++k) {
+            o->pos[i * 3 + k] = (float)p[k];
+            o->vel[i * 3 + k] = (float)v[k];
+            o->scale[i * 3 + k] = sd;
+            o->color[i * 3 + k] = (float)l.rgb[k];
+        }
+        o->alpha[i] = (float)std::max( 0., std::min(1., l.alpha) );
+        o->roll[i] = (float)std::fmod(l.roll, P::kPi2);
+        o->variant[i] = (unsigned char)l.variant;
+        const double speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if ( (s.streak > 0.) && (speed > 1e-9) ) {
+            // longer the way it flies: x of the splat turned to the direction
+            const double L = speed * s.streak, x = v[0] / speed, y = v[1] / speed, z = v[2] / speed;
+            o->scale[i * 3] = (float)std::sqrt(sd * sd + L * L / 12.);
+            double q[4] = { 1. + x, 0., -z, y };
+            if (q[0] < 1e-6) { q[0] = 0.; q[1] = 0.; q[2] = 0.; q[3] = 1.; }
+            const double m = 1. / std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+            for (int k = 0; k < 4; ++k) { r[k] = (float)(q[k] * m); }
+        }
+    };
+    const auto room = [&](size_t n) {
+        o->resize(n, 0);
+        o->vel.assign(n * 3, 0.f);
+        o->roll.assign(n, 0.f);
+        o->variant.assign(n, 0);
+    };
+    const auto velocity = [](const ParticleSettings::Leave& l, const Vec3& dir, P::Rng& g, double* v) {
+        const double m = std::sqrt( dot(dir, dir) ), a[3] = { m > 1e-9 ? dir.x / m : 0., m > 1e-9 ? dir.y / m : 1., m > 1e-9 ? dir.z / m : 0. };
+        P::scatter(a, l.spread, g, v);
+        const double k = l.speed * std::max( 0., 1. + l.speedVary * g.both() );
+        for (int i = 0; i < 3; ++i) { v[i] *= k; }
+    };
+    const int seed = s.emission.seed;
+    if (s.from == ParticleSettings::eAround) {
+        const size_t n = (size_t)std::max( 0., std::min( 2e6, s.emission.amount(time) ) );
+        const double w = std::max(1e-3, s.width), c[3] = { s.centre.x, s.centre.y, s.centre.z };
+        const ParticleSettings::Leave leave = s.leave(s.emission.start);
+        const double blown[2][3] = { { s.air.wind(time, 0), s.air.wind(time, 1), s.air.wind(time, 2) }, { s.air.wind(time + 0.25, 0), s.air.wind(time + 0.25, 1), s.air.wind(time + 0.25, 2) } };
+        room(n);
+        parallel(n, s.threads, [&](size_t from, size_t to) {
+            for (size_t i = from; i < to; ++i) {
+                P::Rng g(seed, (long long)i, 555);
+                const double p[3] = { g.next() * w, g.next() * w, g.next() * w };
+                double v[3], q[2][3];
+                velocity(leave, leave.direction, g, v);
+                P::Seen l = P::lookAt( s.look, -1., time + g.next() * 1000., P::Rng(seed, (long long)i, 777) );
+                if (!s.emission.before) { l.alpha *= P::ease( (time - s.emission.start - g.next() * s.emission.life) / 6. ); }
+                double side = 1.;
+                for (int k = 0; k < 3; ++k) {
+                    const double x = p[k] + v[k] * time + blown[0][k];
+                    q[0][k] = P::wrapInto(x, c[k], w);
+                    q[1][k] = q[0][k] + v[k] * 0.25 + blown[1][k] - blown[0][k];
+                    side = std::min( side, 0.5 - std::fabs(q[0][k] - c[k]) / w );
+                }
+                l.alpha *= P::ease(side / 0.1);
+                if (s.air.turbulence != 0.) {
+                    const double z = 1. / std::max(1e-6, s.air.turbulenceSize);
+                    for (int e = 0; e < 2; ++e) {
+                        const double a[3] = { q[e][0] * z, q[e][1] * z, q[e][2] * z };
+                        double t[3];
+                        P::swirl(a, (time + e * 0.25) * s.air.turbulenceSpeed, t);
+                        for (int k = 0; k < 3; ++k) { q[e][k] += t[k] * s.air.turbulence; }
+                    }
+                }
+                if (s.hasEye) {
+                    const double d = std::sqrt( (q[0][0] - s.eye.x) * (q[0][0] - s.eye.x) + (q[0][1] - s.eye.y) * (q[0][1] - s.eye.y) + (q[0][2] - s.eye.z) * (q[0][2] - s.eye.z) );
+                    l.alpha *= P::ease( d / (0.03 * w) - 0.5 );
+                }
+                for (int k = 0; k < 3; ++k) { v[k] = (q[1][k] - q[0][k]) * 4.; }
+                store(i, q[0], v, l);
+            }
+        });
+    } else {
+        const std::vector<P::Birth> all = P::births(s.emission, time);
+        const size_t n = all.size();
+        room(n);
+        // the shape at quarter frames, straight between them; surfaces at up to 16 frames of the life
+        std::map<long long, Mat4> places;
+        std::map<long long, ParticleSurfacePtr> surfaces;
+        const double step = std::max( 1., std::ceil(s.emission.life * (1. + s.emission.lifeVary) / 16.) );
+        std::map<long long, ParticleSettings::Leave> leaves;
+        for (const P::Birth& b : all) {
+            if (s.from == ParticleSettings::eSurface) {
+                const long long f = (long long)std::floor(std::floor(b.time) / step);
+                if ( s.surface && !surfaces.count(f) ) { surfaces[f] = s.surface(f * step); }
+            } else {
+                const long long f = (long long)std::floor(b.time * 4.);
+                for (int k = 0; k < 2; ++k) { if ( !places.count(f + k) ) { places[f + k] = s.place( (f + k) * 0.25 ); } }
+            }
+            const long long f = (long long)std::floor(b.time);
+            if ( !leaves.count(f) ) { leaves[f] = s.leave( (double)f ); }
+        }
+        parallel(n, s.threads, [&](size_t from, size_t to) {
+            for (size_t i = from; i < to; ++i) {
+                const P::Birth& b = all[i];
+                P::Rng g(seed, b.frame, (long long)b.index + 100000000LL);
+                const ParticleSettings::Leave& leave = leaves.at( (long long)std::floor(b.time) );
+                double p[3], v[3], carried[3] = { 0., 0., 0. };
+                Vec3 dir = leave.direction;
+                o->alpha[i] = 0.f;
+                if (s.from == ParticleSettings::eSurface) {
+                    const std::map<long long, ParticleSurfacePtr>::const_iterator f = surfaces.find( (long long)std::floor(std::floor(b.time) / step) );
+                    if ( ( f == surfaces.end() ) || !f->second ) {
+                        continue;
+                    }
+                    const ParticleSurface& q = *f->second;
+                    const size_t t = std::min( q.tris.size() - 1, (size_t)( std::upper_bound(q.area.begin(), q.area.end(), g.next() * q.area.back()) - q.area.begin() ) );
+                    double u = g.next(), w = g.next();
+                    if (u + w > 1.) { u = 1. - u; w = 1. - w; }
+                    const float (*c)[3] = q.tris[t].v;
+                    for (int k = 0; k < 3; ++k) { p[k] = c[0][k] + (c[1][k] - c[0][k]) * u + (c[2][k] - c[0][k]) * w; }
+                    if (s.fromSurface) {
+                        dir = cross( Vec3(c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]), Vec3(c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]) );
+                        // off the surface, or it would hit it at once
+                        const double m = std::sqrt( dot(dir, dir) );
+                        if (m > 0.) { const Vec3 e = dir * (0.01 / m); p[0] += e.x; p[1] += e.y; p[2] += e.z; }
+                    }
+                } else {
+                    double q[3] = { 0., 0., 0. };
+                    if (s.from == ParticleSettings::eBox) {
+                        for (int k = 0; k < 3; ++k) { q[k] = g.next() - 0.5; }
+                    } else if (s.from == ParticleSettings::eSphere) {
+                        const double z = g.both(), a = g.next() * P::kPi2, r = 0.5 * std::cbrt( g.next() ), e = std::sqrt( std::max(0., 1. - z * z) );
+                        q[0] = r * e * std::cos(a); q[1] = r * z; q[2] = r * e * std::sin(a);
+                    }
+                    const long long f = (long long)std::floor(b.time * 4.);
+                    const Mat4& A = places.at(f);
+                    const Mat4& B = places.at(f + 1);
+                    const double k = b.time * 4. - f;
+                    const Vec3 x = apply(A, q), y = apply(B, q);
+                    p[0] = x.x + (y.x - x.x) * k; p[1] = x.y + (y.y - x.y) * k; p[2] = x.z + (y.z - x.z) * k;
+                    carried[0] = (y.x - x.x) * 4. * s.inherit; carried[1] = (y.y - x.y) * 4. * s.inherit; carried[2] = (y.z - x.z) * 4. * s.inherit;
+                    // the direction turns with the shape
+                    dir = A.vector(dir);
+                }
+                velocity(leave, dir, g, v);
+                for (int k = 0; k < 3; ++k) { v[k] += carried[k]; }
+                const Body body = flight.fly(p, v, b.time, time);
+                if (body.gone) {
+                    continue;
+                }
+                P::Rng look(seed, b.frame, (long long)b.index + 200000000LL);
+                P::Seen l = P::lookAt(s.look, body.age / b.life, body.age, look);
+                if (body.rest >= 0.) { l.roll = P::lookAt(s.look, body.age / b.life, body.rest, look).roll; }
+                store(i, body.p, body.v, l);
+            }
+        });
+    }
+    o->linear = true;
+    o->antialiased = true;
+    o->glow = (float)std::max( 0., std::min(1., s.look.glow) );
+    o->frame = time;
+    o->shutter = std::max(0., s.shutter);
+    if ( (s.look.shape != P::eSoft) && (s.look.shape != P::eImage) ) { o->sprite = P::spriteOf(s.look.shape); }
+    o->finish();
+
+    return o;
+}
+} // namespace Solv3D

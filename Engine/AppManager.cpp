@@ -1636,6 +1636,7 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DEditGeo>(QString(), false, false);
     registerBuiltInPlugin<Solv3DSplatCrop>(QString(), false, false);
     registerBuiltInPlugin<Solv3DSplatGrade>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DParticles>(QString(), false, false);
     registerBuiltInPlugin<Solv3DScanline>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepRead>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepWrite>(QString(), false, false);
@@ -2142,6 +2143,7 @@ const SolvfxSubRule kSolvfxSubRules[] = {
     // Draw
     { "Draw", "Shapes", "=radial =ramp =rectangle =roto discblades" },
     { "Draw", "Noise & Grain", "noise plasma grain =rand" },
+    { "Draw", "Particles", "particles" },
     { "Draw", "Text", "text" },
     // Image
     { "Image", "Generators", "checkerboard colorbars colorwheel =constant" },

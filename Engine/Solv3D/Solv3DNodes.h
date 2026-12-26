@@ -13,7 +13,9 @@
 
 #include "Global/Macros.h"
 
+#include <list>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -48,6 +50,9 @@
 #define PLUGINID_SOLV3D_EDITGEO        "com.aguapanelafx.solv3d.EditGeo"
 #define PLUGINID_SOLV3D_SPLATCROP      "com.aguapanelafx.solv3d.SplatCrop"
 #define PLUGINID_SOLV3D_SPLATGRADE     "com.aguapanelafx.solv3d.SplatGrade"
+#define PLUGINID_SOLV3D_PARTICLES      "com.aguapanelafx.solv3d.Particles"
+
+namespace Solv3D { struct ParticleSurface; }
 
 NATRON_NAMESPACE_ENTER
 
@@ -785,6 +790,55 @@ protected:
     Solv3DXformKnobs _xf;
     KnobDoubleWPtr _soft;
     KnobButtonWPtr _fit;
+};
+
+// Particles3D: dust, snow, rain, sparks ... in the scene (SolvParticles.h)
+class Solv3DParticles
+    : public Solv3DNode
+{
+public:
+    explicit Solv3DParticles(NodePtr n) : Solv3DNode(n) {}
+
+    static EffectInstance* BuildEffect(NodePtr n) { return new Solv3DParticles(n); }
+
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_PARTICLES; }
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "Particles3D"; }
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    enum Input { eGeo = 0, eCam, eImg, eCollide, eInputs };
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return eInputs; }
+    virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual std::string getInputHint(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
+    virtual bool isContentTimeVarying() const OVERRIDE FINAL { return true; }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double time, Solv3D::Scene* scene) OVERRIDE FINAL;
+    virtual void onKnobsLoaded() OVERRIDE FINAL { refresh(); }
+
+private:
+    enum Number { eAmount = 0, eSize, eSizeVary, eOpacity, eWidth, eSpread, eSpeed, eSpeedVary, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eInherit,
+                  eLife, eLifeVary, eStart, eFadeIn, eFadeOut, eSizeEnd, eColourVary, eGlow, eFlicker, eSpin, eShutter, eStreak, eLit, eGround, eBounce, eFriction, eCount };
+
+    virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
+    double at(Number n, double t) const;
+    void usePreset(int i);
+    void refresh();
+
+    KnobChoiceWPtr _preset, _from, _shape, _collide, _hit;
+    KnobDoubleWPtr _d[eCount], _direction, _wind;
+    KnobBoolWPtr _normal, _before;
+    KnobIntWPtr _seed, _burst;
+    KnobColorWPtr _colour, _colourEnd;
+    Solv3DXformKnobs _xf;
+    Solv3DGeoKnobs _geo;
+
+    // the last results: motion blur, viewer and render ask for the same times again
+    struct Kept { U64 hash; double time; std::string how; std::shared_ptr<const Solv3D::Splats> splats; };
+    std::mutex _keptMutex;
+    std::list<Kept> _kept;
+    struct Surface { U64 hash; int input; double frame; std::shared_ptr<const Solv3D::ParticleSurface> surface; };
+    std::shared_ptr<const Solv3D::ParticleSurface> surfaceOf(int input, double frame, double first, bool rays);
+    std::mutex _surfaceMutex;
+    std::list<Surface> _surfaces;
 };
 
 // SplatCrop: keeps or removes a part of Gaussian splats, and cleans them up

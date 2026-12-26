@@ -262,6 +262,7 @@ SplatRays::SplatRays(const std::vector<SplatItem>& items, int threads)
         s.inverse = it.world.inverse();
         s.space = it.space;
         s.degree = it.degree;
+        s.keep = 1.f - std::max( 0.f, std::min(1.f, it.splats->glow) );
         s.opacity = (float)it.opacity;
         s.tint[0] = (float)it.tint.x; s.tint[1] = (float)it.tint.y; s.tint[2] = (float)it.tint.z;
         if (it.light) {
@@ -345,7 +346,7 @@ SplatRays::along(const Vec3& from, const Vec3& d, double t0, double t1, float rg
             if (s.light) { splatLit(s.space, &(*s.light)[i * 3], c); }
             if (_mixed) { float v[4] = { c[0], c[1], c[2], 1.f }; splatToLinear(s.space, v); c[0] = v[0]; c[1] = v[1]; c[2] = v[2]; }
             for (int q = 0; q < 3; ++q) { rgba[q] += c[q] * k; }
-            rgba[3] += k;
+            rgba[3] += k * s.keep;
             if (rgba[3] >= full) {
                 break;
             }

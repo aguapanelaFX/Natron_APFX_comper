@@ -51,6 +51,7 @@
 #include "Engine/Solv3D/SolvSplatOps.h"
 #include "Engine/Solv3D/SolvGpuRaster.h"
 #include "Engine/Solv3D/SolvScanline.h"
+#include "Engine/Solv3D/SolvParticles.h"
 #include "Engine/Solv3D/SolvSplats.h"
 #include "Engine/Solv3D/SolvVanishingCamera.h"
 #include "Engine/Solv3D/SolvCameraPresets.h"
@@ -63,6 +64,7 @@
 NATRON_NAMESPACE_ENTER
 
 using namespace Solv3D;
+namespace P3 = APFXParticles;
 
 // ============================================================================ helpers (Solv3DKnobHelpers.h)
 
@@ -424,7 +426,7 @@ solv3DGrouping(const std::string& id,
     if ( (id == PLUGINID_SOLV3D_CARD) || (id == PLUGINID_SOLV3D_CUBE) || (id == PLUGINID_SOLV3D_SPHERE) ||
          (id == PLUGINID_SOLV3D_CYLINDER) || (id == PLUGINID_SOLV3D_READGEO) || (id == PLUGINID_SOLV3D_WRITEGEO) ||
          (id == PLUGINID_SOLV3D_NORMALS) || (id == PLUGINID_SOLV3D_EDITGEO) ||
-         (id == PLUGINID_SOLV3D_SPLATCROP) || (id == PLUGINID_SOLV3D_SPLATGRADE) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
+         (id == PLUGINID_SOLV3D_SPLATCROP) || (id == PLUGINID_SOLV3D_SPLATGRADE) || (id == PLUGINID_SOLV3D_PARTICLES) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
         sub = "Geometry";
     } else if ( (id == PLUGINID_SOLV3D_TRANSFORMGEO) || (id == PLUGINID_SOLV3D_AXIS) ) {
         sub = "Transform";
@@ -5480,6 +5482,385 @@ Solv3DSplatGrade::buildScene(double t, Scene* scene)
     }
     if (region) {
         showShape(t, region == 2, scene);
+    }
+}
+
+// ============================================================================ Particles3D
+double
+Solv3DParticles::at(Number n, double t) const
+{
+    return _d[n].lock()->getValueAtTime(t);
+}
+
+std::string
+Solv3DParticles::getInputLabel(int i) const
+{
+    const char* n[eInputs] = { "geo", "cam", "img", "collide" };
+
+    return n[std::max( 0, std::min( (int)eInputs - 1, i ) )];
+}
+
+std::string
+Solv3DParticles::getInputHint(int i) const
+{
+    const char* n[eInputs] = { "Geometry that the particles come out of (emit from: geometry).",
+                               "Camera of the shot: 'around the camera' fills the space in front of it.",
+                               "Your own picture for the particles (shape: image).",
+                               "Geometry that the particles bounce on (collide with). It is used as it is at the first frame." };
+
+    return n[std::max( 0, std::min( (int)eInputs - 1, i ) )];
+}
+
+std::string
+Solv3DParticles::getPluginDescription() const
+{
+    return "Dust, snow, rain, sparks, embers, ash, smoke puffs and debris in the 3D scene. Choose a preset, then change it. They fill the space "
+           "in front of the camera, or come out of a point, a box, a sphere or geometry, and can bounce on the ground and on geometry. "
+           "Nothing has to be calculated beforehand: every frame is made on its own. Connect it to a Scene with everything else: ScanlineRender "
+           "puts them in front of and behind surfaces and splats, with motion blur, depth, motion vectors and deep. "
+           "For particles straight on a plate use Particles2D.";
+}
+
+void
+Solv3DParticles::initializeKnobs()
+{
+    const P3::Preset& d = P3::preset(true, 0);
+    KnobPagePtr page = makePage(this, "Particles3D");
+    std::vector<std::string> names(1, "choose a preset");
+    for (int i = 0; i < P3::kPresets; ++i) { names.push_back(P3::preset(true, i).name); }
+    KnobChoicePtr preset = makeChoice(this, page, "preset", "preset", names, 0, "Sets everything below for this kind of particles. Change what you like afterwards. "
+                                      "The sizes are for scenes in centimetres.");
+    preset->setEvaluateOnChange(false);
+    _preset = preset;
+    const char* fr[5] = { "around the camera", "point", "box", "sphere", "geometry" };
+    _from = makeChoice(this, page, "from", "emit from", std::vector<std::string>(fr, fr + 5), 0,
+                       "around the camera: always there, everywhere in front of the camera input (dust, snow, rain); without a camera around the transform below. "
+                       "point, box, sphere: the shape has a handle in the 3D view. geometry: the surface of the geo input.");
+    const auto num = [&](Number n, const auto& parent, const char* name, const char* label, const char* hint, double def, double lo, double hi, bool least, bool animated = true) {
+        KnobDoublePtr k = makeDouble(this, parent, name, label, 1, def, lo, hi, hint);
+        if (least) { k->setMinimum(0.); }
+        if (!animated) { k->setAnimationEnabled(false); }
+        _d[n] = k;
+    };
+    num(eAmount, page, "amount", "amount", "How many are seen at the same time (about). Around the camera: in the whole area.", d.amount, 0., 20000., true);
+    num(eWidth, page, "area", "area size", "Around the camera: size of the space that is filled. Smaller = denser and closer.", 600., 10., 3000., true, false);
+    num(eSize, page, "size", "size", "Radius (units of the scene).", d.size, 0., 10., true);
+    num(eSizeVary, page, "size_variation", "size variation", "0 = all the same.", d.sizeVary, 0., 1., true);
+    num(eOpacity, page, "opacity", "opacity", "", d.opacity, 0., 1., true);
+
+    KnobGroupPtr g = makeGroup(this, page, "motion", "Motion", true);
+    const auto vec = [&](const char* name, const char* label, const char* hint, double x, double y, double z, double range) {
+        KnobDoublePtr k = makeDouble(this, g, name, label, 3, 0., -range, range, hint);
+        k->setDefaultValue(x, 0);
+        k->setDefaultValue(y, 1);
+        k->setDefaultValue(z, 2);
+
+        return k;
+    };
+    _direction = vec("direction", "direction", "Where they fly to. It turns with the shape.", d.direction[0], d.direction[1], d.direction[2], 1.);
+    _normal = makeBool(this, g, "away_from_surface", "away from the surface", true, "Geometry: they leave it straight out, instead of in the direction.");
+    num(eSpread, g, "spread", "spread", "Degrees around the direction. 180 = everywhere.", d.spread, 0., 180., true);
+    num(eSpeed, g, "speed", "speed", "Units per frame, when they come out. Around the camera: animate the wind instead.", d.speed, 0., 40., true);
+    num(eSpeedVary, g, "speed_variation", "speed variation", "0 = all the same.", d.speedVary, 0., 1., true);
+    num(eGravity, g, "gravity", "gravity", "Pulls them down (units per frame, more every frame). Real for 24 frames per second and centimetres: 1.7. Below 0: they rise.", d.gravity, -1., 2., false, false);
+    num(eDrag, g, "air_drag", "air drag", "Slows them down. 0.03 = light, 0.2 = they stop soon.", d.drag, 0., 0.3, true, false);
+    _wind = vec("wind", "wind", "Units per frame. Can be animated: gusts.", 0., 0., 0., 10.);
+    num(eTurbulence, g, "turbulence", "turbulence", "How far the air pushes them around (units).", d.turbulence, 0., 100., true);
+    num(eTurbulenceSize, g, "turbulence_size", "turbulence size", "Size of the swirls (units).", d.turbulenceSize, 1., 500., true, false);
+    num(eTurbulenceSpeed, g, "turbulence_speed", "turbulence speed", "How fast the swirls change.", d.turbulenceSpeed, 0., 0.1, true, false);
+    num(eInherit, g, "inherit_motion", "inherit motion", "Part of the speed of the moving shape that they take along: sparks of something that drives by.", 0., 0., 1., false, false);
+
+    g = makeGroup(this, page, "life_group", "Life", false);
+    num(eLife, g, "life", "life", "Frames that a particle lives.", d.life, 1., 200., true, false);
+    num(eLifeVary, g, "life_variation", "life variation", "0 = all the same.", d.lifeVary, 0., 1., true, false);
+    num(eStart, g, "first_frame", "first frame", "Frame of the first particle.", 1., 1., 200., false, false);
+    _before = makeBool(this, g, "already_going", "already going", true, "They were there before the first frame.");
+    _before.lock()->setAnimationEnabled(false);
+    KnobIntPtr b = AppManager::createKnob<KnobInt>( this, std::string("burst") );
+    b->setName("burst");
+    b->setDefaultValue(0);
+    b->setMinimum(0);
+    b->setDisplayMinimum(0);
+    b->setDisplayMaximum(2000);
+    b->setAnimationEnabled(false);
+    b->setHintToolTip( std::string("That many at once at the first frame: hits, explosions. Set the amount to 0 for only the burst.") );
+    g->addKnob(b);
+    _burst = b;
+    num(eFadeIn, g, "fade_in", "fade in", "Part of the life.", d.fadeIn, 0., 1., true);
+    num(eFadeOut, g, "fade_out", "fade out", "Part of the life.", d.fadeOut, 0., 1., true);
+    num(eSizeEnd, g, "size_end", "size at the end", "Times the size at birth. Smoke grows, sparks shrink.", d.sizeEnd, 0., 5., true);
+
+    g = makeGroup(this, page, "look", "Look", true);
+    const char* sh[7] = { "soft dot", "disc", "bokeh", "flake", "smoke", "debris", "image" };
+    _shape = makeChoice(this, g, "shape", "shape", std::vector<std::string>(sh, sh + 7), 0, "They always face the camera. image: the img input. The 3D view shows soft dots.");
+    const auto colour = [&](const char* name, const char* label, const char* hint) {
+        KnobColorPtr c = AppManager::createKnob<KnobColor>( this, std::string(label), 3 );
+        c->setName(name);
+        c->setHintToolTip( std::string(hint) );
+        for (int i = 0; i < 3; ++i) { c->setDefaultValue(d.colour[i], i); }
+        g->addKnob(c);
+
+        return c;
+    };
+    _colour = colour("colour", "colour", "Linear. Above 1 = bright enough to glow.");
+    _colourEnd = colour("colour_end", "colour at the end", "It changes to this one along the life.");
+    num(eColourVary, g, "brightness_variation", "brightness variation", "0 = all the same.", d.colourVary, 0., 1., true);
+    num(eGlow, g, "glow", "glow", "0 = they cover what is behind them (ash, snow). 1 = they only add light (sparks).", d.glow, 0., 1., true);
+    num(eLit, g, "lit", "lit by the scene", "0 = the colours as they are. 1 = the colours times the lights of the scene, with their shadows.", 0., 0., 1., true);
+    num(eFlicker, g, "flicker", "flicker", "", d.flicker, 0., 1., true);
+    num(eSpin, g, "spin", "spin", "Degrees per frame, at most.", d.spin, 0., 45., true, false);
+    num(eShutter, g, "motion_blur", "motion blur", "How long the shutter is open, in frames. When the motion blur of ScanlineRender is on, its own shutter is used instead.", 0.5, 0., 2., true);
+    num(eStreak, g, "streak", "streak", "Makes them longer the way they fly (frames), without getting weaker: rain, sparks.", d.streak, 0., 2., true);
+    KnobBoolPtr cast = makeBool(this, g, "cast_shadow", "cast shadow", false, "Thick clouds of them (smoke) throw shadows. Needs a light with shadows on.");
+    _geo.castShadow = cast;
+
+    g = makeGroup(this, page, "collide_group", "Collide", false);
+    const char* co[4] = { "nothing", "ground", "collide input", "ground and collide input" };
+    _collide = makeChoice(this, g, "collide", "collide with", std::vector<std::string>(co, co + 4), 0, "Not for 'around the camera'.");
+    const char* hi[3] = { "bounce", "stick", "disappear" };
+    _hit = makeChoice(this, g, "on_hit", "on hit", std::vector<std::string>(hi, hi + 3), 0, "What they do.");
+    num(eGround, g, "ground_height", "ground height", "", 0., -100., 100., false, false);
+    num(eBounce, g, "bounce", "bounce", "Part of the speed that is left.", 0.4, 0., 1., true, false);
+    num(eFriction, g, "friction", "friction", "How much the surface slows them down.", 0.3, 0., 1., true, false);
+    KnobIntPtr s = AppManager::createKnob<KnobInt>( this, std::string("seed") );
+    s->setName("seed");
+    s->setDefaultValue(1);
+    s->setDisplayMinimum(0);
+    s->setDisplayMaximum(100);
+    s->setAnimationEnabled(false);
+    s->setHintToolTip( std::string("Another number, other particles.") );
+    page->addKnob(s);
+    _seed = s;
+    makeDivider(this, page, "xform_divider");
+    _xf.create(this, page);
+    _geo.createDisplay(this);
+    refresh();
+}
+
+void
+Solv3DParticles::refresh()
+{
+    const int from = _from.lock()->getValue();
+    const bool around = from == ParticleSettings::eAround;
+    const Number born[8] = { eLife, eLifeVary, eGravity, eDrag, eFadeIn, eFadeOut, eSizeEnd, eInherit };
+    for (Number n : born) { _d[n].lock()->setAllDimensionsEnabled(!around); }
+    _d[eLife].lock()->setAllDimensionsEnabled(true);        // also how long it takes until they are all there
+    _d[eWidth].lock()->setAllDimensionsEnabled(around);
+    _burst.lock()->setAllDimensionsEnabled(!around);
+    _colourEnd.lock()->setAllDimensionsEnabled(!around);
+    _collide.lock()->setAllDimensionsEnabled(!around);
+    _normal.lock()->setAllDimensionsEnabled(from == ParticleSettings::eSurface);
+    _direction.lock()->setAllDimensionsEnabled( (from != ParticleSettings::eSurface) || !_normal.lock()->getValue() );
+    const int c = _collide.lock()->getValue();
+    const bool hits = !around && (c != 0), bounces = hits && (_hit.lock()->getValue() == 0);
+    _hit.lock()->setAllDimensionsEnabled(hits);
+    _d[eGround].lock()->setAllDimensionsEnabled( hits && (c & 1) );
+    _d[eBounce].lock()->setAllDimensionsEnabled(bounces);
+    _d[eFriction].lock()->setAllDimensionsEnabled(bounces);
+}
+
+void
+Solv3DParticles::usePreset(int i)
+{
+    const P3::Preset& p = P3::preset(true, i);
+    beginChanges();
+    if (p.from == 0) {
+        _from.lock()->setValue( (int)ParticleSettings::eAround );
+    } else {
+        if (_from.lock()->getValue() == ParticleSettings::eAround) {
+            _from.lock()->setValue( getInput(eGeo) ? (int)ParticleSettings::eSurface : (int)ParticleSettings::eSphere );
+        }
+        _xf.uniform.lock()->setValue(p.area * 2.);
+    }
+    const std::pair<Number, double> v[] = { { eAmount, p.amount }, { eSize, p.size }, { eSizeVary, p.sizeVary }, { eOpacity, p.opacity }, { eSpread, p.spread }, { eSpeed, p.speed },
+                                            { eSpeedVary, p.speedVary }, { eGravity, p.gravity }, { eDrag, p.drag }, { eTurbulence, p.turbulence }, { eTurbulenceSize, p.turbulenceSize },
+                                            { eTurbulenceSpeed, p.turbulenceSpeed }, { eLife, p.life }, { eLifeVary, p.lifeVary }, { eFadeIn, p.fadeIn }, { eFadeOut, p.fadeOut },
+                                            { eSizeEnd, p.sizeEnd }, { eColourVary, p.colourVary }, { eGlow, p.glow }, { eFlicker, p.flicker }, { eSpin, p.spin }, { eStreak, p.streak } };
+    for (const std::pair<Number, double>& e : v) { _d[e.first].lock()->setValue(e.second); }
+    for (int k = 0; k < 3; ++k) {
+        _direction.lock()->setValue(p.direction[k], ViewSpec::all(), k);
+        _wind.lock()->setValue(0., ViewSpec::all(), k);
+        _colour.lock()->setValue(p.colour[k], ViewSpec::all(), k);
+        _colourEnd.lock()->setValue(p.colourEnd[k], ViewSpec::all(), k);
+    }
+    if ( !getInput(eImg) ) { _shape.lock()->setValue(p.shape); }
+    // weather is there already, hits begin
+    _before.lock()->setValue( (p.from == 0) || (p.gravity <= 0.) );
+    endChanges();
+    refresh();
+}
+
+bool
+Solv3DParticles::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool mainThread)
+{
+    if ( k == _preset.lock().get() ) {
+        if ( (reason == eValueChangedReasonUserEdited) && (_preset.lock()->getValue() > 0) ) {
+            usePreset(_preset.lock()->getValue() - 1);
+        }
+
+        return true;
+    }
+    if ( ( k == _from.lock().get() ) || ( k == _collide.lock().get() ) || ( k == _hit.lock().get() ) || ( k == _normal.lock().get() ) ) {
+        refresh();
+
+        return true;
+    }
+
+    return Solv3DNode::knobChanged(k, reason, view, time, mainThread);
+}
+
+// surface of a 3D input at a frame, kept for a while. Inputs that do not move: once
+ParticleSurfacePtr
+Solv3DParticles::surfaceOf(int input, double frame, double first, bool rays)
+{
+    const EffectInstancePtr in = getInput(input);
+    if (!in) {
+        return ParticleSurfacePtr();
+    }
+    Surface s;
+    s.hash = in->getHash();
+    s.input = input;
+    s.frame = in->isFrameVaryingOrAnimated_Recursive() ? frame : first;
+    std::lock_guard<std::mutex> l(_surfaceMutex);
+    for (std::list<Surface>::iterator it = _surfaces.begin(); it != _surfaces.end(); ++it) {
+        if ( (it->hash == s.hash) && (it->input == input) && (it->frame == s.frame) ) {
+            _surfaces.splice(_surfaces.begin(), _surfaces, it);
+
+            return _surfaces.front().surface;
+        }
+    }
+    Scene scene;
+    if ( inputScene(this, input, s.frame, &scene) ) {
+        s.surface = ParticleSurface::make(scene, rays, 0);
+    }
+    _surfaces.push_front(s);
+    if (_surfaces.size() > 40) { _surfaces.pop_back(); }
+
+    return s.surface;
+}
+
+void
+Solv3DParticles::buildScene(double t, Scene* scene)
+{
+    ParticleSettings s;
+    s.from = _from.lock()->getValueAtTime(t);
+    const auto vec = [](const KnobDoublePtr& k, double f) { return Vec3( k->getValueAtTime(f, 0), k->getValueAtTime(f, 1), k->getValueAtTime(f, 2) ); };
+    const Mat4 here = _xf.matrix(t);
+    s.width = std::max( 1e-3, at(eWidth, t) );
+    s.centre = here.point( Vec3() );
+    if (s.from == ParticleSettings::eAround) {
+        Scene cs;
+        if ( inputScene(this, eCam, t, &cs) ) {
+            const std::string path = cs.firstCamera();
+            if ( !path.empty() ) {
+                const Mat4 w = cs.worldMatrix(path);
+                s.eye = w.point( Vec3() );
+                s.hasEye = true;
+                s.centre = s.eye + normalize( w.vector( Vec3(0, 0, -1) ) ) * (s.width * 0.42);
+            }
+        }
+    }
+    s.place = [this](double f) { return _xf.matrix(f); };
+    s.inherit = at(eInherit, t);
+    s.fromSurface = _normal.lock()->getValueAtTime(t);
+    s.leave = [&](double f) {
+        ParticleSettings::Leave l;
+        l.speed = at(eSpeed, f);
+        l.speedVary = at(eSpeedVary, f);
+        l.spread = at(eSpread, f);
+        l.direction = vec(_direction.lock(), f);
+
+        return l;
+    };
+    s.emission.amount = [this](double f) { return at(eAmount, f); };
+    s.emission.life = std::max( 1., at(eLife, t) );
+    s.emission.lifeVary = at(eLifeVary, t);
+    s.emission.start = at(eStart, t);
+    s.emission.before = _before.lock()->getValueAtTime(t);
+    s.emission.burst = _burst.lock()->getValueAtTime(t);
+    s.emission.seed = _seed.lock()->getValueAtTime(t);
+    s.air.gravity = at(eGravity, t);
+    s.air.drag = at(eDrag, t);
+    s.air.turbulence = at(eTurbulence, t);
+    s.air.turbulenceSize = at(eTurbulenceSize, t);
+    s.air.turbulenceSpeed = at(eTurbulenceSpeed, t);
+    P3::Look& l = s.look;
+    l.shape = _shape.lock()->getValueAtTime(t);
+    l.size = at(eSize, t);
+    l.sizeVary = at(eSizeVary, t);
+    l.sizeEnd = at(eSizeEnd, t);
+    for (int k = 0; k < 3; ++k) {
+        l.colour[k] = _colour.lock()->getValueAtTime(t, k);
+        l.colourEnd[k] = _colourEnd.lock()->getValueAtTime(t, k);
+    }
+    l.colourVary = at(eColourVary, t);
+    l.opacity = at(eOpacity, t);
+    l.fadeIn = at(eFadeIn, t);
+    l.fadeOut = at(eFadeOut, t);
+    l.flicker = at(eFlicker, t);
+    l.spin = at(eSpin, t);
+    l.glow = at(eGlow, t);
+    s.streak = at(eStreak, t);
+    s.shutter = at(eShutter, t);
+    const int collide = s.from == ParticleSettings::eAround ? 0 : _collide.lock()->getValueAtTime(t);
+    s.ground = collide & 1;
+    s.groundHeight = at(eGround, t);
+    s.hit = _hit.lock()->getValueAtTime(t);
+    s.bounce = at(eBounce, t);
+    s.friction = at(eFriction, t);
+
+    SplatsPtr set;
+    HowText how("");
+    how << here << s.centre << s.eye << vec(_wind.lock(), t);
+    for (int i = 0; i < eCount; ++i) { how << at( (Number)i, t ); }
+    how << Vec3(l.colour[0], l.colour[1], l.colour[2]) << Vec3(l.colourEnd[0], l.colourEnd[1], l.colourEnd[2]);
+    const U64 hash = getHash();
+    {
+        std::lock_guard<std::mutex> g(_keptMutex);
+        for (const Kept& k : _kept) {
+            if ( (k.hash == hash) && (k.time == t) && (k.how == how.o.str()) ) { set = k.splats; }
+        }
+    }
+    if (!set) {
+        const double back = s.from == ParticleSettings::eAround ? s.emission.start : t - 2. * s.emission.life - 2.;
+        s.air.wind.make( back, t, [&](double f, double* w) { const Vec3 v = vec(_wind.lock(), f); w[0] = v.x; w[1] = v.y; w[2] = v.z; } );
+        const double first = s.emission.start;
+        s.surface = [&](double f) { return surfaceOf(eGeo, f, first, false); };
+        if (collide & 2) { s.walls = surfaceOf(eCollide, first, first, true); }
+        set = makeParticles(s, t);
+        std::lock_guard<std::mutex> g(_keptMutex);
+        Kept k = { hash, t, how.o.str(), set };
+        _kept.push_front(k);
+        if (_kept.size() > 12) { _kept.pop_back(); }
+    }
+    // the shape with its handle, the particles next to it (they do not move with it)
+    const std::string path = primPath() + "_particles";
+    Prim& p = scene->define(path, PrimType::Mesh);
+    p.mesh = makeSplatMesh(set);
+    p.mesh->splatSpace = 2;
+    p.mesh->splatDegree = 0;
+    p.mesh->splatRelight = std::max( 0., std::min( 1., at(eLit, t) ) );
+    p.mesh->splatShape = 0.;
+    p.mesh->splatShadow = 0.;
+    p.mesh->splatCast = _geo.castShadow.lock()->getValueAtTime(t);
+    if (l.shape == P3::eImage) { p.mesh->texture = texRef( getInput(eImg) ); }
+    _geo.apply(scene, t, nodeName(), path);
+    p.editable = false;
+    if (s.from != ParticleSettings::eSurface) {
+        Prim& g = scene->define(primPath(), PrimType::Mesh);
+        g.mesh = s.from == ParticleSettings::eBox ? makeCube(1.) : makeSphere(0.5, 8, 16);
+        g.local = here;
+        if (s.from == ParticleSettings::ePoint) {
+            // only a mark
+            g.mesh = makeSphere(0.02, 6, 8);
+        }
+        g.display = (s.from == ParticleSettings::eAround) && s.hasEye ? 0 : 1;
+        g.render = 0;
+        g.selectable = false;
+        g.castShadow = g.receiveShadow = false;
+        g.region = true;
+        g.node = nodeName();
+        g.attributes["purpose"] = "guide";
     }
 }
 

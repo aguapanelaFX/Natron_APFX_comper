@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Engine/Solv3D/Deep/SolvDeepOps.h"
+#include "Plugins/APFX/Common/APFXParticles.h"
 #include "SolvSplats.h"
 
 namespace Solv3D {
@@ -36,6 +37,9 @@ struct SplatItem
     // light: factors for the linear colour of splat i at a world position (empty = as it is)
     std::function<void(size_t i, const double* at, float* rgb)> light;
     int id = 0;                     // for the deep samples
+    // particles: frames from this set to the one at 'nextPixel', the picture they show (null = soft balls)
+    double nextFrames = 0.;
+    std::shared_ptr<const APFXParticles::Sprite> sprite;
     const Mesh* mesh = nullptr;     // of the scene (not used here)
     bool receiveShadow = true, castShadow = true; // (not used here)
 };

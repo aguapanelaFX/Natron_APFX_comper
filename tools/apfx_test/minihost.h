@@ -168,6 +168,12 @@ public:
         in.D(kOfxImageEffectPropRenderScale, scale, 0); in.D(kOfxImageEffectPropRenderScale, scale, 1); in.I(kOfxImageEffectPropOpenGLEnabled, gl); in.I(kOfxImageEffectPropSequentialRenderStatus, 0); in.I(kOfxImageEffectPropInteractiveRenderStatus, 0);
         return pl->mainEntry(kOfxImageEffectActionRender, &desc, H(in), H(out));
     }
+    // as if the user had changed a value ("OfxTypeParameter") or an input ("OfxTypeClip")
+    void changed(const std::string& name, const char* type = kOfxTypeParameter)
+    {
+        Props in; in.S(kOfxPropType, type); in.S(kOfxPropName, name); in.S(kOfxPropChangeReason, kOfxChangeUserEdited); in.D(kOfxPropTime, 1); in.D(kOfxImageEffectPropRenderScale, 1, 0); in.D(kOfxImageEffectPropRenderScale, 1, 1);
+        call(kOfxActionInstanceChanged, &desc, &in, nullptr);
+    }
     int glAttach(bool on) { Props a, b; return pl->mainEntry(on ? kOfxActionOpenGLContextAttached : kOfxActionOpenGLContextDetached, &desc, H(a), H(b)); }
     Effect desc;
 private:

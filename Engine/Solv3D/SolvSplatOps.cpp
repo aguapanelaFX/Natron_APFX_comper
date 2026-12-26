@@ -85,6 +85,17 @@ compact(const Splats& s, const std::vector<float>& alpha)
     o->shScale = s.shScale;
     o->antialiased = s.antialiased;
     o->yDown = s.yDown;
+    o->linear = s.linear;
+    o->sprite = s.sprite;
+    o->glow = s.glow;
+    o->frame = s.frame;
+    o->shutter = s.shutter;
+    const bool particles = !s.vel.empty();
+    if (particles) {
+        o->vel.resize(n * 3);
+        o->roll.resize(n);
+        o->variant.resize(n);
+    }
     const size_t T = (size_t)s.terms() * 3;
     threads(n, [&](size_t a, size_t b) {
         for (size_t k = a; k < b; ++k) {
@@ -94,6 +105,11 @@ compact(const Splats& s, const std::vector<float>& alpha)
             std::memcpy(&o->scale[k * 3], &s.scale[i * 3], 12);
             std::memcpy(&o->color[k * 3], &s.color[i * 3], 12);
             o->alpha[k] = alpha[i];
+            if (particles) {
+                std::memcpy(&o->vel[k * 3], &s.vel[i * 3], 12);
+                o->roll[k] = s.roll[i];
+                o->variant[k] = s.variant[i];
+            }
             if (T) { std::memcpy(&o->sh[k * T], &s.sh[i * T], T * 2); }
         }
     });

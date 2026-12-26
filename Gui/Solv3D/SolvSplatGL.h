@@ -72,7 +72,7 @@ private:
     std::map<const Splats*, Set> _sets;
     unsigned int _prog = 0;
     bool _failed = false;
-    int _uMv = -1, _uProj = -1, _uScreen = -1, _uLook = -1, _uTint = -1, _uMost = -1;
+    int _uMv = -1, _uProj = -1, _uScreen = -1, _uLook = -1, _uTint = -1, _uMost = -1, _uKeep = -1;
     float _most = 64.f;
     int _frame = 0;
 };

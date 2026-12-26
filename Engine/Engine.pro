@@ -90,6 +90,7 @@ SOURCES += \
     Solv3D/SolvSplats.cpp \
     Solv3D/SolvSplatRender.cpp \
     Solv3D/SolvSplatOps.cpp \
+    Solv3D/SolvParticles.cpp \
     Solv3D/SolvSplatTrace.cpp \
     Solv3D/SolvSplatGltf.cpp \
     Solv3D/zstd/zstddeclib.c \
@@ -280,6 +281,7 @@ HEADERS += \
     Solv3D/SolvSplats.h \
     Solv3D/SolvSplatRender.h \
     Solv3D/SolvSplatOps.h \
+    Solv3D/SolvParticles.h \
     Solv3D/SolvSplatTrace.h \
     Solv3D/SolvGpuRaster.h \
     Solv3D/SolvEditGeo.h \

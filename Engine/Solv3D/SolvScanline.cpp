@@ -1620,6 +1620,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
     std::map<const TexImage*, std::shared_ptr<DomeData> > domeCache; // one per environment image
 
     std::map<std::string, int> displacementCuts; // by prim path
+    std::map<const TexImage*, APFXParticles::SpritePtr> sprites; // images of particles
     auto buildStep = [&](const Scene& scene, Step& stp) {
     // camera
     Camera cam;
@@ -1692,6 +1693,18 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             it.mesh = p.mesh.get();
             it.receiveShadow = p.receiveShadow;
             it.castShadow = p.castShadow;
+            it.sprite = it.splats->sprite;
+            if (p.mesh->texture && !it.splats->roll.empty() ) {
+                // particles that show an image
+                const TexImage* tex = textures(p.mesh->texture);
+                if ( tex && (tex->w > 0) && (tex->h > 0) ) {
+                    APFXParticles::SpritePtr& kept = sprites[tex];
+                    if (!kept) {
+                        kept = APFXParticles::spriteFrom(tex->w, tex->h, [tex](int x, int y, float* o) { std::memcpy(o, &tex->data[( (size_t)y * tex->w + x ) * 4], 16); });
+                    }
+                    it.sprite = kept;
+                }
+            }
             stp.splats.push_back(it);
             continue;
         }
@@ -2656,6 +2669,11 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 if ( (i < other.splats.size()) && (other.splats[i].splats == it.splats) ) {
                     it.nextPixel = &other.splats[i].pixel;
                     it.nextWorld = &other.splats[i].world;
+                } else if ( (i < other.splats.size()) && !it.splats->vel.empty() && !other.splats[i].splats->vel.empty() ) {
+                    // particles: another set at every time, they know where they fly
+                    it.nextPixel = &other.splats[i].pixel;
+                    it.nextWorld = &other.splats[i].world;
+                    it.nextFrames = other.splats[i].splats->frame - it.splats->frame;
                 }
             }
 
@@ -3033,7 +3051,11 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     float accS = 0.f, accO = 0.f;
                     float ws = 0.f;
                     const size_t here = (size_t)y * W + x;
-                    const float* all = mix && (splat.rgba[here * 4 + 3] > 0.f) ? &splat.rgba[here * 4] : 0;
+                    // particles that only add light have no alpha
+                    const float* all = mix ? &splat.rgba[here * 4] : 0;
+                    if ( all && !(all[3] > 0.f) && !(all[0] + all[1] + all[2] > 0.f) ) {
+                        all = 0;
+                    }
                     if ( mix && (x >= fri) && (y >= fri) && (x + fri < W) && (y + fri < H) ) {
                         bool alone = true;
                         for (int yy = std::max(0, y - fri); alone && yy <= std::min(H - 1, y + fri); ++yy) {
@@ -3187,7 +3209,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     const float k = std::max(0.f, fromA ? tb : ta);
                     ( fromA ? ta : tb ) -= f.c[3];
                     for (int c = 0; c < 4; ++c) { f.c[c] *= k; }
-                    if (f.c[3] > 1e-6f) {
+                    if ( (f.c[3] > 1e-6f) || (f.c[0] + f.c[1] + f.c[2] > 1e-6f) ) {
                         r.push_back(f);
                     }
                 }

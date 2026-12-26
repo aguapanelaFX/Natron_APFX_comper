@@ -18,6 +18,8 @@
 
 #include "SolvScene.h"
 
+namespace APFXParticles { struct Sprite; }
+
 namespace Solv3D {
 
 struct Splats
@@ -34,6 +36,14 @@ struct Splats
     bool antialiased = false;       // trained with a filter for small splats
     bool linear = false;            // the file says that its colours are linear
     bool yDown = false;             // the usual .ply / .splat world: x right, y down, z forward
+    // particles (SolvParticles.h) only: another set at every time. Empty / 0 for everything else
+    std::vector<float> vel;         // xyz, units per frame
+    std::vector<float> roll;        // turn of the picture around the direction of view (radians)
+    std::vector<unsigned char> variant; // which picture of the sprite
+    std::shared_ptr<const APFXParticles::Sprite> sprite; // null = soft balls, or the texture of the mesh
+    float glow = 0.f;               // 0 = they cover what is behind them, 1 = they only add light
+    double frame = 0.;              // the time the set was made for
+    double shutter = 0.;            // motion blur (frames) when the renderer has none
     Vec3 lo, hi;                    // where nearly all of them are (stray ones far away are left out)
     std::uint64_t id = 0;           // different for every set that is made
 
