@@ -484,6 +484,8 @@ private:
     bool fileRange(double* first, double* last);
     double fileTime(double t) const;            // frame of the file at a frame of the timeline
     std::string fileAt(double fileFrame) const; // numbered files: the one of this frame
+    KnobStringWPtr _take;                       // FBX: animation of the file
+    KnobChoiceWPtr _takePick;
     void refreshSplatKnobs();
     KnobGroupWPtr _splatGroup;
     KnobBoolWPtr _sequence, _upright;

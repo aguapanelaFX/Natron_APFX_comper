@@ -93,6 +93,8 @@ SOURCES += \
     Solv3D/SolvSplatTrace.cpp \
     Solv3D/SolvSplatGltf.cpp \
     Solv3D/zstd/zstddeclib.c \
+    Solv3D/SolvFbx.cpp \
+    Solv3D/ufbx/ufbx.c \
     Solv3D/SolvGpuRaster.cpp \
     Solv3D/SolvEditGeo.cpp \
     Solv3D/SolvSurveyGeo.cpp \
@@ -287,6 +289,8 @@ HEADERS += \
     Solv3D/SolvLineAlign.h \
     Solv3D/SolvAlembic.h \
     Solv3D/SolvUsd.h \
+    Solv3D/SolvFbx.h \
+    Solv3D/ufbx/ufbx.h \
     Solv3D/SolvTexFile.h \
     Solv3D/stb_image.h \
     Solv3D/stb_image_write.h \

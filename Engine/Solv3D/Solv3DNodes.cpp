@@ -57,6 +57,7 @@
 #include "Engine/Solv3D/SolvLineAlign.h"
 #include "Engine/Solv3D/SolvTexFile.h"
 #include "Engine/Solv3D/SolvUsd.h"
+#include "Engine/Solv3D/SolvFbx.h"
 #include "Engine/Solv3D/Solv3DKnobHelpers.h"
 
 NATRON_NAMESPACE_ENTER
@@ -785,7 +786,8 @@ Solv3DNode::fileIsAnimated(const std::string& file)
     std::transform( lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); } );
     const bool isUsd = lower.find(".usd") != std::string::npos;
     const bool isAbc = (lower.size() > 4) && (lower.compare(lower.size() - 4, 4, ".abc") == 0);
-    if ( !isUsd && !isAbc ) {
+    const bool isFbx = isFbxName(file);
+    if ( !isUsd && !isAbc && !isFbx ) {
         return false;
     }
     const long long stamp = fileStamp(file);
@@ -800,6 +802,17 @@ Solv3DNode::fileIsAnimated(const std::string& file)
     bool ok = false;
     if (isUsd) {
         ok = usdTimeRange(file, &s0, &s1, &fps);
+    } else if (isFbx) {
+        // any of its takes
+        FbxInfo in;
+        std::string err;
+        ok = fbxInfo(file, "", &in, &err);
+        bool moving = in.animated;
+        const std::vector<std::string> takes = in.takes;
+        for (size_t i = 0; ok && !moving && i < takes.size(); ++i) {
+            moving = fbxInfo(file, takes[i], &in, &err) && in.animated;
+        }
+        s1 = moving ? 1. : 0.;
     } else {
         ok = alembicTimeRange(file, &s0, &s1);
     }
@@ -1322,7 +1335,7 @@ Solv3DCamera::initializeKnobs()
     // ---- Import/Export
     KnobPagePtr io = makePage(this, "Import/Export");
     _importFile = makeBool(this, io, "import_from_file", "import from file", false,
-                           "Read the camera from a .usd / .usda / .usdc / .usdz or .abc file.");
+                           "Read the camera from a .usd / .usda / .usdc / .usdz, .abc or .fbx file.");
     KnobFilePtr f = AppManager::createKnob<KnobFile>( this, std::string("file path") );
     f->setName("import_file");
     f->setAnimationEnabled(false);
@@ -1359,6 +1372,7 @@ Solv3DCamera::fileCamera(double t, Mat4* world, Camera* cam, std::string* error)
     std::string lower = file;
     std::transform( lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); } );
     const bool isUsd = lower.find(".usd") != std::string::npos;
+    const bool isFbx = isFbxName(file);
     const bool sceneScale = _useSceneScale.lock()->getValueAtTime(t);
     const std::string key = file + (sceneScale ? "|s" : "|k");
     std::lock_guard<std::mutex> l(_fcache->m);
@@ -1368,6 +1382,8 @@ Solv3DCamera::fileCamera(double t, Mat4* world, Camera* cam, std::string* error)
         bool ok;
         if (isUsd) {
             ok = readUsd(file, t, "", &_fcache->scene, &_fcache->error, !sceneScale);
+        } else if (isFbx) {
+            ok = readFbx(file, t, "", "", &_fcache->scene, &_fcache->error, !sceneScale);
         } else {
             const double fps = std::max( 1., getApp()->getProjectFrameRate() );
             ok = readAlembic(file, t / fps, "", &_fcache->scene, &_fcache->error);
@@ -1395,7 +1411,7 @@ Solv3DCamera::fileCamera(double t, Mat4* world, Camera* cam, std::string* error)
     }
     *world = _fcache->scene.worldMatrix(path);
     *cam = *p->camera;
-    if (!sceneScale || !isUsd) {
+    if ( !sceneScale || ( !isUsd && !isFbx ) ) {
         // file units -> cm
         const double k = sceneScale ? 1. : _worldToMeters.lock()->getValueAtTime(t) * 100.;
         for (int r = 0; r < 3; ++r) {
@@ -2802,7 +2818,7 @@ Solv3DReadGeo::Solv3DReadGeo(NodePtr n)
 std::string
 Solv3DReadGeo::getPluginDescription() const
 {
-    return std::string("Reads geometry: OBJ (meshes with uv / normals), Gaussian splats (.ply, .splat, .spz, .gltf, .glb, also numbered files), ") +
+    return std::string("Reads geometry: OBJ (meshes with uv / normals), FBX (meshes, characters, geometry caches, cameras, lights, colour textures), Gaussian splats (.ply, .splat, .spz, .gltf, .glb, also numbered files), ") +
            ( alembicAvailable() ? "Alembic (.abc: animated meshes, xforms and cameras, read at the current frame)" : "Alembic (not in this build)" ) +
            ( usdAvailable() ? " and USD (.usd .usda .usdc .usdz: meshes, cameras, lights, animation, UsdPreviewSurface values, Gaussian splats; "
                               "converted to 1 unit = 1 cm, Y up)." : " and USD (bridge not installed)." ) +
@@ -2815,7 +2831,7 @@ Solv3DReadGeo::initializeKnobs()
     KnobPagePtr page = makePage(this, "ReadGeo");
     KnobFilePtr f = AppManager::createKnob<KnobFile>( this, std::string("file") );
     f->setName("file");
-    f->setHintToolTip( std::string(".obj, .abc, .usd, .usda, .usdc, .usdz, or splats: .ply, .splat, .spz, .gltf, .glb") );
+    f->setHintToolTip( std::string(".obj, .fbx, .abc, .usd, .usda, .usdc, .usdz, or splats: .ply, .splat, .spz, .gltf, .glb") );
     f->setAnimationEnabled(false);
     page->addKnob(f);
     _file = f;
@@ -2855,8 +2871,20 @@ Solv3DReadGeo::initializeKnobs()
         u.push_back("convert");
         u.push_back("keep file units");
         _units = makeChoice(this, page, "units", "units", u, 0,
-                            "USD files. convert: to 1 unit = 1 cm, Y up, from the file's metersPerUnit and up axis. "
+                            "USD and FBX files. convert: to 1 unit = 1 cm, Y up, from the units and up axis of the file. "
                             "keep file units: use the file values as they are.");
+    }
+    {
+        KnobStringPtr tk = AppManager::createKnob<KnobString>( this, std::string("take") );
+        tk->setName("take");
+        tk->setAnimationEnabled(false);
+        tk->setHintToolTip( std::string("FBX files with several animations: the one to play. Empty = the active one of the file.") );
+        tk->setAddNewLine(false);
+        page->addKnob(tk);
+        _take = tk;
+        _takePick = makeChoice(this, page, "take_pick", "", std::vector<std::string>(1, "takes in the file"), 0, "Animations found in the file.");
+        _takePick.lock()->setIsPersistent(false);
+        _takePick.lock()->setEvaluateOnChange(false);
     }
     KnobStringPtr info = AppManager::createKnob<KnobString>( this, std::string("status") );
     info->setName("status");
@@ -2947,6 +2975,24 @@ Solv3DReadGeo::refreshSplatKnobs()
         const std::string f = _file.lock()->getValue();
         g->setSecret( !isSplatName(f) && (f.find(".usd") == std::string::npos) );
     }
+    // takes: only when there is a choice
+    std::vector<std::string> takes;
+    const std::string file = _file.lock()->getValue();
+    if ( isFbxName(file) ) {
+        FbxInfo in;
+        std::string err;
+        if ( fbxInfo(file, "", &in, &err) ) {
+            takes = in.takes;
+        }
+    }
+    const bool some = (takes.size() > 1) || !_take.lock()->getValue().empty();
+    _take.lock()->setSecret(!some);
+    _takePick.lock()->setSecret(!some);
+    std::vector<ChoiceOption> o( 1, ChoiceOption("takes in the file", "takes in the file", "") );
+    for (const std::string& t : takes) {
+        o.push_back( ChoiceOption(t, t, "") );
+    }
+    _takePick.lock()->populateChoices(o);
 }
 
 std::string
@@ -2979,6 +3025,7 @@ Solv3DReadGeo::refreshTree()
         const bool ok = isSplatName(lower) ? readSplatScene(fileAt( fileTime(t) ), "", true, &sc, &err) :
                         (lower.find(".abc") != std::string::npos) ?
                         readAlembic(file, t / std::max( 1., getApp()->getProjectFrameRate() ), "", &sc, &err) :
+                        isFbxName(file) ? readFbx(file, fileTime(t), _take.lock()->getValue(), "", &sc, &err) :
                         readObj(file, "", &sc, &err);
         if (ok) {
             for (const auto& kv : sc.prims()) {
@@ -2996,12 +3043,12 @@ Solv3DReadGeo::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec vie
     holdKnobChanged(this, k, reason, _holdOn, _holdFrame);
     Solv3DNode::knobChanged(k, reason, view, time, mainThread);
     if ( ( k == _file.lock().get() ) || ( k == _units.lock().get() ) || ( k == _reload.lock().get() ) ||
-         ( k == _graph.lock().get() ) || ( k == _sequence.lock().get() ) || ( k == _upright.lock().get() ) ) {
+         ( k == _graph.lock().get() ) || ( k == _sequence.lock().get() ) || ( k == _upright.lock().get() ) || ( k == _take.lock().get() ) ) {
         {
             std::lock_guard<std::mutex> l(_cache->m);
             _cache->file.clear();
         }
-        if ( k == _sequence.lock().get() ) {
+        if ( ( k == _sequence.lock().get() ) || ( k == _take.lock().get() ) ) {
             double a, b;
             if ( (reason == eValueChangedReasonUserEdited) && fileRange(&a, &b) ) {
                 _range.lock()->setValue( (int)std::floor(a), ViewSpec::all(), 0 );
@@ -3009,6 +3056,9 @@ Solv3DReadGeo::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec vie
             }
         }
         if ( k == _file.lock().get() ) {
+            if ( (reason == eValueChangedReasonUserEdited) && !_take.lock()->getValue().empty() ) {
+                _take.lock()->setValue( std::string() );
+            }
             refreshSplatKnobs();
             if (reason == eValueChangedReasonUserEdited) {
                 // numbers that follow each other: a sequence
@@ -3029,6 +3079,14 @@ Solv3DReadGeo::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec vie
         }
         refreshTree();
         refreshStatus();
+
+        return true;
+    }
+    if ( k == _takePick.lock().get() ) {
+        const int i = _takePick.lock()->getValue();
+        if ( (reason == eValueChangedReasonUserEdited) && (i > 0) ) {
+            _take.lock()->setValue( _takePick.lock()->getEntry(i).id );
+        }
 
         return true;
     }
@@ -3080,6 +3138,12 @@ Solv3DReadGeo::fileRange(double* first, double* last)
         s1 = b;
     } else if ( lower.find(".usd") != std::string::npos ) {
         ok = usdTimeRange(file, &s0, &s1, &fps);
+    } else if ( isFbxName(file) ) {
+        FbxInfo in;
+        std::string err;
+        ok = fbxInfo(file, _take.lock()->getValue(), &in, &err) && in.animated;
+        s0 = in.first;
+        s1 = in.last;
     } else if ( (lower.size() > 4) && (lower.compare(lower.size() - 4, 4, ".abc") == 0) ) {
         ok = alembicTimeRange(file, &s0, &s1);
         const double pf = std::max( 1., getApp()->getProjectFrameRate() );
@@ -3141,6 +3205,8 @@ Solv3DReadGeo::refreshStatus()
         ok = readSplatScene(fileAt( fileTime(t) ), "", true, &sc, &err);
     } else if (isAbc) {
         ok = readAlembic(file, t / std::max( 1., getApp()->getProjectFrameRate() ), "", &sc, &err);
+    } else if ( isFbxName(file) ) {
+        ok = readFbx(file, fileTime(t), _take.lock()->getValue(), "", &sc, &err, _units.lock()->getValue() == 1);
     } else {
         ok = readObj(file, "", &sc, &err);
     }
@@ -3183,6 +3249,18 @@ Solv3DReadGeo::refreshStatus()
             s += buf;
         }
     }
+    if ( isFbxName(file) ) {
+        FbxInfo in;
+        std::string e2;
+        if ( fbxInfo(file, _take.lock()->getValue(), &in, &e2) ) {
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), ", %g fps, %g m/unit, %c up", in.fps, in.metersPerUnit, in.up);
+            s += buf;
+            if ( !in.notes.empty() ) {
+                s += " | " + in.notes;
+            }
+        }
+    }
     std::string d = isUsd ? usdDiagnostics(file) : std::string();
     if ( !d.empty() ) {
         setPersistentMessage(eMessageTypeWarning, d);
@@ -3211,13 +3289,13 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
     const bool isUsd = (lower.find(".usd") != std::string::npos) && (lower.rfind(".usd") >= lower.size() - 5);
     const double ht = holdTime(_holdOn, _holdFrame, t);
     const double ft = fileTime(ht);
-    const bool isSplat = isSplatName(lower);
+    const bool isSplat = isSplatName(lower), isFbx = isFbxName(file);
     const std::string ed = edits();
     const std::string from = isSplat ? fileAt(ft) : file;       // the file of this frame
     Scene loaded;
     {
         std::lock_guard<std::mutex> l(_cache->m);
-        if ( (_cache->file != from) || ( (isAbc || isUsd) && (_cache->time != ft) ) ) {
+        if ( (_cache->file != from) || ( (isAbc || isUsd || isFbx) && (_cache->time != ft) ) ) {
             _cache->scene = Scene();
             _cache->error.clear();
             bool ok;
@@ -3228,6 +3306,8 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
             } else if (isAbc) {
                 const double fps = std::max( 1., getApp()->getProjectFrameRate() );
                 ok = readAlembic(file, ft / fps, "/geo", &_cache->scene, &_cache->error);
+            } else if (isFbx) {
+                ok = readFbx(file, ft, _take.lock()->getValue(), "/geo", &_cache->scene, &_cache->error, _units.lock()->getValue() == 1);
             } else {
                 ok = readObj(file, "/geo", &_cache->scene, &_cache->error);
             }
