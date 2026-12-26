@@ -5560,7 +5560,7 @@ Solv3DParticles::initializeKnobs()
     num(eOpacity, page, "opacity", "opacity", "", d.opacity, 0., 1., true);
     random(eOpacitySpan, page, "opacity_random", "opacity random", times, 1., 1., 0., 1.);
 
-    KnobGroupPtr g = makeGroup(this, page, "motion", "Motion", true);
+    KnobGroupPtr g = makeGroup(this, page, "motion", "motion", true);
     const auto vec = [&](const char* name, const char* label, const char* hint, double x, double y, double z, double range) {
         KnobDoublePtr k = makeDouble(this, g, name, label, 3, 0., -range, range, hint);
         k->setDefaultValue(x, 0);
@@ -5583,7 +5583,7 @@ Solv3DParticles::initializeKnobs()
     num(eTurbulenceSpeed, g, "turbulence_speed", "turbulence speed", "How fast the swirls change.", d.turbulenceSpeed, 0., 0.1, true, false);
     num(eInherit, g, "inherit_motion", "inherit motion", "Part of the speed of the moving shape that they take along: sparks of something that drives by.", 0., 0., 1., false, false);
 
-    g = makeGroup(this, page, "life_group", "Life", false);
+    g = makeGroup(this, page, "life_group", "life", false);
     num(eLife, g, "life", "life", "Frames that a particle lives.", d.life, 1., 200., true, false);
     random(eLifeSpan, g, "life_random", "life random", times, 1. - d.lifeVary, 1. + d.lifeVary, 0., 3.)->setAnimationEnabled(false);
     num(eStart, g, "first_frame", "first frame", "Frame of the first particle.", 1., 1., 200., false, false);
@@ -5599,7 +5599,7 @@ Solv3DParticles::initializeKnobs()
     b->setHintToolTip( std::string("That many at once at the first frame: hits, explosions. Set the amount to 0 for only the burst.") );
     g->addKnob(b);
     _burst = b;
-    g = makeGroup(this, page, "look", "Look", true);
+    g = makeGroup(this, page, "look", "look", true);
     const char* sh[7] = { "soft dot", "disc", "bokeh", "flake", "smoke", "debris", "image" };
     _shape = makeChoice(this, g, "shape", "shape", std::vector<std::string>(sh, sh + 7), 0, "They always face the camera. image: the img inputs. The 3D view shows soft dots.");
     const auto colour = [&](const char* name, const char* label, const char* hint) {
@@ -5627,11 +5627,12 @@ Solv3DParticles::initializeKnobs()
     KnobBoolPtr cast = makeBool(this, g, "cast_shadow", "cast shadow", false, "Thick clouds of them (smoke) throw shadows. Needs a light with shadows on.");
     _geo.castShadow = cast;
 
-    g = makeGroup(this, page, "sprites", "Sprites", false);
+    g = makeGroup(this, page, "sprites", "sprites", false);
     for (int i = 0; i < P3::kSprites; ++i) {
         const std::string n(1, (char)('1' + i));
         KnobDoublePtr k = makeDouble(this, g, ("image_amount" + n).c_str(), ("img" + n + " amount").c_str(), 1, 1., 0., 5., "How many particles show this image, compared with the others. 0 = none.");
         k->setMinimum(0.);
+        k->setSecretByDefault(true);    // shown when the input is connected (Node::onInputChanged)
         _weight[i] = k;
     }
     const char* pl[4] = { "timeline", "from birth", "from a random frame", "one random frame" };
@@ -5669,7 +5670,7 @@ Solv3DParticles::initializeKnobs()
     _offset = vec("position", "position", "Moves the place where they are born (units).", 0., 0., 0., 100.);
     _offsetRandom = vec("position_random", "position random", "Up to this far away from there, to both sides (units).", 0., 0., 0., 100.);
 
-    g = makeGroup(this, page, "ramps", "Ramps", false);
+    g = makeGroup(this, page, "ramps", "ramps", false);
     {
         std::vector<std::string> values, shapes;
         for (int i = 0; i < P3::eRamps; ++i) { values.push_back( P3::rampName(i) ); }
@@ -5709,7 +5710,7 @@ Solv3DParticles::initializeKnobs()
         k->setDefaultCurvesFromCurves();
     }
 
-    g = makeGroup(this, page, "collide_group", "Collide", false);
+    g = makeGroup(this, page, "collide_group", "collide", false);
     const char* co[4] = { "nothing", "ground", "collide input", "ground and collide input" };
     _collide = makeChoice(this, g, "collide", "collide with", std::vector<std::string>(co, co + 4), 0, "Not for 'around the camera'.");
     const char* hi[3] = { "bounce", "stick", "disappear" };
@@ -6315,7 +6316,7 @@ Solv3DScanline::initializeKnobs()
         _aovPass[i] = makeBool(this, aovp, pn[i][0], pl[i], false,
                                (std::string(pn[i][1]) + ". base + specular + reflection + coat + emission = rgb.").c_str(), i % 4 != 3);
     }
-    KnobGroupPtr pg = makeGroup(this, aovp, "particle_passes", "Particles", false);
+    KnobGroupPtr pg = makeGroup(this, aovp, "particle_passes", "particles", false);
     for (int i = 0; i < P3::ePasses; ++i) {
         const P3::PassKind& k = P3::passKind(i);
         if (i == P3::ePassMotion) {

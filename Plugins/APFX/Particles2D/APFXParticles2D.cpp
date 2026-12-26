@@ -1006,7 +1006,7 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
     };
     for (int i = 0; i < P::kSprites; ++i) {
         const std::string n(1, (char)('1' + i));
-        num( ("weight" + n).c_str(), ("img" + n + " amount").c_str(), "How many particles show this image, compared with the others. 0 = none.", 1., 0., 5., 0., 1e6 );
+        num( ("weight" + n).c_str(), ("img" + n + " amount").c_str(), "How many particles show this image, compared with the others. 0 = none.", 1., 0., 5., 0., 1e6 )->setIsSecret(true);  // shown when the input is connected
     }
     choice(desc, page, "play", "play", "For image sequences. timeline: all show the frame of the timeline. from birth: every particle plays it from its first frame. "
            "from a random frame: every one begins somewhere else. one random frame: a still, another one for every particle.",

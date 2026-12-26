@@ -1649,6 +1649,24 @@ Node::onInputChanged(int inputNb,
         }
     }
 
+    // SOLVFX particles: only the amounts of the connected images are shown. Here, because it also runs while a project loads
+    if (_imp->effect) {
+        const std::string id = _imp->effect->getPluginID();
+        const bool flat = id == "com.aguapanelafx.APFX.Particles2D";
+        if ( flat || (id == "com.aguapanelafx.solv3d.Particles") ) {
+            const int inputs = getNInputs();
+            for (int i = 0; i < inputs; ++i) {
+                const std::string label = getInputLabel(i);
+                if ( (label.size() == 4) && (label.compare(0, 3, "img") == 0) ) {
+                    const KnobIPtr amount = getKnobByName( (flat ? "weight" : "image_amount") + label.substr(3) );
+                    if (amount) {
+                        amount->setSecret( !getInput(i) );
+                    }
+                }
+            }
+        }
+    }
+
     InspectorNode* isInspector = dynamic_cast<InspectorNode*>(this);
     if (isInspector) {
         isInspector->refreshActiveInputs(inputNb, isInputA);
