@@ -23,12 +23,55 @@ struct ParticleSurface
 {
     std::vector<Bvh::Triangle> tris;
     std::vector<double> area;           // added up
-    Bvh bvh;
 
-    // of the visible surfaces of a scene. rays: for bouncing. Null when there are none
-    static std::shared_ptr<const ParticleSurface> make(const Scene& scene, bool rays, int threads);
+    // of the visible surfaces of a scene. all: empty triangles too, so that the numbers are the same at every frame.
+    // Null when there are none
+    static std::shared_ptr<const ParticleSurface> make(const Scene& scene, bool all);
 };
 typedef std::shared_ptr<const ParticleSurface> ParticleSurfacePtr;
+
+// the way of a surface between two times: what flies through it hits it, also when it is the surface that moves
+class MovingSurface
+{
+public:
+    // with another number of triangles 'b' can not be followed: then 'a' stands still
+    MovingSurface(const ParticleSurfacePtr& a, const ParticleSurfacePtr& b);
+
+    // s0, s1: 0 .. 1 between the two times
+    bool meets(const double* a, const double* b, double s0, double s1, APFXParticles::Contact* c) const;
+    // place and normal (not length 1 only when empty) of a triangle
+    void spot(int tri, double u, double v, double s, double* p, double* n) const;
+    // in one of the closed things that move
+    bool inside(const double* p, double s) const;
+    size_t count() const { return _a->tris.size(); }
+    bool moves() const { return _a != _b; }
+
+private:
+    struct Node { float lo[3], hi[3]; int first, count; };     // count 0: children at first, first + 1
+    void corners(int tri, double s, double (*v)[3]) const;
+    ParticleSurfacePtr _a, _b;
+    std::vector<Node> _nodes;
+    std::vector<int> _order;
+};
+typedef std::shared_ptr<const MovingSurface> MovingSurfacePtr;
+
+// all that particles hit
+struct ParticleWalls
+    : public APFXParticles::Walls
+{
+    bool ground = false;                // the plane y = height
+    double height = 0.;
+    std::vector<MovingSurfacePtr> parts;    // from first on, each for 'step' frames. One part: it stands still
+    double first = 0., step = 1.;
+
+    bool meets(const double* a, const double* b, double t0, double t1, APFXParticles::Contact* c) const override;
+    bool follow(const APFXParticles::Contact& c, double from, double t, double* p, double* lost) const override;
+    // only of things that move: a room is something to stay in
+    bool inside(const double* p, double t) const override;
+
+private:
+    int partAt(double t) const;
+};
 
 // pushes the particles that fly through its area
 struct ForceField
@@ -59,7 +102,6 @@ typedef std::shared_ptr<const std::vector<ForceField> > ForceFields;
 struct ParticleSettings
 {
     enum From { eAround = 0, ePoint, eBox, eSphere, eSurface };
-    enum Hit { eBounce = 0, eStick, eVanish };
 
     int from = eAround;
     // around: always there, in a box around 'centre'. What leaves it on one side comes back on the other
@@ -88,11 +130,10 @@ struct ParticleSettings
     // forces at a frame, or empty. With forces the way is followed in steps of half a frame, from the birth of each particle
     std::function<ForceFields(double)> forces;
 
-    bool ground = false;                // hits the plane y = groundHeight
-    double groundHeight = 0.;
-    ParticleSurfacePtr walls;           // hits these
-    int hit = eBounce;
+    std::shared_ptr<const ParticleWalls> walls; // or null
+    int hit = APFXParticles::eHitBounce;        // see Hit
     double bounce = 0.4, friction = 0.3;
+    APFXParticles::Splash splash;
     int threads = 0;
 };
 

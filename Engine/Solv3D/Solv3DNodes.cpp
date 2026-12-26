@@ -9,6 +9,7 @@
 #include "Solv3DNodes.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <mutex>
 #include <functional>
 #include <list>
+#include <thread>
 #include <sstream>
 #include <cstring>
 #include <cstdlib>
@@ -5507,7 +5509,7 @@ Solv3DParticles::getInputHint(int i) const
 {
     const char* n[eImg] = { "Geometry that the particles come out of (emit from: geometry).",
                             "Camera of the shot: 'around the camera' fills the space in front of it.",
-                            "Geometry that the particles bounce on (collide with). It is used as it is at the first frame.",
+                            "Geometry that the particles hit (collide with). It can move and change its shape: it pushes them then. A simple stand-in is much faster than a heavy character.",
                             "Force nodes (ForceVortex, ForceAttract ...), chained one after the other. The particles are followed from their birth then: slower with many of them or a long life." };
 
     return i < eImg ? n[std::max(0, i)] : "Your own picture for the particles (shape: image). Every particle takes one of the connected ones.";
@@ -5517,7 +5519,7 @@ std::string
 Solv3DParticles::getPluginDescription() const
 {
     return "Dust, snow, rain, sparks, embers, ash, smoke puffs and debris in the 3D scene. Choose a preset, then change it. They fill the space "
-           "in front of the camera, or come out of a point, a box, a sphere or geometry, and can bounce on the ground and on geometry. "
+           "in front of the camera, or come out of a point, a box, a sphere or geometry, and can hit the ground and geometry that moves: they bounce, slide, stick or splash. "
            "Nothing has to be calculated beforehand: every frame is made on its own. Connect it to a Scene with everything else: ScanlineRender "
            "puts them in front of and behind surfaces and splats, with motion blur, depth, motion vectors and deep; its AOVs page has passes for life, age, "
            "speed, id mattes and more. Values are: the value, times something random between two numbers, times a ramp over the life. "
@@ -5715,12 +5717,18 @@ Solv3DParticles::initializeKnobs()
 
     g = makeGroup(this, page, "collide_group", "collide", false);
     const char* co[4] = { "nothing", "ground", "collide input", "ground and collide input" };
-    _collide = makeChoice(this, g, "collide", "collide with", std::vector<std::string>(co, co + 4), 0, "Not for 'around the camera'.");
-    const char* hi[3] = { "bounce", "stick", "disappear" };
-    _hit = makeChoice(this, g, "on_hit", "on hit", std::vector<std::string>(hi, hi + 3), 0, "What they do.");
+    _collide = makeChoice(this, g, "collide", "collide with", std::vector<std::string>(co, co + 4), 0,
+                          "The collide input can be animated and can change its shape: a character, a car. Around the camera nothing falls below a roof then.");
+    const char* hi[4] = { "bounce", "slide", "stick", "disappear" };
+    _hit = makeChoice(this, g, "on_hit", "on hit", std::vector<std::string>(hi, hi + 4), 0, "What they do. stick: they go along with what they lie on (snow). disappear: for rain, with a splash.");
     num(eGround, g, "ground_height", "ground height", "", 0., -100., 100., false, false);
     num(eBounce, g, "bounce", "bounce", "Part of the speed that is left.", 0.4, 0., 1., true, false);
     num(eFriction, g, "friction", "friction", "How much the surface slows them down.", 0.3, 0., 1., true, false);
+    num(eSplash, g, "splash", "splash", "How many drops fly off where a particle hits something for the first time. 0 = none. They look like the particle.", 0., 0., 20., true, false);
+    num(eSplashSpeed, g, "splash_speed", "splash speed", "Units per frame.", 3., 0., 20., true, false);
+    num(eSplashSize, g, "splash_size", "splash size", "Times the size of the particle.", 0.4, 0., 2., true, false);
+    num(eSplashLife, g, "splash_life", "splash life", "Frames.", 8., 1., 50., true, false);
+    num(eSplashGravity, g, "splash_gravity", "splash gravity", "Pulls the drops down.", 0.5, 0., 3., false, false);
     KnobIntPtr s = AppManager::createKnob<KnobInt>( this, std::string("seed") );
     s->setName("seed");
     s->setDefaultValue(1);
@@ -5771,15 +5779,18 @@ Solv3DParticles::refresh()
     _firstImage.lock()->setAllDimensionsEnabled(film);
     _lastImage.lock()->setAllDimensionsEnabled(film);
     _loop.lock()->setAllDimensionsEnabled(film && (_play.lock()->getValue() != P3::ePlayStill));
-    _collide.lock()->setAllDimensionsEnabled(!around);
     _normal.lock()->setAllDimensionsEnabled(from == ParticleSettings::eSurface);
     _direction.lock()->setAllDimensionsEnabled( (from != ParticleSettings::eSurface) || !_normal.lock()->getValue() );
     const int c = _collide.lock()->getValue();
-    const bool hits = !around && (c != 0), bounces = hits && (_hit.lock()->getValue() == 0);
+    const int how = _hit.lock()->getValue();
+    const bool hits = c != 0, splash = hits && (_d[eSplash].lock()->getValue() > 0.);
     _hit.lock()->setAllDimensionsEnabled(hits);
     _d[eGround].lock()->setAllDimensionsEnabled( hits && (c & 1) );
-    _d[eBounce].lock()->setAllDimensionsEnabled(bounces);
-    _d[eFriction].lock()->setAllDimensionsEnabled(bounces);
+    _d[eBounce].lock()->setAllDimensionsEnabled( hits && (how == P3::eHitBounce) );
+    _d[eFriction].lock()->setAllDimensionsEnabled( hits && ( (how == P3::eHitBounce) || (how == P3::eHitSlide) ) );
+    _d[eSplash].lock()->setAllDimensionsEnabled(hits);
+    const Number drops[4] = { eSplashSpeed, eSplashSize, eSplashLife, eSplashGravity };
+    for (Number n : drops) { _d[n].lock()->setAllDimensionsEnabled(splash); }
 }
 
 void
@@ -5850,7 +5861,7 @@ Solv3DParticles::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec v
         }
         if (flat) { setCurve( 0, P3::eRampOpacity, P3::readyRamp(4, P3::eRampOpacity) ); }
     }
-    if ( ( k == _shape.lock().get() ) || ( k == _play.lock().get() ) || ( k == _from.lock().get() ) || ( k == _collide.lock().get() ) || ( k == _hit.lock().get() ) || ( k == _normal.lock().get() ) ) {
+    if ( ( k == _shape.lock().get() ) || ( k == _play.lock().get() ) || ( k == _from.lock().get() ) || ( k == _collide.lock().get() ) || ( k == _hit.lock().get() ) || ( k == _d[eSplash].lock().get() ) || ( k == _normal.lock().get() ) ) {
         refresh();
 
         return true;
@@ -5859,9 +5870,23 @@ Solv3DParticles::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec v
     return Solv3DNode::knobChanged(k, reason, view, time, mainThread);
 }
 
+// a new collide input is used right away. Not called while a project loads
+void
+Solv3DParticles::onInputChanged(int inputNo)
+{
+    if (inputNo == eCollide) {
+        const KnobChoicePtr k = _collide.lock();
+        const int now = k ? k->getValue() : 0, then = getInput(eCollide) ? now | 2 : now & 1;
+        if (k && (then != now)) {
+            k->setValue(then);
+            refresh();
+        }
+    }
+}
+
 // surface of a 3D input at a frame, kept for a while. Inputs that do not move: once
 ParticleSurfacePtr
-Solv3DParticles::surfaceOf(int input, double frame, double first, bool rays)
+Solv3DParticles::surfaceOf(int input, double frame, double first)
 {
     const EffectInstancePtr in = getInput(input);
     if (!in) {
@@ -5881,12 +5906,103 @@ Solv3DParticles::surfaceOf(int input, double frame, double first, bool rays)
     }
     Scene scene;
     if ( inputScene(this, input, s.frame, &scene) ) {
-        s.surface = ParticleSurface::make(scene, rays, 0);
+        s.surface = ParticleSurface::make(scene, input == eCollide);
     }
     _surfaces.push_front(s);
-    if (_surfaces.size() > 40) { _surfaces.pop_back(); }
+    // by size: the newest ones, up to 6 million triangles
+    size_t n = 0, count = 0;
+    for (std::list<Surface>::iterator it = _surfaces.begin(); it != _surfaces.end(); ++it) {
+        n += it->surface ? it->surface->tris.size() : 0;
+        if ( (++count > 2) && ( (n > 6000000) || (count > 1000) ) ) {
+            _surfaces.erase( it, _surfaces.end() );
+            break;
+        }
+    }
 
     return s.surface;
+}
+
+// the collide input from one time to another
+void
+Solv3DParticles::wallsOf(double from, double to, ParticleWalls* walls)
+{
+    const EffectInstancePtr in = getInput(eCollide);
+    if (!in) {
+        return;
+    }
+    const U64 hash = in->getHash();
+    std::vector<Piece> all;
+    if ( !in->isFrameVaryingOrAnimated_Recursive() ) {
+        Piece p = { hash, 0., 0., surfaceOf(eCollide, from, from), ParticleSurfacePtr(), MovingSurfacePtr() };
+        p.b = p.a;
+        all.push_back(p);
+    } else {
+        // every frame. Heavy ones: every second, third ... , straight between them
+        const ParticleSurfacePtr one = surfaceOf(eCollide, std::floor(to), from);
+        const double tris = one ? (double)one->tris.size() : 0.;
+        const double step = std::max( 1., std::ceil( tris * (to - from) / 3e6 ) );
+        walls->step = step;
+        walls->first = std::floor(from / step) * step;
+        ParticleSurfacePtr last;
+        for (double f = walls->first;; f += step) {
+            ParticleSurfacePtr now = surfaceOf(eCollide, f, from);
+            // it stands still for a while
+            if ( last && now && (last != now) && ( last->tris.size() == now->tris.size() ) ) {
+                bool same = true;
+                for (size_t i = 0; same && ( i < now->tris.size() ); ++i) { same = std::memcmp( now->tris[i].v, last->tris[i].v, sizeof(now->tris[i].v) ) == 0; }
+                if (same) { now = last; }
+            }
+            if (f > walls->first) {
+                Piece p = { hash, f - step, step, last, now, MovingSurfacePtr() };
+                all.push_back(p);
+            }
+            last = now;
+            if (f >= to) {
+                break;
+            }
+        }
+    }
+    std::lock_guard<std::mutex> l(_pieceMutex);
+    std::vector<size_t> todo;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (!all[i].a) {
+            continue;
+        }
+        for (std::list<Piece>::iterator it = _pieces.begin(); it != _pieces.end(); ++it) {
+            if ( (it->hash == hash) && (it->from == all[i].from) && (it->step == all[i].step) ) {
+                all[i].piece = it->piece;
+                _pieces.erase(it);
+                break;
+            }
+        }
+        if (!all[i].piece) { todo.push_back(i); }
+    }
+    std::atomic<size_t> next(0);
+    const auto work = [&]() {
+        for (size_t i = next++; i < todo.size(); i = next++) {
+            Piece& p = all[todo[i]];
+            p.piece = std::make_shared<MovingSurface>(p.a, p.b);
+        }
+    };
+    std::vector<std::thread> threads;
+    for (size_t i = 1; i < std::min( todo.size(), (size_t)std::max( 1u, std::thread::hardware_concurrency() ) ); ++i) { threads.push_back( std::thread(work) ); }
+    work();
+    for (std::thread& q : threads) { q.join(); }
+    for (Piece& p : all) {
+        walls->parts.push_back(p.piece);
+        // the surfaces have their own list
+        p.a.reset();
+        p.b.reset();
+        if (p.piece) { _pieces.push_front(p); }
+    }
+    size_t n = 0, count = 0;
+    for (std::list<Piece>::iterator it = _pieces.begin(); it != _pieces.end(); ++it) {
+        n += it->piece->count();
+        if ( (++count > all.size() + 1) && (n > 6000000) ) {
+            _pieces.erase( it, _pieces.end() );
+            break;
+        }
+    }
 }
 
 void
@@ -5978,12 +6094,15 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     l.glow = at(eGlow, t);
     s.streak = at(eStreak, t);
     s.shutter = at(eShutter, t);
-    const int collide = s.from == ParticleSettings::eAround ? 0 : _collide.lock()->getValueAtTime(t);
-    s.ground = collide & 1;
-    s.groundHeight = at(eGround, t);
+    const int collide = _collide.lock()->getValueAtTime(t);
     s.hit = _hit.lock()->getValueAtTime(t);
     s.bounce = at(eBounce, t);
     s.friction = at(eFriction, t);
+    if (collide) { s.splash.amount = at(eSplash, t); }
+    s.splash.speed = at(eSplashSpeed, t);
+    s.splash.size = at(eSplashSize, t);
+    s.splash.life = at(eSplashLife, t);
+    s.splash.gravity = at(eSplashGravity, t);
 
     SplatsPtr set;
     HowText how("");
@@ -6012,10 +6131,10 @@ Solv3DParticles::buildScene(double t, Scene* scene)
             }
         }
         s.ramps.ageSpan = std::max( 1., at(eRampFrames, t) );
-        const double back = s.from == ParticleSettings::eAround ? s.emission.start : t - 2. * s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) - 2.;
+        const double back = s.from == ParticleSettings::eAround ? s.emission.start : t - 2. * s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) - s.splash.longest() - 2.;
         s.air.wind.make( back, t, [&](double f, double* w) { const Vec3 v = vec(_wind.lock(), f); w[0] = v.x; w[1] = v.y; w[2] = v.z; } );
         const double first = s.emission.start;
-        s.surface = [&](double f) { return surfaceOf(eGeo, f, first, false); };
+        s.surface = [&](double f) { return surfaceOf(eGeo, f, first); };
         // forces of the input at a frame. Ones that do not change: read once
         ForceFields still;
         const EffectInstancePtr push = getInput(eForces);
@@ -6039,7 +6158,17 @@ Solv3DParticles::buildScene(double t, Scene* scene)
                 return still;
             };
         }
-        if (collide & 2) { s.walls = surfaceOf(eCollide, first, first, true); }
+        if (collide) {
+            std::shared_ptr<ParticleWalls> w = std::make_shared<ParticleWalls>();
+            w->ground = collide & 1;
+            w->height = at(eGround, t);
+            if (collide & 2) {
+                double from = std::floor( t - s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) - s.splash.longest() ) - 1.;
+                if ( (s.from != ParticleSettings::eAround) && !s.emission.before ) { from = std::max( from, std::min(t, first) ); }
+                wallsOf( from, t + 1., w.get() );
+            }
+            if ( w->ground || !w->parts.empty() ) { s.walls = w; }
+        }
         set = makeParticles(s, t);
         std::lock_guard<std::mutex> g(_keptMutex);
         Kept k = { hash, t, how.o.str(), set };

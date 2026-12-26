@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstdio>
 #include <set>
+#include <map>
+#include <functional>
 using mini::Img;
 using mini::Plugin;
 namespace P = APFXParticles;
@@ -275,6 +277,111 @@ main(int argc, char** argv)
         }
         check("whole frame with a ramp: equally dense (most / least)", hi / lo < 1.35, hi / lo);
         check("whole frame with a ramp: no jumps (change from frame to frame)", jump < .5, jump);
+    }
+    // ---- things that they hit
+    {
+        Img solid(W, H);
+        const auto draw = [&](Img& m, const std::function<bool(double, double)>& in) { for (int y = 0; y < H; ++y) { for (int x = 0; x < W; ++x) { const float v = in(x + .5, y + .5) ? 1.f : 0.f; for (int k = 0; k < 4; ++k) { m.px(x, y)[k] = v; } } } };
+        const auto within = [&](const Img& a, const std::function<bool(double, double)>& in) { double s = 0; for (int y = 0; y < H; ++y) { for (int x = 0; x < W; ++x) { if (in(x + .5, y + .5)) { s += const_cast<Img&>(a).px(x, y)[3]; } } } return s; };
+        const auto disc = [](double x, double y) { return std::hypot(x - 960, y - 400) < 200; };
+        const auto deep = [](double x, double y) { return std::hypot(x - 960, y - 400) < 192; };
+        draw(solid, disc);
+        const char* names[4] = { "bounce", "slide", "stick", "disappear" };
+        Img* clean = new Img(W, H);
+        for (int how = 0; how < 4; ++how) {
+            Plugin p(so, id);
+            make(p, 4, &o);
+            p.image("Source", nullptr);
+            p.set("output", 1); p.set("point", 960, 900); p.set("size", 1.5); p.set("shutter", 0); p.set("streak", 0); p.set("before", 1); p.set("flicker", 0); p.set("glow", 0);
+            p.set("life", 90); p.set("amount", 1500); p.set("speed", 12); p.set("gravity", .4);
+            p.render(60, 0, 0, W, H);
+            const double free_ = within(o, deep), all = total(o, 3);
+            p.image("Collide", &solid);
+            p.changed("Collide", kOfxTypeClip);
+            p.set("onHit", how);
+            const double a = now();
+            p.render(60, 0, 0, W, H);
+            const double ms = now() - a, in = within(o, deep), left = total(o, 3), rim = within(o, [&](double x, double y) { return !deep(x, y) && std::hypot(x - 960, y - 400) < 206; });
+            printf("     %s: %.0f ms, inside %.3g (without %.3g), at the edge %.3g, all %.3g of %.3g\n", names[how], ms, in, free_, rim, left, all);
+            check( (std::string("matte, ") + names[how] + ": none in it").c_str(), free_ > 50 && in < free_ * .01, in / free_ );
+            if (how == 2) { check("matte, stick: they lie on it", rim > free_, rim); }
+            if (how == 0) { save(dir, "hit_sparks", o, W, H); }
+            p.set("groundHeight", 100); p.set("collide", 3);
+            p.render(60, 0, 0, W, H);
+            const double low = within(o, [](double, double y) { return y < 96; });
+            check( (std::string("ground, ") + names[how] + ": none below").c_str(), low < all * 1e-3, low );
+            p.image("Collide", nullptr);
+        }
+        // weather: an umbrella on the left, a car that drives by
+        const auto umbrella = [](double x, double y) { return y > 700 && std::hypot(x - 500, y - 640) < 240; };
+        const auto car = [](double t) { return [t](double x, double y) { const double u = x - 400 - 9 * t; return (u > 0 && u < 620 && y > 60 && y < 200) || (u > 150 && u < 480 && y >= 200 && y < 320); }; };
+        std::map<double, Img*> frames;
+        std::set<double> asked;
+        const auto at = [&](double t) { asked.insert(t); Img*& m = frames[t]; if (!m) { m = new Img(W, H); const auto c = car(t); draw(*m, [&](double x, double y) { return umbrella(x, y) || c(x, y); }); } return m; };
+        for (int kind = 0; kind < 2; ++kind) {
+            const std::string n = kind ? "rain" : "snow";
+            Plugin p(so, id);
+            make(p, kind ? 3 : 2, &o);
+            p.set("parallax", .2);
+            p.set("before", 1);
+            p.set("shutter", 0);
+            p.set("collide", 1); p.set("groundHeight", 40);
+            if (kind) { p.set("life", 40); p.set("splash", 5); } else { p.set("life", 200); p.set("amount", 2500); p.set("size", 4); }
+            p.set("onHit", kind ? 3 : 2);
+            p.set("output", 1);
+            p.image("Source", nullptr);
+            p.sequence("Collide", &solid, -1000, 1000, at);
+            p.changed("Collide", kOfxTypeClip);
+            asked.clear();
+            const double a = now();
+            p.render(60, 0, 0, W, H);
+            const double ms = now() - a;
+            const double b = now();
+            p.render(60, 0, 0, W, H);
+            printf("     %s: %.0f ms the first time, %.0f again, %zu mattes from %g to %g\n", n.c_str(), ms, now() - b, asked.size(), *asked.begin(), *asked.rbegin());
+            {
+                const std::vector<double> need = p.needs(60, "Collide");
+                bool all_ = !need.empty();
+                for (double f : asked) { bool in = false; for (size_t i = 0; i + 1 < need.size(); i += 2) { in = in || (need[i] <= f && f <= need[i + 1]); } all_ = all_ && in; }
+                check( (n + ": every matte it reads is announced").c_str(), all_, (double)need.size() );
+            }
+            const auto c = car(60);
+            const auto inside = [&](double x, double y) { return (umbrella(x, y) && umbrella(x - 8, y - 8) && umbrella(x + 8, y + 8) && umbrella(x + 8, y - 8) && umbrella(x - 8, y + 8)) || (c(x, y) && c(x - 10, y - 10) && c(x + 10, y + 10) && c(x - 10, y + 10) && c(x + 10, y - 10)); };
+            const double in = within(o, inside), all = total(o, 3);
+            check( (n + ": none in the umbrella and the car").c_str(), in < all * .01, in / all );
+            const double dry = within(o, [](double x, double y) { return std::fabs(x - 470) < 110 && y > 420 && y < 690; }), wet = within(o, [](double x, double y) { return std::fabs(x - 1500) < 110 && y > 420 && y < 690; });
+            check( (n + ": dry under the umbrella").c_str(), dry < wet * .2, dry / wet );
+            check( (n + ": none below the ground").c_str(), within(o, [](double, double y) { return y < 30; }) < all * .01, within(o, [](double, double y) { return y < 30; }) );
+            save(dir, "hit_" + n, o, W, H);
+            if (!kind) {
+                // what lies on the roof drives along
+                const auto roof = [&](Img& i, double t, double x, double y) { return i.px( (int)(400 + 9 * t + 150 + x), (int)y )[3]; };
+                p.image("Output", &o2);
+                p.render(61, 0, 0, W, H);
+                double same = 0, still = 0, much = 0;
+                for (int y = 318; y < 330; ++y) { for (int x = 20; x < 310; ++x) { const double a = roof(o, 60, x, y); much += a; same += std::fabs( a - roof(o2, 61, x, y) ); still += std::fabs( a - roof(o2, 60, x, y) ); } }
+                printf("     on the roof: %.4g, changes %.3g when seen from the car, %.3g from outside\n", much, same, still);
+                check("snow: it goes along with the car", much > 100 && same < still * .5, same / still);
+                p.image("Output", &o);
+            }
+        }
+        for (auto& f : frames) { delete f.second; }
+        delete clean;
+    }
+    // ---- a tracked shot: what lies on the ground stays on it
+    {
+        Plugin p(so, id);
+        make(p, 2, &o);
+        p.image("Source", nullptr);
+        p.set("output", 1); p.set("collide", 1); p.set("groundHeight", 300); p.set("onHit", 2); p.set("life", 200); p.set("before", 1); p.set("shutter", 0); p.set("size", 4); p.set("amount", 2500);
+        p.curve("move", 0, [](double t) { return 5 * t; });
+        p.curve("move", 1, [](double t) { return 2 * t - 100; });
+        p.render(50, 0, 0, W, H);
+        p.image("Output", &o2);
+        p.render(54, 0, 0, W, H);
+        double same = 0, much = 0;
+        for (int y = 296; y < 306; ++y) { for (int x = 100; x < 1700; ++x) { much += o.px(x, y)[3]; same += std::fabs(o.px(x, y)[3] - o2.px(x + 20, y + 8)[3]); } }
+        check("tracked: snow stays on the ground", much > 300 && same < much * .35, same / much);
     }
     // ---- a lot of them
     {

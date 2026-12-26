@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <map>
+#include <mutex>
 #include <thread>
 
 namespace Solv3D {
@@ -30,17 +32,9 @@ parallel(size_t n, int threads, const std::function<void(size_t, size_t)>& f)
     for (std::thread& t : pool) { t.join(); }
 }
 
-// one particle at the asked time
-struct Body
-{
-    double p[3], v[3];          // place, way per frame
-    double push[3];             // by the turbulence
-    double age, rest;           // rest: age when it came to lie still (< 0: it flies)
-    bool gone;
-};
-
 // the forces at every half frame that is needed
 struct ForceTrack
+    : public P::Pushes
 {
     long long first = 0;
     std::vector<ForceFields> at;
@@ -61,232 +55,10 @@ struct ForceTrack
     }
     bool on() const { return !at.empty(); }
 
-    void push(const double* p, const double* v, double time, double h, double* dv) const
+    void push(const double* p, const double* v, double time, double h, double* dv) const override
     {
         const long long i = std::max( 0LL, std::min( (long long)at.size() - 1, (long long)std::floor(time * 2.) - first ) );
         if (at[i]) { for (const ForceField& f : *at[i]) { f.push(p, v, time, h, dv); } }
-    }
-};
-
-struct Flight
-{
-    const ParticleSettings& s;
-    const ForceTrack& forces;
-
-    // like fly(), through the forces. The part that needs none is exact: without forces both give the same.
-    // The steps begin at the birth, not at the asked time: the way is the same whenever it is asked for
-    Body flyForced(const P::Air& air, const double* p0, const double* v0, double birth, double time, double life, double turb) const
-    {
-        Body b;
-        b.age = time - birth;
-        b.rest = -1.;
-        b.gone = false;
-        b.push[0] = b.push[1] = b.push[2] = 0.;
-        const double k = std::max(0., air.drag);
-        const bool walls = s.ground || s.walls, ramp = s.ramps.on(P::eRampSpeed);
-        // the way: start + launch speed (known) + wind (known) + d (gravity and forces)
-        struct State { double p[3], v[3], from, d[3], dv[3], way; } z;
-        for (int i = 0; i < 3; ++i) { z.p[i] = p0[i]; z.v[i] = v0[i]; z.d[i] = z.dv[i] = 0.; }
-        z.from = birth;
-        z.way = 0.;
-        const auto place = [&](const State& q, double t, double* o) { for (int i = 0; i < 3; ++i) { o[i] = q.p[i] + q.v[i] * q.way + air.wind(t, i) - air.wind(q.from, i) + q.d[i]; } };
-        const auto shake = [&](double t, double* o, double* pushed) {
-            const double a = t - birth, turbulence = air.turbulence * turb * s.ramps.at(P::eRampTurbulence, a / life, a) * a / (a + 12.);
-            if (turbulence == 0.) {
-                return;
-            }
-            const double m = 1. / std::max(1e-6, air.turbulenceSize), q[3] = { o[0] * m, o[1] * m, o[2] * m };
-            double w[3];
-            P::swirl(q, t * air.turbulenceSpeed, w);
-            for (int i = 0; i < 3; ++i) { o[i] += w[i] * turbulence; if (pushed) { pushed[i] = w[i] * turbulence; } }
-        };
-        const auto step = [&](State q, double t, double h) {
-            const double age = t - q.from, m = age + h * 0.5, e = k > 1e-6 ? (1. - std::exp(-k * h)) / k : h, g = k > 1e-6 ? (h - e) / k : 0.5 * h * h;
-            // the ramp of the speed is for the speed they leave with: until they hit something
-            const bool first = ramp && (q.from == birth);
-            const double now = (first ? s.ramps.at(P::eRampSpeed, age / life, age) : 1.) * std::exp(-k * age);
-            double x[3], v[3], f[3] = { 0., 0., 0. };
-            place(q, t, x);
-            for (int i = 0; i < 3; ++i) { v[i] = q.v[i] * now + q.dv[i] + air.wind(t + 0.5, i) - air.wind(t - 0.5, i); }
-            forces.push(x, v, t, h, f);
-            q.way = first ? q.way + h * s.ramps.at(P::eRampSpeed, m / life, m) * std::exp(-k * m) : k > 1e-6 ? (1. - std::exp( -k * (age + h) )) / k : age + h;
-            for (int i = 0; i < 3; ++i) {
-                const double down = i == 1 ? air.gravity : 0.;
-                q.d[i] += q.dv[i] * e - down * g + f[i] * 0.5 * h;
-                q.dv[i] = q.dv[i] * (1. - k * e) - down * e + f[i];
-            }
-
-            return q;
-        };
-        double a[3];
-        place(z, birth, a);
-        int hits = 0;
-        for (long long i = 0;; ) {
-            const double t = z.from + i * 0.5, next = std::min( time, z.from + (i + 1) * 0.5 );
-            const State q = step(z, t, next - t);
-            double x[3];
-            place(q, next, x);
-            if (walls) {
-                shake(next, x, nullptr);
-                double at[3], n[3], part = 0.;
-                if ( meets(a, x, at, n, &part) ) {
-                    const double when = t + (next - t) * part;
-                    double w[3], f[3] = { 0., 0., 0. };
-                    const double still[3] = { 0., 0., 0. };
-                    for (int c = 0; c < 3; ++c) { w[c] = (x[c] - a[c]) / std::max(1e-9, next - t); }
-                    forces.push(at, still, when, 1., f);
-                    // something carries it away: it does not lie still
-                    const bool held = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) <= std::fabs(air.gravity);
-                    double p[3], v[3];
-                    if ( !leaves(at, n, w, held, &hits, p, v, &b) ) {
-                        if (b.gone) {
-                            return b;
-                        }
-                        for (int c = 0; c < 3; ++c) { b.p[c] = p[c]; b.v[c] = 0.; }
-                        b.rest = when - birth;
-
-                        return b;
-                    }
-                    for (int c = 0; c < 3; ++c) { z.p[c] = a[c] = p[c]; z.v[c] = v[c]; z.d[c] = z.dv[c] = 0.; }
-                    z.from = when;
-                    z.way = 0.;
-                    i = 0;
-                    if (when >= time - 1e-6) {
-                        for (int c = 0; c < 3; ++c) { b.p[c] = p[c]; b.v[c] = v[c]; }
-
-                        return b;
-                    }
-                    continue;
-                }
-                for (int c = 0; c < 3; ++c) { a[c] = x[c]; }
-            }
-            if (next >= time) {
-                const State later = step(z, t, next - t + 0.25);
-                double y[3];
-                place(q, time, b.p);
-                place(later, time + 0.25, y);
-                shake(time, b.p, b.push);
-                shake(time + 0.25, y, nullptr);
-                for (int c = 0; c < 3; ++c) { b.v[c] = (y[c] - b.p[c]) * 4.; }
-
-                return b;
-            }
-            z = q;
-            ++i;
-        }
-    }
-
-    // after a hit at 'at' with the speed w: new place and speed, or false: gone, or it stays there
-    bool leaves(const double* at, const double* n, const double* w, bool held, int* hits, double* p, double* v, Body* b) const
-    {
-        if (s.hit == ParticleSettings::eVanish) {
-            b->gone = true;
-
-            return false;
-        }
-        const double away = w[0] * n[0] + w[1] * n[1] + w[2] * n[2];
-        // a little above the surface
-        const double lift = 1e-3 + 1e-4 * ( std::fabs(at[0]) + std::fabs(at[1]) + std::fabs(at[2]) ), up = -away * std::max(0., s.bounce);
-        for (int k = 0; k < 3; ++k) {
-            v[k] = (w[k] - away * n[k]) * ( 1. - std::max( 0., std::min(1., s.friction) ) ) + n[k] * up;
-            p[k] = at[k] + n[k] * lift;
-        }
-        const double speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-
-        // too slow to leave again: it lies still. Steep surfaces: it goes on sliding for a while
-        return (s.hit != ParticleSettings::eStick) && (++*hits <= (held ? 12 : 200)) && !( held && (up < std::fabs(s.air.gravity) * 1.5) && ( (n[1] > 0.6) || (speed < 1e-3) ) );
-    }
-
-    // what is hit first between a and b
-    bool meets(const double* a, const double* b, double* at, double* n, double* part) const
-    {
-        const double d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        double best = 2.;
-        if (l < 1e-9) {
-            return false;
-        }
-        if ( s.ground && (a[1] >= s.groundHeight) && (b[1] < s.groundHeight) ) {
-            best = (a[1] - s.groundHeight) / (a[1] - b[1]);
-            n[0] = n[2] = 0.;
-            n[1] = 1.;
-        }
-        if ( s.walls && !s.walls->bvh.empty() ) {
-            const float o[3] = { (float)a[0], (float)a[1], (float)a[2] }, e[3] = { (float)(d[0] / l), (float)(d[1] / l), (float)(d[2] / l) };
-            Bvh::Hit h;
-            if ( s.walls->bvh.closest(o, e, 0.f, &h) && (h.t <= l) && (h.t / l < best) ) {
-                best = h.t / l;
-                const Bvh::Triangle& t = s.walls->tris[h.tri];
-                double u[3], v[3];
-                for (int k = 0; k < 3; ++k) { u[k] = t.v[1][k] - t.v[0][k]; v[k] = t.v[2][k] - t.v[0][k]; }
-                n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
-                const double m = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), q = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0. ? -1. : 1.) / std::max(1e-30, m);
-                for (int k = 0; k < 3; ++k) { n[k] *= q; }
-            }
-        }
-        if (best > 1.) {
-            return false;
-        }
-        for (int k = 0; k < 3; ++k) { at[k] = a[k] + d[k] * best; }
-        *part = best;
-
-        return true;
-    }
-
-    // born at 'birth' in p with speed v. turb: its own part of the turbulence
-    Body fly(const double* p0, const double* v0, double birth, double time, double life, double turb) const
-    {
-        if ( forces.on() ) {
-            return flyForced(s.air, p0, v0, birth, time, life, turb);
-        }
-        Body b;
-        b.age = time - birth;
-        b.rest = -1.;
-        b.gone = false;
-        b.push[0] = b.push[1] = b.push[2] = 0.;
-        // the ramp of the speed is for the speed they leave with: until they hit something
-        const auto go = [&](const double* p, const double* v, double from, double now, double* o, double* pushed) {
-            const double a = now - birth;
-            P::travel(s.air, p, v, now - from, now, o, (from == birth) && s.ramps.on(P::eRampSpeed) ? s.ramps.way(P::eRampSpeed, a, life, s.air.drag) : -1.,
-                      turb * s.ramps.at(P::eRampTurbulence, a / life, a), pushed);
-        };
-        const auto simple = [&](const double* p, const double* v, double from) {
-            double q[3];
-            go(p, v, from, time, b.p, b.push);
-            go(p, v, from, time + 0.25, q, nullptr);
-            for (int k = 0; k < 3; ++k) { b.v[k] = (q[k] - b.p[k]) * 4.; }
-        };
-        if (!s.ground && !s.walls) {
-            simple(p0, v0, birth);
-
-            return b;
-        }
-        double p[3] = { p0[0], p0[1], p0[2] }, v[3] = { v0[0], v0[1], v0[2] }, from = birth, a[3] = { p[0], p[1], p[2] };
-        int hits = 0;
-        for (double t = birth; t < time; ) {
-            const double next = std::min(time, t + 1.);
-            double q[3], at[3], n[3], part = 0.;
-            go(p, v, from, next, q, nullptr);
-            if ( !meets(a, q, at, n, &part) ) {
-                for (int k = 0; k < 3; ++k) { a[k] = q[k]; }
-                t = next;
-                continue;
-            }
-            const double when = t + (next - t) * part;
-            double w[3];
-            for (int k = 0; k < 3; ++k) { w[k] = (q[k] - a[k]) / std::max(1e-9, next - t); }
-            if ( !leaves(at, n, w, true, &hits, p, v, &b) ) {
-                for (int k = 0; k < 3; ++k) { b.p[k] = p[k]; b.v[k] = 0.; }
-                b.rest = when - birth;
-
-                return b;
-            }
-            for (int k = 0; k < 3; ++k) { a[k] = p[k]; }
-            from = when;
-            t = when + 1e-6;
-        }
-        simple(p, v, from);
-
-        return b;
     }
 };
 
@@ -374,7 +146,7 @@ ForceField::push(const double* p, const double* v, double time, double h, double
 }
 
 std::shared_ptr<const ParticleSurface>
-ParticleSurface::make(const Scene& scene, bool rays, int threads)
+ParticleSurface::make(const Scene& scene, bool all)
 {
     std::shared_ptr<ParticleSurface> r = std::make_shared<ParticleSurface>();
     double sum = 0.;
@@ -400,7 +172,7 @@ ParticleSurface::make(const Scene& scene, bool rays, int threads)
             }
             const Vec3 n = cross(q[c[1]] - q[c[0]], q[c[2]] - q[c[0]]);
             const double a = 0.5 * std::sqrt( dot(n, n) );
-            if ( !(a > 0.) || !std::isfinite(a) ) {
+            if ( !std::isfinite(a) || (!all && !(a > 0.)) ) {
                 continue;
             }
             sum += a;
@@ -411,11 +183,343 @@ ParticleSurface::make(const Scene& scene, bool rays, int threads)
     if ( r->tris.empty() ) {
         return std::shared_ptr<const ParticleSurface>();
     }
-    if (rays) {
-        r->bvh.build( r->tris, threads > 0 ? threads : (int)std::max( 1u, std::thread::hardware_concurrency() ) );
+    return r;
+}
+
+MovingSurface::MovingSurface(const ParticleSurfacePtr& a, const ParticleSurfacePtr& b)
+    : _a(a)
+    , _b(b && (b->tris.size() == a->tris.size()) ? b : a)
+{
+    const int n = (int)_a->tris.size();
+    std::vector<float> box( (size_t)n * 6 );
+    _order.resize(n);
+    for (int i = 0; i < n; ++i) {
+        _order[i] = i;
+        for (int k = 0; k < 3; ++k) {
+            float lo = _a->tris[i].v[0][k], hi = lo;
+            for (int e = 0; e < 3; ++e) {
+                lo = std::min( lo, std::min(_a->tris[i].v[e][k], _b->tris[i].v[e][k]) );
+                hi = std::max( hi, std::max(_a->tris[i].v[e][k], _b->tris[i].v[e][k]) );
+            }
+            box[(size_t)i * 6 + k] = lo;
+            box[(size_t)i * 6 + 3 + k] = hi;
+        }
+    }
+    _nodes.reserve( (size_t)n + 1 );
+    _nodes.push_back( Node() );
+    std::vector<std::array<int, 3> > todo(1, std::array<int, 3>{ { 0, 0, n } });
+    while ( !todo.empty() ) {
+        const std::array<int, 3> t = todo.back();
+        todo.pop_back();
+        Node node;
+        float cl[3], ch[3];
+        for (int k = 0; k < 3; ++k) { node.lo[k] = cl[k] = 1e30f; node.hi[k] = ch[k] = -1e30f; }
+        for (int i = t[1]; i < t[2]; ++i) {
+            const float* b = &box[(size_t)_order[i] * 6];
+            for (int k = 0; k < 3; ++k) {
+                node.lo[k] = std::min(node.lo[k], b[k]);
+                node.hi[k] = std::max(node.hi[k], b[k + 3]);
+                cl[k] = std::min(cl[k], b[k] + b[k + 3]);
+                ch[k] = std::max(ch[k], b[k] + b[k + 3]);
+            }
+        }
+        // room for the rounding
+        for (int k = 0; k < 3; ++k) { const float e = 1e-5f * (1.f + std::fabs(node.lo[k]) + std::fabs(node.hi[k])); node.lo[k] -= e; node.hi[k] += e; }
+        if (t[2] - t[1] <= 4) {
+            node.first = t[1];
+            node.count = t[2] - t[1];
+        } else {
+            const int k = ch[0] - cl[0] >= std::max(ch[1] - cl[1], ch[2] - cl[2]) ? 0 : ch[1] - cl[1] >= ch[2] - cl[2] ? 1 : 2, m = (t[1] + t[2]) / 2;
+            std::nth_element(_order.begin() + t[1], _order.begin() + m, _order.begin() + t[2], [&](int x, int y) { return box[(size_t)x * 6 + k] + box[(size_t)x * 6 + 3 + k] < box[(size_t)y * 6 + k] + box[(size_t)y * 6 + 3 + k]; });
+            node.first = (int)_nodes.size();
+            node.count = 0;
+            _nodes.push_back( Node() );
+            _nodes.push_back( Node() );
+            todo.push_back( std::array<int, 3>{ { node.first, t[1], m } } );
+            todo.push_back( std::array<int, 3>{ { node.first + 1, m, t[2] } } );
+        }
+        _nodes[t[0]] = node;
+    }
+}
+
+void
+MovingSurface::corners(int tri, double s, double (*v)[3]) const
+{
+    const Bvh::Triangle& a = _a->tris[tri];
+    const Bvh::Triangle& b = _b->tris[tri];
+    for (int e = 0; e < 3; ++e) { for (int k = 0; k < 3; ++k) { v[e][k] = a.v[e][k] + ( (double)b.v[e][k] - a.v[e][k] ) * s; } }
+}
+
+namespace {
+inline double
+normalOf(const double (*v)[3], double* n)
+{
+    const double p[3] = { v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2] }, q[3] = { v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2] };
+    n[0] = p[1] * q[2] - p[2] * q[1]; n[1] = p[2] * q[0] - p[0] * q[2]; n[2] = p[0] * q[1] - p[1] * q[0];
+    const double l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (l > 0.) { for (int k = 0; k < 3; ++k) { n[k] /= l; } }
+
+    return l;
+}
+}
+
+void
+MovingSurface::spot(int tri, double u, double v, double s, double* p, double* n) const
+{
+    double c[3][3];
+    corners(tri, s, c);
+    normalOf(c, n);
+    for (int k = 0; k < 3; ++k) { p[k] = c[0][k] + (c[1][k] - c[0][k]) * u + (c[2][k] - c[0][k]) * v; }
+}
+
+bool
+MovingSurface::meets(const double* a, const double* b, double s0, double s1, P::Contact* c) const
+{
+    double best = 2.;
+    const double d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+    double inv[3];
+    for (int k = 0; k < 3; ++k) { inv[k] = std::fabs(d[k]) > 1e-12 ? 1. / d[k] : 1e30; }
+    int stack[64], top = 0;
+    stack[top++] = 0;
+    while (top > 0) {
+        const Node& node = _nodes[stack[--top]];
+        // the way against the box
+        double t0 = 0., t1 = std::min(1., best);
+        for (int k = 0; (k < 3) && (t0 <= t1); ++k) {
+            if (inv[k] == 1e30) {
+                if ( (a[k] < node.lo[k]) || (a[k] > node.hi[k]) ) { t1 = -1.; }
+                continue;
+            }
+            double x = (node.lo[k] - a[k]) * inv[k], y = (node.hi[k] - a[k]) * inv[k];
+            if (x > y) { std::swap(x, y); }
+            t0 = std::max(t0, x);
+            t1 = std::min(t1, y);
+        }
+        if (t0 > t1) {
+            continue;
+        }
+        if (node.count == 0) {
+            if (top < 62) { stack[top++] = node.first; stack[top++] = node.first + 1; }
+            continue;
+        }
+        for (int i = node.first; i < node.first + node.count; ++i) {
+            const int tri = _order[i];
+            double v0[3][3], v1[3][3], n0[3], n1[3];
+            corners(tri, s0, v0);
+            if ( !(normalOf(v0, n0) > 0.) ) {
+                continue;
+            }
+            const double h0 = (a[0] - v0[0][0]) * n0[0] + (a[1] - v0[0][1]) * n0[1] + (a[2] - v0[0][2]) * n0[2];
+            const bool still = !moves();
+            if (still) {
+                std::memcpy( v1, v0, sizeof(v0) );
+                std::memcpy( n1, n0, sizeof(n0) );
+            } else {
+                corners(tri, s1, v1);
+                if ( !(normalOf(v1, n1) > 0.) ) {
+                    continue;
+                }
+            }
+            const double h1 = (b[0] - v1[0][0]) * n1[0] + (b[1] - v1[0][1]) * n1[1] + (b[2] - v1[0][2]) * n1[2];
+            // from one side to the other while both move
+            if ( (h0 == 0.) || ( (h0 > 0.) == (h1 > 0.) ) ) {
+                continue;
+            }
+            double f = h0 / (h0 - h1);
+            if ( still && (f >= best) ) {
+                continue;
+            }
+            double m[3][3], n[3], area = 0.;
+            // one that turns on its way is not where a straight line says: closer, step by step
+            double lo = 0., hi = 1., hl = h0, hh = h1;
+            for (int i = 0; i < 12; ++i) {
+                for (int e = 0; e < 3; ++e) { for (int k = 0; k < 3; ++k) { m[e][k] = v0[e][k] + (v1[e][k] - v0[e][k]) * f; } }
+                area = normalOf(m, n);
+                if ( still || !(area > 0.) ) {
+                    break;
+                }
+                const double h = (a[0] + d[0] * f - m[0][0]) * n[0] + (a[1] + d[1] * f - m[0][1]) * n[1] + (a[2] + d[2] * f - m[0][2]) * n[2];
+                if ( (std::fabs(h) < 1e-6) || (i == 11) ) {
+                    break;
+                }
+                if ( (h > 0.) == (h0 > 0.) ) { lo = f; hl = h; hh *= 0.5; } else { hi = f; hh = h; hl *= 0.5; }
+                f = (lo * hh - hi * hl) / (hh - hl);
+                if ( !(f > lo) || !(f < hi) ) { f = 0.5 * (lo + hi); }
+            }
+            if (f >= best) {
+                continue;
+            }
+            if ( !(area > 0.) ) {
+                continue;
+            }
+            const double p[3] = { a[0] + d[0] * f, a[1] + d[1] * f, a[2] + d[2] * f };
+            double w[3];
+            for (int e = 0; e < 3; ++e) {
+                const double* q = m[(e + 1) % 3];
+                const double* o = m[(e + 2) % 3];
+                const double x[3] = { o[0] - q[0], o[1] - q[1], o[2] - q[2] }, y[3] = { p[0] - q[0], p[1] - q[1], p[2] - q[2] };
+                w[e] = ( (x[1] * y[2] - x[2] * y[1]) * n[0] + (x[2] * y[0] - x[0] * y[2]) * n[1] + (x[0] * y[1] - x[1] * y[0]) * n[2] ) / area;
+            }
+            // nothing slips through between two of them
+            if ( (w[0] < -1e-6) || (w[1] < -1e-6) || (w[2] < -1e-6) ) {
+                continue;
+            }
+            best = f;
+            c->part = f;
+            c->piece = tri;
+            c->spot[0] = w[1];
+            c->spot[1] = w[2];
+            c->side = h0 > 0. ? 1. : -1.;
+            for (int k = 0; k < 3; ++k) {
+                c->at[k] = p[k];
+                c->n[k] = n[k] * c->side;
+                c->vel[k] = still || (s1 <= s0) ? 0. : ( w[0] * (v1[0][k] - v0[0][k]) + w[1] * (v1[1][k] - v0[1][k]) + w[2] * (v1[2][k] - v0[2][k]) ) / (s1 - s0);
+            }
+        }
     }
 
-    return r;
+    return best <= 1.;
+}
+
+bool
+MovingSurface::inside(const double* p, double s) const
+{
+    if ( !moves() || _nodes.empty() ) {
+        return false;
+    }
+    // how often a line from here to far away goes through them
+    static const double d[3] = { 0.5377, 0.7291, 0.4236 };
+    int n = 0, stack[64], top = 0;
+    stack[top++] = 0;
+    while (top > 0) {
+        const Node& node = _nodes[stack[--top]];
+        double t0 = 0., t1 = 1e30;
+        for (int k = 0; k < 3; ++k) { t0 = std::max(t0, (node.lo[k] - p[k]) / d[k]); t1 = std::min(t1, (node.hi[k] - p[k]) / d[k]); }
+        if (t0 > t1) {
+            continue;
+        }
+        if (node.count == 0) {
+            if (top < 62) { stack[top++] = node.first; stack[top++] = node.first + 1; }
+            continue;
+        }
+        for (int i = node.first; i < node.first + node.count; ++i) {
+            const int tri = _order[i];
+            if (std::memcmp( _a->tris[tri].v, _b->tris[tri].v, sizeof(_a->tris[tri].v) ) == 0) {
+                continue;
+            }
+            double v[3][3];
+            corners(tri, s, v);
+            // seen along the line: is the point in the triangle?
+            double w[3], c[3];
+            for (int e = 0; e < 3; ++e) {
+                const double* q = v[(e + 1) % 3];
+                const double* o = v[(e + 2) % 3];
+                const double x[3] = { q[0] - p[0], q[1] - p[1], q[2] - p[2] }, y[3] = { o[0] - p[0], o[1] - p[1], o[2] - p[2] };
+                c[0] = x[1] * y[2] - x[2] * y[1]; c[1] = x[2] * y[0] - x[0] * y[2]; c[2] = x[0] * y[1] - x[1] * y[0];
+                w[e] = c[0] * d[0] + c[1] * d[1] + c[2] * d[2];
+            }
+            if ( !( (w[0] >= 0. && w[1] >= 0. && w[2] >= 0.) || (w[0] < 0. && w[1] < 0. && w[2] < 0.) ) || (w[0] + w[1] + w[2] == 0.) ) {
+                continue;
+            }
+            const double m = 1. / (w[0] + w[1] + w[2]);
+            double far_ = 0.;
+            for (int k = 0; k < 3; ++k) { far_ += ( (v[0][k] * w[0] + v[1][k] * w[1] + v[2][k] * w[2]) * m - p[k] ) * d[k]; }
+            n += far_ > 0.;
+        }
+    }
+
+    return n & 1;
+}
+
+bool
+ParticleWalls::inside(const double* p, double t) const
+{
+    if ( parts.empty() ) {
+        return false;
+    }
+    const int i = partAt(t);
+
+    return parts[i] && parts[i]->inside( p, std::max( 0., std::min(1., (t - first) / step - i) ) );
+}
+
+int
+ParticleWalls::partAt(double t) const
+{
+    return std::max( 0, std::min( (int)parts.size() - 1, (int)std::floor( (t - first) / step ) ) );
+}
+
+bool
+ParticleWalls::meets(const double* a, const double* b, double t0, double t1, P::Contact* c) const
+{
+    bool found = false;
+    double best = 2.;
+    if ( ground && (a[1] >= height) && (b[1] < height) ) {
+        best = (a[1] - height) / (a[1] - b[1]);
+        found = true;
+        c->part = best;
+        c->piece = -1;
+        c->side = 1.;
+        for (int k = 0; k < 3; ++k) { c->at[k] = a[k] + (b[k] - a[k]) * best; c->n[k] = k == 1 ? 1. : 0.; c->vel[k] = 0.; }
+    }
+    if ( parts.empty() ) {
+        return found;
+    }
+    // every part of the walls has its own time
+    const int i0 = partAt(t0), i1 = partAt( std::max(t0, t1 - 1e-9) );
+    for (int i = i0; i <= i1; ++i) {
+        const double from = i == i0 ? t0 : first + i * step, to = i == i1 ? t1 : first + (i + 1) * step, dt = t1 - t0;
+        const double u0 = dt > 0. ? (from - t0) / dt : 0., u1 = dt > 0. ? (to - t0) / dt : 1.;
+        if (u0 > best) {
+            break;
+        }
+        double p[3], q[3];
+        for (int k = 0; k < 3; ++k) { p[k] = a[k] + (b[k] - a[k]) * u0; q[k] = a[k] + (b[k] - a[k]) * u1; }
+        if (!parts[i]) {
+            continue;
+        }
+        P::Contact d;
+        if ( parts[i]->meets( p, q, (from - first) / step - i, (to - first) / step - i, &d ) ) {
+            const double u = u0 + (u1 - u0) * d.part;
+            if (u < best) {
+                d.part = u;
+                for (int k = 0; k < 3; ++k) { d.vel[k] /= step; }
+                *c = d;
+
+                return true;
+            }
+        }
+    }
+
+    return found;
+}
+
+bool
+ParticleWalls::follow(const P::Contact& c, double from, double t, double* p, double* lost) const
+{
+    (void)lost;
+    for (int k = 0; k < 3; ++k) { p[k] = c.at[k]; }
+    if ( (c.piece < 0) || parts.empty() ) {
+        return true;
+    }
+    // it stays on its triangle, as long as that is the same one
+    const int i0 = partAt(from);
+    int i = partAt(t);
+    for (int k = i0; k <= i; ++k) {
+        if ( !parts[k] || !parts[i0] || ( parts[k]->count() != parts[i0]->count() ) ) {
+            i = std::max(i0, k - 1);
+            t = std::min(t, first + (i + 1) * step);
+            break;
+        }
+    }
+    if (!parts[i]) {
+        return true;
+    }
+    double n[3];
+    parts[i]->spot(c.piece, c.spot[0], c.spot[1], std::max( 0., std::min(1., (t - first) / step - i) ), p, n);
+    const double lift = ( 1e-3 + 1e-4 * ( std::fabs(p[0]) + std::fabs(p[1]) + std::fabs(p[2]) ) ) * c.side;
+    for (int k = 0; k < 3; ++k) { p[k] += n[k] * lift; }
+
+    return true;
 }
 
 SplatsPtr
@@ -423,8 +527,53 @@ makeParticles(const ParticleSettings& s, double time)
 {
     std::shared_ptr<Splats> o = std::make_shared<Splats>();
     ForceTrack forces;
-    forces.make( s, time - s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) - 1., time );
-    const Flight flight = { s, forces };
+    forces.make( s, time - s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) - s.splash.longest() - 1., time );
+    P::Flight flight;
+    flight.air = &s.air;
+    flight.ramps = &s.ramps;
+    flight.pushes = forces.on() ? &forces : nullptr;
+    flight.walls = s.walls.get();
+    flight.how = s.hit;
+    flight.bounce = s.bounce;
+    flight.friction = s.friction;
+    // what is made, in parts that keep their order
+    struct Made { double p[3], v[3]; P::Seen look; P::Info info; };
+    std::map<size_t, std::vector<Made> > parts;
+    std::mutex partsMutex;
+    const auto each = [&](size_t n, const std::function<void(size_t, std::vector<Made>&)>& f) {
+        parallel(n, s.threads, [&](size_t from, size_t to) {
+            std::vector<Made> r;
+            for (size_t i = from; i < to; ++i) { f(i, r); }
+            std::lock_guard<std::mutex> l(partsMutex);
+            parts[from].swap(r);
+        });
+    };
+    const auto keep = [](std::vector<Made>& r, const double* p, const double* v, const P::Seen& l, const P::Info& info) {
+        if (l.alpha <= 0.) {
+            return;
+        }
+        Made m;
+        std::copy(p, p + 3, m.p);
+        std::copy(v, v + 3, m.v);
+        m.look = l;
+        m.info = info;
+        r.push_back(m);
+    };
+    // the drops where a particle has hit something. l: how it looked then
+    const auto drops = [&](std::vector<Made>& r, const P::Body& b, const P::Seen& l, long long key, const std::function<double(const double*)>& fade) {
+        std::vector<P::Drop> d;
+        P::splash(s.splash, b, s.walls.get(), time, s.emission.seed, key, false, &d);
+        for (const P::Drop& q : d) {
+            P::Seen k = l;
+            k.size *= q.size;
+            k.alpha *= q.alpha * fade(q.p);
+            P::Info info;
+            info.id = P::particleId(s.emission.seed, s.node + 1, key, q.number);
+            info.life = (float)(q.age / q.life);
+            info.age = (float)q.age;
+            keep(r, q.p, q.v, k, info);
+        }
+    };
     std::vector<std::pair<int, int> > shown;
     const auto store = [&](size_t i, const double* p, const double* v, const P::Seen& l, const P::Info& known) {
         const float sd = (float)(l.size * 0.5);
@@ -478,6 +627,19 @@ makeParticles(const ParticleSettings& s, double time)
         for (int i = 0; i < 3; ++i) { v[i] *= k; }
     };
     const int seed = s.emission.seed;
+    // the turbulence on top of a place now and a quarter of a frame later
+    const auto shaken = [&](double (*q)[3], double push, P::Info& info) {
+        if (push == 0.) {
+            return;
+        }
+        const double z = 1. / std::max(1e-6, s.air.turbulenceSize);
+        for (int e = 0; e < 2; ++e) {
+            const double a[3] = { q[e][0] * z, q[e][1] * z, q[e][2] * z };
+            double t[3];
+            P::swirl(a, (time + e * 0.25) * s.air.turbulenceSpeed, t);
+            for (int k = 0; k < 3; ++k) { q[e][k] += t[k] * push; if (e == 0) { info.push[k] = (float)(t[k] * push); } }
+        }
+    };
     if (s.from == ParticleSettings::eAround) {
         const size_t n = (size_t)std::max( 0., std::min( 2e6, s.emission.amount(time) ) );
         const double w = std::max(1e-3, s.width), c[3] = { s.centre.x, s.centre.y, s.centre.z };
@@ -485,69 +647,119 @@ makeParticles(const ParticleSettings& s, double time)
         const double blown[2][3] = { { s.air.wind(time, 0), s.air.wind(time, 1), s.air.wind(time, 2) }, { s.air.wind(time + 0.25, 0), s.air.wind(time + 0.25, 1), s.air.wind(time + 0.25, 2) } };
         // with a ramp, or images that play from the birth, they live: one life after the other
         // through forces they fly from their birth on too
-        bool lives = forces.on() || s.ramps.any() || ( (s.look.shape == P::eImage) && (s.look.play == P::ePlayBirth) );
+        bool lives = forces.on() || s.walls || s.ramps.any() || ( (s.look.shape == P::eImage) && (s.look.play == P::ePlayBirth) );
         for (int k = 0; k < 3; ++k) { lives = lives || (s.look.colour[k] != s.look.colourEnd[k]); }
-        P::Air calm = s.air;     // around: no gravity, no drag; the turbulence comes on top
-        calm.gravity = calm.drag = calm.turbulence = 0.;
-        room(n);
-        parallel(n, s.threads, [&](size_t from, size_t to) {
-            for (size_t i = from; i < to; ++i) {
-                P::Cycle y = { 0., 1., -1., 0 };
-                if (lives) { y = P::cycleOf(s.emission, (int)i, time); } else { y.age = time + P::Rng(seed, (long long)i, 556).next() * 1000.; }
-                P::Rng g(seed, (long long)i, 555 + 1000 * y.number);
-                const double p[3] = { g.next() * w, g.next() * w, g.next() * w };
-                double v[3], q[2][3];
-                velocity(leave, leave.direction, g, v);
-                P::Seen l = P::lookAt( s.look, s.ramps, y.u, y.age, y.life, -1., time, P::Rng(seed, (long long)i, 777 + 1000 * y.number) );
-                if (lives) { l.alpha *= P::cycleFade(y.u); }
-                const double go = lives ? s.ramps.way(P::eRampSpeed, y.age, y.life, 0.) : time, more = lives ? s.ramps.way(P::eRampSpeed, y.age + 0.25, y.life, 0.) - go : 0.25;
-                const double push = s.air.turbulence * s.turbulenceRandom.at( P::Rng(seed, (long long)i, 888 + 1000 * y.number).next() ) * s.ramps.at(P::eRampTurbulence, std::max(0., y.u), y.age);
-                P::Info info;
-                info.id = P::particleId(seed, s.node, (long long)i, y.number);
-                info.life = (float)std::max(0., y.u);
-                info.age = (float)(lives ? y.age : time - s.emission.start);
-                if (!s.emission.before) { l.alpha *= P::ease( (time - s.emission.start - g.next() * s.emission.life) / 6. ); }
-                double side = 1.;
-                for (int k = 0; k < 3; ++k) {
-                    const double x = p[k] + v[k] * go + blown[0][k];
-                    q[0][k] = P::wrapInto(x, c[k], w);
-                    q[1][k] = q[0][k] + v[k] * more + blown[1][k] - blown[0][k];
-                    side = std::min( side, 0.5 - std::fabs(q[0][k] - c[k]) / w );
-                }
-                if ( forces.on() && (l.alpha > 0.) && (side > 0.) ) {
-                    // it begins where it has to, to be here without the forces
-                    const double born = time - y.age;
-                    double p0[3];
-                    for (int k = 0; k < 3; ++k) { p0[k] = q[0][k] - v[k] * go - s.air.wind(time, k) + s.air.wind(born, k); }
-                    const Body b = flight.flyForced(calm, p0, v, born, time, y.life, 0.);
-                    for (int k = 0; k < 3; ++k) {
-                        q[0][k] = b.p[k];
-                        q[1][k] = b.p[k] + b.v[k] * 0.25;
-                        side = std::min( side, 0.5 - std::fabs(q[0][k] - c[k]) / w );
-                    }
-                }
-                l.alpha *= P::ease(side / 0.1);
-                if (push != 0.) {
-                    const double z = 1. / std::max(1e-6, s.air.turbulenceSize);
-                    for (int e = 0; e < 2; ++e) {
-                        const double a[3] = { q[e][0] * z, q[e][1] * z, q[e][2] * z };
-                        double t[3];
-                        P::swirl(a, (time + e * 0.25) * s.air.turbulenceSpeed, t);
-                        for (int k = 0; k < 3; ++k) { q[e][k] += t[k] * push; if (e == 0) { info.push[k] = (float)(t[k] * push); } }
-                    }
-                }
-                if (s.hasEye) {
-                    const double d = std::sqrt( (q[0][0] - s.eye.x) * (q[0][0] - s.eye.x) + (q[0][1] - s.eye.y) * (q[0][1] - s.eye.y) + (q[0][2] - s.eye.z) * (q[0][2] - s.eye.z) );
-                    l.alpha *= P::ease( d / (0.03 * w) - 0.5 );
-                }
+        // around: no gravity, no drag. Without walls the turbulence comes on top, with walls they must not be blown through
+        P::Air calm = s.air;
+        calm.gravity = calm.drag = 0.;
+        if (!s.walls) { calm.turbulence = 0.; }
+        P::Flight fly = flight;
+        fly.air = &calm;
+        const bool follows = forces.on() || s.walls;
+        fly.home = 0.12;
+        const auto sideOf = [&](const double* p) { double d = 1.; for (int k = 0; k < 3; ++k) { d = std::min( d, 0.5 - std::fabs(p[k] - c[k]) / w ); } return d; };
+        const auto near_ = [&](const double* p) {
+            return !s.hasEye ? 1. : P::ease( std::sqrt( (p[0] - s.eye.x) * (p[0] - s.eye.x) + (p[1] - s.eye.y) * (p[1] - s.eye.y) + (p[2] - s.eye.z) * (p[2] - s.eye.z) ) / (0.03 * w) - 0.5 );
+        };
+        const auto one = [&](size_t i, P::Cycle y, bool onlyDrops, std::vector<Made>& r) {
+            P::Rng g(seed, (long long)i, 555 + 1000 * y.number);
+            const double p[3] = { g.next() * w, g.next() * w, g.next() * w };
+            double v[3];
+            velocity(leave, leave.direction, g, v);
+            P::Rng looks(seed, (long long)i, 777 + 1000 * y.number);
+            const double go = lives ? s.ramps.way(P::eRampSpeed, y.age, y.life, 0.) : time, more = lives ? s.ramps.way(P::eRampSpeed, y.age + 0.25, y.life, 0.) - go : 0.25;
+            const double turb = s.turbulenceRandom.at( P::Rng(seed, (long long)i, 888 + 1000 * y.number).next() );
+            const double push = s.walls ? 0. : s.air.turbulence * turb * s.ramps.at(P::eRampTurbulence, std::max(0., y.u), y.age);
+            P::Info info;
+            info.id = P::particleId(seed, s.node, (long long)i, y.number);
+            info.life = (float)std::max(0., y.u);
+            info.age = (float)(lives ? y.age : time - s.emission.start);
+            const double appear = s.emission.before ? 1. : P::ease( (time - s.emission.start - g.next() * s.emission.life) / 6. );
+            if (appear <= 0.) {
+                return;
+            }
+            double q[2][3];
+            for (int k = 0; k < 3; ++k) {
+                q[0][k] = P::wrapInto(p[k] + v[k] * go + blown[0][k], c[k], w);
+                q[1][k] = q[0][k] + v[k] * more + blown[1][k] - blown[0][k];
+            }
+            if (!follows) {
+                P::Seen l = P::lookAt(s.look, s.ramps, y.u, y.age, y.life, -1., time, looks);
+                l.alpha *= appear * (lives ? P::cycleFade(y.u) : 1.) * P::ease(sideOf(q[0]) / 0.1);
+                shaken(q, push, info);
+                l.alpha *= near_(q[0]);
                 for (int k = 0; k < 3; ++k) { v[k] = (q[1][k] - q[0][k]) * 4.; }
-                store(i, q[0], v, l, info);
+                keep(r, q[0], v, l, info);
+
+                return;
+            }
+            // it begins where it has to, to be here when nothing is in its way
+            const double born = time - y.age;
+            double p0[3], all[3], longest = 0.;
+            int axis = 1;
+            for (int k = 0; k < 3; ++k) {
+                all[k] = v[k] * go + s.air.wind(time, k) - s.air.wind(born, k);
+                p0[k] = q[0][k] - all[k];
+                if (std::fabs(all[k]) > longest) { longest = std::fabs(all[k]); axis = k; }
+            }
+            // the ones that would have left the box by now can lie in it: the same one, one box further
+            const int copies = s.walls ? std::min( 6, (int)std::ceil(longest / w) ) : 0;
+            const double free_ = sideOf(q[0]);
+            for (int copy = 0; copy <= copies; ++copy) {
+                double z[3] = { p0[0], p0[1], p0[2] };
+                z[axis] += (all[axis] > 0. ? w : -w) * copy;
+                if (s.walls && (longest > 0.)) {
+                    // under a roof, or in something: it would never have come here
+                    double from[3];
+                    for (int k = 0; k < 3; ++k) { from[k] = z[k] - all[k] / longest * 2. * w; }
+                    P::Contact roof;
+                    if ( s.walls->meets(from, z, born, born, &roof) ) {
+                        continue;
+                    }
+                }
+                const P::Body b = fly.fly(z, v, born, std::min(time, born + y.life), y.life, turb);
+                if ( (copy > 0) && !b.hit ) {
+                    continue;
+                }
+                if (b.hit && (s.splash.amount > 0.)) {
+                    const double a = b.hitTime - born;
+                    P::Seen l = P::lookAt(s.look, s.ramps, a / y.life, a, y.life, -1., time, looks);
+                    l.alpha *= appear;
+                    drops( r, b, l, (long long)( P::mixBits( ( (P::U64)i << 24 ) ^ (P::U64)y.number ^ ( (P::U64)copy << 60 ) ) >> 2 ), [&](const double* d) { return P::ease(sideOf(d) / 0.1) * near_(d); } );
+                }
+                if (onlyDrops || b.gone) {
+                    continue;
+                }
+                P::Seen l = P::lookAt(s.look, s.ramps, y.u, y.age, y.life, b.rest, time, looks);
+                double e[2][3];
+                for (int k = 0; k < 3; ++k) { e[0][k] = b.p[k]; e[1][k] = b.p[k] + b.v[k] * 0.25; if (s.walls) { info.push[k] = (float)b.push[k]; } }
+                const double side = b.hit ? sideOf(e[0]) : std::min( free_, sideOf(e[0]) );
+                l.alpha *= appear * P::cycleFade(y.u) * P::ease(side / 0.1);
+                shaken(e, push, info);
+                l.alpha *= near_(e[0]);
+                double u[3];
+                for (int k = 0; k < 3; ++k) { u[k] = (e[1][k] - e[0][k]) * 4.; }
+                P::Info own = info;
+                if (copy > 0) { own.id = P::particleId(seed, s.node + 2 + copy, (long long)i, y.number); }
+                keep(r, e[0], u, l, own);
+            }
+        };
+        each(n, [&](size_t i, std::vector<Made>& r) {
+            P::Cycle y = { 0., 1., -1., 0 };
+            if (lives) { y = P::cycleOf(s.emission, (int)i, time); } else { y.age = time + P::Rng(seed, (long long)i, 556).next() * 1000.; }
+            one(i, y, false, r);
+            // drops of the life before
+            if ( s.walls && (s.splash.amount > 0.) && (y.age < s.splash.longest()) ) {
+                P::Cycle o = y;
+                o.number -= 1;
+                o.age += y.life;
+                o.u = 1.;
+                one(i, o, true, r);
             }
         });
     } else {
-        const std::vector<P::Birth> all = P::births(s.emission, time);
+        const std::vector<P::Birth> all = P::births( s.emission, time, s.walls ? s.splash.longest() : 0. );
         const size_t n = all.size();
-        room(n);
         // the shape at quarter frames, straight between them; surfaces at up to 16 frames of the life
         std::map<long long, Mat4> places;
         std::map<long long, ParticleSurfacePtr> surfaces;
@@ -564,18 +776,17 @@ makeParticles(const ParticleSettings& s, double time)
             const long long f = (long long)std::floor(b.time);
             if ( !leaves.count(f) ) { leaves[f] = s.leave( (double)f ); }
         }
-        parallel(n, s.threads, [&](size_t from, size_t to) {
-            for (size_t i = from; i < to; ++i) {
+        each(n, [&](size_t i, std::vector<Made>& r) {
+            {
                 const P::Birth& b = all[i];
                 P::Rng g(seed, b.frame, (long long)b.index + 100000000LL);
                 const ParticleSettings::Leave& leave = leaves.at( (long long)std::floor(b.time) );
                 double p[3], v[3], carried[3] = { 0., 0., 0. };
                 Vec3 dir = leave.direction;
-                o->alpha[i] = 0.f;
                 if (s.from == ParticleSettings::eSurface) {
                     const std::map<long long, ParticleSurfacePtr>::const_iterator f = surfaces.find( (long long)std::floor(std::floor(b.time) / step) );
                     if ( ( f == surfaces.end() ) || !f->second ) {
-                        continue;
+                        return;
                     }
                     const ParticleSurface& q = *f->second;
                     const size_t t = std::min( q.tris.size() - 1, (size_t)( std::upper_bound(q.area.begin(), q.area.end(), g.next() * q.area.back()) - q.area.begin() ) );
@@ -614,19 +825,33 @@ makeParticles(const ParticleSettings& s, double time)
                 p[0] += s.offset.x + s.offsetRandom.x * more.both();
                 p[1] += s.offset.y + s.offsetRandom.y * more.both();
                 p[2] += s.offset.z + s.offsetRandom.z * more.both();
-                const Body body = flight.fly(p, v, b.time, time, b.life, turb);
-                if (body.gone) {
-                    continue;
+                const bool dead = time >= b.time + b.life;
+                const P::Body body = flight.fly(p, v, b.time, std::min(time, b.time + b.life), b.life, turb);
+                const P::Rng looks(seed, b.frame, (long long)b.index + 200000000LL);
+                if (body.hit && (s.splash.amount > 0.)) {
+                    const double a = body.hitTime - b.time;
+                    drops( r, body, P::lookAt(s.look, s.ramps, a / b.life, a, b.life, -1., time, looks), (long long)( P::mixBits( ( (P::U64)b.frame << 32 ) ^ (P::U64)(unsigned)b.index ) >> 2 ),
+                           [](const double*) { return 1.; } );
                 }
-                const P::Seen l = P::lookAt( s.look, s.ramps, body.age / b.life, body.age, b.life, body.rest, time, P::Rng(seed, b.frame, (long long)b.index + 200000000LL) );
+                if (body.gone || dead) {
+                    return;
+                }
+                const P::Seen l = P::lookAt(s.look, s.ramps, body.age / b.life, body.age, b.life, body.rest, time, looks);
                 P::Info info;
                 info.id = P::particleId(seed, s.node, b.frame, b.index);
                 info.life = (float)(body.age / b.life);
                 info.age = (float)body.age;
                 for (int k = 0; k < 3; ++k) { info.push[k] = (float)body.push[k]; }
-                store(i, body.p, body.v, l, info);
+                keep(r, body.p, body.v, l, info);
             }
         });
+    }
+    {
+        size_t n = 0;
+        for (const auto& q : parts) { n += q.second.size(); }
+        room(n);
+        size_t i = 0;
+        for (const auto& q : parts) { for (const Made& m : q.second) { store(i++, m.p, m.v, m.look, m.info); } }
     }
     o->linear = true;
     o->antialiased = true;

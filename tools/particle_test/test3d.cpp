@@ -62,6 +62,66 @@ settings(int i, const Mat4& place = Mat4())
     return s;
 }
 
+// a ground, and surfaces that stand still
+static std::shared_ptr<ParticleWalls>
+walls(double height, const Scene* s)
+{
+    std::shared_ptr<ParticleWalls> w = std::make_shared<ParticleWalls>();
+    w->ground = true;
+    w->height = height;
+    if (s) { const ParticleSurfacePtr p = ParticleSurface::make(*s, true); w->parts.push_back( std::make_shared<MovingSurface>(p, p) ); }
+
+    return w;
+}
+
+// surfaces that move: the scene at every frame
+static std::shared_ptr<ParticleWalls>
+moving(const std::function<void(Scene&, double)>& at, double from, double to, bool ground, double step = 1)
+{
+    std::shared_ptr<ParticleWalls> w = std::make_shared<ParticleWalls>();
+    w->ground = ground;
+    w->first = from;
+    w->step = step;
+    ParticleSurfacePtr last;
+    for (double f = from; f <= to + step; f += step) {
+        Scene s;
+        at(s, f);
+        const ParticleSurfacePtr p = ParticleSurface::make(s, true);
+        if (last) { w->parts.push_back( std::make_shared<MovingSurface>(last, p) ); }
+        last = p;
+    }
+
+    return w;
+}
+
+// the same particles a moment later: how many jump, how many come or go although they are well seen
+static void
+jumps(const std::string& name, const ParticleSettings& q, double t, bool mayGo = false)
+{
+    const double h = .05;
+    const SplatsPtr a = makeParticles(q, t), b = makeParticles(q, t + h);
+    std::map<float, size_t> at;
+    for (size_t i = 0; i < b->count; ++i) { at[b->looks[i].info.id] = i; }
+    size_t twice = b->count - at.size(), jump = 0, gone = 0;
+    double most = 0;
+    for (size_t i = 0; i < a->count; ++i) {
+        const auto f = at.find(a->looks[i].info.id);
+        if ( f == at.end() ) { gone += a->alpha[i] > .1f * (float)q.look.opacity; continue; }
+        double d = 0, v = 0, u = 0;
+        for (int k = 0; k < 3; ++k) {
+            const double x = b->pos[f->second * 3 + k] - a->pos[i * 3 + k];
+            d += x * x; v += a->vel[i * 3 + k] * a->vel[i * 3 + k]; u += b->vel[f->second * 3 + k] * b->vel[f->second * 3 + k];
+        }
+        const double over = std::sqrt(d) - 1.5 * h * std::max( std::sqrt(v), std::sqrt(u) );
+        most = std::max(most, over);
+        jump += over > .3;
+    }
+    printf("     %s: %zu particles, %zu jump (most %.3g), %zu vanish, %zu ids twice\n", name.c_str(), a->count, jump, most, gone, twice);
+    check(name + ": nothing jumps", jump <= a->count / 500, (double)jump);
+    if (!mayGo) { check(name + ": nothing pops", gone <= a->count / 500, (double)gone); }
+    check(name + ": every id once", twice == 0, (double)twice);
+}
+
 static void
 stage(Scene& s, bool objects, double camX = 0)
 {
@@ -111,7 +171,7 @@ main(int argc, char** argv)
         std::vector<Scene> s(1);
         stage(s[0], true);
         ParticleSettings q = settings( i, Mat4::translate( Vec3(70, 10, 20) ) );
-        q.ground = q.from != ParticleSettings::eAround;
+        if (q.from != ParticleSettings::eAround) { q.walls = walls(0, nullptr); }
         double t0 = now();
         const SplatsPtr p = makeParticles(q, 40);
         const double a = now() - t0;
@@ -161,8 +221,7 @@ main(int argc, char** argv)
         ParticleSettings q = settings( 8, Mat4::translate( Vec3(-60, 160, 0) ) );
         q.emission.life = 200;
         q.emission.before = true;
-        q.ground = true;
-        q.walls = ParticleSurface::make(st, true, 0);
+        q.walls = walls(0, &st);
         const Mat4 back = st.worldMatrix("/cube").inverse();
         const double t0 = now();
         const SplatsPtr p = makeParticles(q, 150);
@@ -181,14 +240,159 @@ main(int argc, char** argv)
         check("bounce: they come to rest, on the cube too", still > (int)p->count / 3 && top > 0, still);
         // a moment later: nothing jumps
         const SplatsPtr r = makeParticles(q, 150.01);
-        q.hit = ParticleSettings::eVanish;
+        q.hit = P::eHitVanish;
         check( "vanish: fewer", makeParticles(q, 150)->count < p->count / 2, (double)makeParticles(q, 150)->count );
-        q.hit = ParticleSettings::eStick;
+        q.hit = P::eHitStick;
         const SplatsPtr k = makeParticles(q, 150);
         int st2 = 0;
         for (size_t i = 0; i < k->count; ++i) { st2 += k->vel[i * 3] == 0 && k->vel[i * 3 + 1] == 0 && k->vel[i * 3 + 2] == 0; }
         check("stick: more of them still", st2 >= still, st2);
         (void)r;
+    }
+    // ---- things that move and change their shape
+    {
+        const auto cube = [](double f) { return Mat4::translate( Vec3(-300 + 8 * f, 40, 0) ) * Mat4::rotateXYZ( Vec3(0, 3 * f, 0) ); };
+        const auto scene = [&](Scene& s, double f) { Prim& p = s.define("/cube", PrimType::Mesh); p.mesh = makeCube(80); p.local = cube(f); };
+        // a cloud that hangs in the air
+        ParticleSettings q = settings( 4, Mat4::translate( Vec3(0, 60, 0) ) * Mat4::scale( Vec3(60, 30, 30) ) );
+        q.from = ParticleSettings::eBox;
+        q.leave = [](double) { return ParticleSettings::Leave(); };
+        q.leave = [](double) { ParticleSettings::Leave l; l.speed = 0; return l; };
+        q.emission.amount = [](double) { return 4000.; };
+        q.emission.life = 80; q.emission.before = true;
+        q.air.gravity = 0; q.air.drag = .03; q.air.turbulence = 0;
+        q.ramps = P::Ramps();
+        q.walls = moving(scene, -120, 80, false);
+        for (int how = 0; how < 2; ++how) {
+            q.hit = how ? P::eHitSlide : P::eHitBounce;
+            const double t0 = now();
+            const SplatsPtr p = makeParticles(q, 45);
+            const double ms = now() - t0;
+            const Mat4 back = cube(45).inverse();
+            int in = 0, pushed = 0;
+            for (size_t i = 0; i < p->count; ++i) {
+                const Vec3 c = back.point( Vec3(p->pos[i * 3], p->pos[i * 3 + 1], p->pos[i * 3 + 2]) );
+                in += std::fabs(c.x) < 39.8 && std::fabs(c.y) < 39.8 && std::fabs(c.z) < 39.8 && p->looks[i].info.age > 16;
+                pushed += p->vel[i * 3] > 3;
+            }
+            printf("     moving cube: %zu particles in %.1f ms\n", p->count, ms);
+            // some are born inside of it
+            ParticleSettings z = q; z.walls.reset();
+            const SplatsPtr y = makeParticles(z, 45);
+            int free_ = 0;
+            for (size_t i = 0; i < y->count; ++i) { const Vec3 c = back.point( Vec3(y->pos[i * 3], y->pos[i * 3 + 1], y->pos[i * 3 + 2]) ); free_ += std::fabs(c.x) < 39.8 && std::fabs(c.y) < 39.8 && std::fabs(c.z) < 39.8; }
+            check(std::string("moving cube, ") + (how ? "slide" : "bounce") + ": it clears its way", in < free_ * .01, (double)in / free_);
+            check("moving cube: it pushes them", pushed > free_ / 2, pushed);
+            jumps(how ? "moving cube, slide" : "moving cube, bounce", q, 45.3);
+        }
+        // snow on a car
+        ParticleSettings f = settings( 4, Mat4::translate( Vec3(0, 200, 0) ) * Mat4::scale( Vec3(100, .1, 20) ) );
+        f.from = ParticleSettings::eBox;
+        f.leave = [](double) { ParticleSettings::Leave l; l.speed = 0; return l; };
+        f.emission.amount = [](double) { return 6000.; };
+        f.emission.life = 120; f.emission.before = true;
+        f.air.gravity = .2; f.air.drag = .05; f.air.turbulence = 5;
+        f.ramps = P::Ramps();
+        f.hit = P::eHitStick;
+        f.walls = moving(scene, -200, 80, true);
+        const SplatsPtr p = makeParticles(f, 45);
+        int on = 0, bad_ = 0, in = 0;
+        for (size_t i = 0; i < p->count; ++i) {
+            const Vec3 w(p->pos[i * 3], p->pos[i * 3 + 1], p->pos[i * 3 + 2]), v(p->vel[i * 3], p->vel[i * 3 + 1], p->vel[i * 3 + 2]), a = cube(45).inverse().point(w), b = cube(45.25).inverse().point(w + v * .25);
+            in += std::fabs(a.x) < 39.8 && std::fabs(a.y) < 39.8 && std::fabs(a.z) < 39.8;
+            if (std::fabs(a.y - 40) > .1 || std::fabs(a.x) > 39 || std::fabs(a.z) > 39) { continue; }
+            ++on;
+            bad_ += std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) > .15;
+        }
+        check("stick: snow lies on the moving cube", on > 60, on);
+        check("stick: it goes along with it", bad_ < on / 40, bad_);
+        check("stick: none inside", in == 0, in);
+        jumps("stick on a moving cube", f, 45.3);
+        // something that grows
+        const auto ball = [](Scene& s, double f) { Prim& p = s.define("/ball", PrimType::Mesh); p.mesh = std::make_shared<Mesh>( *makeSphere(1, 160, 320) ); const double r = 30 + 30 * std::min( 1., std::max(0., f / 30) ); for (Vec3& v : p.mesh->points) { v = v * r; } };
+        q.place = [](double) { return Mat4::scale( Vec3(200, 200, 200) ); };
+        q.walls.reset();
+        const double t0 = now();
+        q.walls = moving(ball, -60, 60, false);
+        const double t1 = now();
+        q.hit = P::eHitBounce;
+        const SplatsPtr g = makeParticles(q, 40);
+        int within = 0, close = 0, free_ = 0;
+        for (size_t i = 0; i < g->count; ++i) { const double r = std::sqrt(g->pos[i * 3] * g->pos[i * 3] + g->pos[i * 3 + 1] * g->pos[i * 3 + 1] + g->pos[i * 3 + 2] * g->pos[i * 3 + 2]); within += r > 31 && r < 59.5 && g->looks[i].info.age > 40; close += r > 59.5 && r < 100; }
+        q.walls.reset();
+        const SplatsPtr y = makeParticles(q, 40);
+        for (size_t i = 0; i < y->count; ++i) { const double r = std::sqrt(y->pos[i * 3] * y->pos[i * 3] + y->pos[i * 3 + 1] * y->pos[i * 3 + 1] + y->pos[i * 3 + 2] * y->pos[i * 3 + 2]); free_ += r > 31 && r < 59.5; }
+        printf("     growing ball of 100,000 triangles, 120 frames: tree %.0f ms, particles %.1f ms\n", t1 - t0, now() - t1);
+        // the ones born in there while it is big stay in
+        printf("     between: %d, without the ball %d, around it %d\n", within, free_, close);
+        check("growing ball: it pushes them out", within < free_ * .01, (double)within / free_);
+    }
+    // ---- weather that hits something
+    {
+        Scene st;
+        stage(st, true);
+        st.remove("/floor");
+        { Prim& p = st.define("/roof", PrimType::Mesh); p.mesh = makeCube(1.); p.local = Mat4::translate( Vec3(120, 130, 0) ) * Mat4::scale( Vec3(160, 6, 160) ); }
+        const auto count = [](const SplatsPtr& p, double x, double z, double r, double y0, double y1) { int n = 0; for (size_t i = 0; i < p->count; ++i) { n += std::fabs(p->pos[i * 3] - x) < r && std::fabs(p->pos[i * 3 + 2] - z) < r && p->pos[i * 3 + 1] > y0 && p->pos[i * 3 + 1] < y1; } return n; };
+        for (int i : { 2, 3 }) {
+            ParticleSettings q = settings(i);
+            q.emission.life = i == 2 ? 150 : 40;
+            const SplatsPtr f = makeParticles(q, 50);
+            q.walls = walls(0, &st);
+            q.hit = i == 2 ? P::eHitStick : P::eHitVanish;
+            if (i == 3) { q.splash.amount = 5; q.splash.life = 8; q.splash.size = .5; q.splash.speed = 3; q.splash.gravity = .5; }
+            const double t0 = now();
+            const SplatsPtr p = makeParticles(q, 50);
+            const std::string n = i == 2 ? "snow" : "rain";
+            const Mat4 back = st.worldMatrix("/cube").inverse();
+            int below = 0, in = 0;
+            for (size_t k = 0; k < p->count; ++k) { const Vec3 w(p->pos[k * 3], p->pos[k * 3 + 1], p->pos[k * 3 + 2]), c = back.point(w); below += w.y < -1e-2; in += std::fabs(c.x) < 39.8 && std::fabs(c.y) < 39.8 && std::fabs(c.z) < 39.8; }
+            const int under = count(p, 120, 0, 55, 8, 120), open = count(f, 120, 0, 55, 8, 120), air = count(p, 120, 180, 55, 8, 120), airFree = count(f, 120, 180, 55, 8, 120), lies = count(p, 120, 180, 100, -1, .1), roof = count(p, 120, 0, 75, 132.9, 133.2), cubeTop = count(p, -60, 0, 25, 79.9, 80.2);
+            printf("     %s with walls: %zu (%zu without) in %.1f ms; under the roof %d of %d, next to it %d of %d, on the ground %d, roof %d, cube %d\n", n.c_str(), p->count, f->count, now() - t0, under, open, air, airFree, lies, roof, cubeTop);
+            check(n + " on things: none below or inside", below == 0 && in <= (i == 3 ? 20 : 0), below + in);
+            check(n + " on things: dry under the roof", under < open * .1, (double)under / open);
+            check(n + " on things: as many as before next to it", air > airFree * .75 && air < airFree * 1.35, (double)air / airFree);
+            if (i == 2) { check("snow on things: it lies on the ground, the roof, the cube", lies > 20 && roof > 5 && cubeTop > 2, lies + roof); }
+            jumps(n + " on things", q, 50.3, i == 3);
+            std::vector<Scene> s(1);
+            stage(s[0], true);
+            { Prim& r = s[0].define("/roof", PrimType::Mesh); r = *st.find("/roof"); }
+            put(s[0], p);
+            save(dir, "hit_" + n, render(s, W, H), W, H);
+        }
+    }
+    // ---- weather that bounces and slides comes down again
+    for (int how : { P::eHitBounce, P::eHitSlide }) {
+        Scene st;
+        stage(st, true);
+        st.remove("/floor");
+        ParticleSettings q = settings(3);
+        q.emission.life = 60;
+        q.walls = walls(0, &st);
+        q.hit = how;
+        const SplatsPtr p = makeParticles(q, 50);
+        const Mat4 back = st.worldMatrix("/cube").inverse();
+        int below = 0, low = 0, up = 0;
+        for (size_t k = 0; k < p->count; ++k) { const Vec3 w(p->pos[k * 3], p->pos[k * 3 + 1], p->pos[k * 3 + 2]), c = back.point(w); below += w.y < -1e-2 || (std::fabs(c.x) < 39.8 && std::fabs(c.y) < 39.8 && std::fabs(c.z) < 39.8); low += w.y < 1; up += p->vel[k * 3 + 1] > 0; }
+        const std::string n = how == P::eHitSlide ? "rain that slides" : "rain that bounces";
+        printf("     %s: %zu, %d on the ground, %d on their way up\n", n.c_str(), p->count, low, up);
+        check(n + ": none below or inside", below <= (int)p->count / 2000, below);
+        check(n + ": it comes to the ground", low > up / 2 && low > 100, low);
+        jumps(n, q, 50.3);
+    }
+    // ---- splashes of an emitter
+    {
+        ParticleSettings q = settings( 8, Mat4::translate( Vec3(0, 160, 0) ) );
+        q.emission.before = true;
+        q.walls = walls(0, nullptr);
+        q.hit = P::eHitVanish;
+        const SplatsPtr a = makeParticles(q, 60);
+        q.splash.amount = 6; q.splash.life = 12;
+        const SplatsPtr b = makeParticles(q, 60);
+        int low = 0;
+        for (size_t i = 0; i < b->count; ++i) { low += b->pos[i * 3 + 1] < -1e-3; }
+        check("splash: more particles, none below", b->count > a->count + 20 && low == 0, (double)b->count - a->count);
+        jumps("splash", q, 60.3, true);
     }
     // ---- around the camera: world stays where it is when the camera moves
     {
@@ -348,7 +552,7 @@ main(int argc, char** argv)
         Scene st;
         stage(st, true);
         st.remove("/floor");
-        const ParticleSurfacePtr c = ParticleSurface::make(st, false, 0);
+        const ParticleSurfacePtr c = ParticleSurface::make(st, false);
         ParticleSettings q = settings(8);
         q.from = ParticleSettings::eSurface;
         q.fromSurface = true;
@@ -433,11 +637,10 @@ main(int argc, char** argv)
         // the same way whenever it is asked for, smooth, with moving forces and walls
         ForceField tb;
         tb.kind = ForceField::eTurbulence; tb.strength = .4; tb.area = ForceField::eSphere; tb.swirlSize = 60;
-        for (int walls = 0; walls < 2; ++walls) {
+        for (int hard = 0; hard < 2; ++hard) {
             q = flat(3);
-            q.air.gravity = walls ? .4 : 0;
-            q.ground = walls;
-            q.groundHeight = -110;
+            q.air.gravity = hard ? .4 : 0;
+            if (hard) { q.walls = walls(-110, nullptr); }
             q.forces = [&](double t) { return std::make_shared<std::vector<ForceField> >( std::vector<ForceField>{ place( v, Mat4::translate( Vec3(t * .5, 0, 0) ) * Mat4::scale( Vec3(200, 200, 200) ) ), place( tb, Mat4::scale( Vec3(300, 300, 300) ) ) } ); };
             t0 = now();
             const SplatsPtr a = makeParticles(q, 150);
@@ -455,8 +658,8 @@ main(int argc, char** argv)
                 ++c; e = std::max(e, m); off += m > .1;
             }
             printf("     %d particles, 2 forces, life 100: %.0f ms\n", (int)a->count, ms);
-            check(walls ? "forces and ground: they fly on where they were (jumps)" : "forces: they fly on where they were (jumps)", c > 1000 && off <= (walls ? c / 50 : 0), off);
-            if (walls) { check("forces and ground: none under it", below == 0, below); }
+            check(hard ? "forces and ground: they fly on where they were (jumps)" : "forces: they fly on where they were (jumps)", c > 1000 && off <= (hard ? c / 50 : 0), off);
+            if (hard) { check("forces and ground: none under it", below == 0, below); }
         }
         // around the camera: calm where there is no force, as dense as before
         q = settings(2);

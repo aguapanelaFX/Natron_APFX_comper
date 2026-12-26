@@ -11,7 +11,12 @@
 
 // APFX Particles2D: particles straight on a plate. See APFXParticles.h.
 
+#include <array>
+#include <cstring>
+#include <functional>
+#include <list>
 #include <map>
+#include <mutex>
 #include <set>
 
 #include "ofxNatron.h"
@@ -63,6 +68,7 @@ public:
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
         _matte = fetchClip("Matte");
+        _solid = fetchClip("Collide");
         for (int i = 0; i < P::kSprites; ++i) { _image[i] = fetchClip(numbered("Image", i)); }
         _preset = fetchChoiceParam("preset");
         _from = fetchChoiceParam("from");
@@ -70,7 +76,8 @@ public:
         _area = fetchDoubleParam("area");
         _move = fetchDouble2DParam("move");
         const char* names[eCount] = { "amount", "life", "angle", "spread", "speed", "gravity", "drag", "turbulence", "turbulenceSize", "turbulenceSpeed", "size", "width", "height", "opacity",
-                                      "hue", "saturation", "value", "flicker", "rotation", "spin", "glow", "streak", "shutter", "parallax", "defocus", "focus", "start", "rampFrames" };
+                                      "hue", "saturation", "value", "flicker", "rotation", "spin", "glow", "streak", "shutter", "parallax", "defocus", "focus", "start", "rampFrames",
+                                      "groundHeight", "bounce", "friction", "share", "splash", "splashSpeed", "splashSize", "splashLife", "splashGravity" };
         const char* spans[eSpans] = { "sizeRandom", "widthRandom", "heightRandom", "opacityRandom", "lifeRandom", "speedRandom", "turbulenceRandom", "rotationRandom", "spinRandom", "hueRandom",
                                       "saturationRandom", "valueRandom" };
         for (int i = 0; i < eSpans; ++i) { _span[i] = fetchDouble2DParam(spans[i]); }
@@ -93,6 +100,8 @@ public:
         for (int i = 0; i < eCount; ++i) { _d[i] = fetchDoubleParam(names[i]); }
         _wind = fetchDouble2DParam("wind");
         _shape = fetchChoiceParam("shape");
+        _collide = fetchChoiceParam("collide");
+        _hit = fetchChoiceParam("onHit");
         _colour = fetchRGBParam("colour");
         _colourEnd = fetchRGBParam("colourEnd");
         _seed = fetchIntParam("seed");
@@ -105,7 +114,8 @@ public:
 
 private:
     enum Number { eAmount = 0, eLife, eAngle, eSpread, eSpeed, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eSize, eWidth, eHeight, eOpacity, eHue, eSaturation, eValue,
-                  eFlicker, eRotation, eSpin, eGlow, eStreak, eShutter, eParallax, eDefocus, eFocus, eStart, eRampFrames, eCount };
+                  eFlicker, eRotation, eSpin, eGlow, eStreak, eShutter, eParallax, eDefocus, eFocus, eStart, eRampFrames, eGround, eBounce, eFriction, eShare, eSplash, eSplashSpeed, eSplashSize,
+                  eSplashLife, eSplashGravity, eCount };
     enum Spans { eSizeSpan = 0, eWidthSpan, eHeightSpan, eOpacitySpan, eLifeSpan, eSpeedSpan, eTurbulenceSpan, eRotationSpan, eSpinSpan, eHueSpan, eSaturationSpan, eValueSpan, eSpans };
 
     static std::string numbered(const char* n, int i) { return std::string(n) + (char)('1' + i); }
@@ -151,6 +161,15 @@ private:
         _firstImage->setEnabled(film);
         _lastImage->setEnabled(film);
         _loop->setEnabled(film && (_play->getValue() != P::ePlayStill));
+        const int with = _collide->getValue(), how = _hit->getValue();
+        const bool splash = with && (_d[eSplash]->getValue() > 0.);
+        _hit->setEnabled(with != 0);
+        _d[eGround]->setEnabled(with & 1);
+        _d[eBounce]->setEnabled( with && (how == P::eHitBounce) );
+        _d[eFriction]->setEnabled( with && ( (how == P::eHitBounce) || (how == P::eHitSlide) ) );
+        _d[eShare]->setEnabled(with != 0);
+        _d[eSplash]->setEnabled(with != 0);
+        for (int i = eSplashSpeed; i <= eSplashGravity; ++i) { _d[i]->setEnabled(splash); }
     }
 
     void usePreset(int i)
@@ -197,7 +216,7 @@ private:
             if (_preset->getValue() > 0) {
                 usePreset(_preset->getValue() - 1);
             }
-        } else if ( (n == "from") || (n == "shape") || (n == "play") ) {
+        } else if ( (n == "from") || (n == "shape") || (n == "play") || (n == "collide") || (n == "onHit") || (n == "splash") ) {
             if ( (n == "from") && (args.reason == eChangeUserEdit) && (_from->getValue() != eFromFrame) ) {
                 // they are born and die now: softly, when nothing else was set
                 bool flat = true;
@@ -218,6 +237,9 @@ private:
         if ( (n == "Matte") && _matte->isConnected() ) {
             _from->setValue(eFromMatte);
             refresh();
+        } else if (n == "Collide") {
+            _collide->setValue( _solid->isConnected() ? _collide->getValue() | 2 : _collide->getValue() & 1 );
+            refresh();
         } else if (n.compare(0, 5, "Image") == 0) {
             _shape->setValue(images() ? (int)P::eImage : (int)P::eSoft);
             refresh();
@@ -228,6 +250,33 @@ private:
 
     // frames at which the matte is looked at: at most 16 in a life
     double matteStep(double t) const { return std::max( 1., std::ceil( std::max(1., at(eLife, t)) * longest(t) / 16. ) ); }
+
+    // ---- what they hit
+    int collideWith(double t) const { const int c = _collide->getValueAtTime(t); return _solid->isConnected() ? c : c & 1; }
+    P::Splash splashOf(double t) const
+    {
+        P::Splash s;
+        s.amount = collideWith(t) ? std::max( 0., at(eSplash, t) ) : 0.;
+        s.speed = at(eSplashSpeed, t);
+        s.size = at(eSplashSize, t);
+        s.life = at(eSplashLife, t);
+        s.gravity = at(eSplashGravity, t);
+
+        return s;
+    }
+    // frames at which the collide matte is looked at: from the oldest birth that matters to one after now, about 30
+    void solidFrames(double t, std::vector<double>* f, double* step) const
+    {
+        double a = std::floor( t - std::max( 1., at(eLife, t) ) * longest(t) - splashOf(t).longest() );
+        if ( (_from->getValueAtTime(t) != eFromFrame) && !_before->getValueAtTime(t) ) { a = std::max( a, std::floor( std::min( t, at(eStart, t) ) ) ); }
+        const double s = *step = std::max( 1., std::ceil( (t + 1. - a) / 30. ) );
+        for (double x = std::floor(a / s) * s; ; x += s) {
+            f->push_back(x);
+            if (x >= t + 1.) {
+                break;
+            }
+        }
+    }
     bool usesMatte() const { const int f = _from->getValue(); return ( (f == eFromMatte) || (f == eFromEdges) ) && _matte->isConnected(); }
 
     void getFramesNeeded(const FramesNeededArguments& args, FramesNeededSetter& frames) OVERRIDE FINAL
@@ -251,12 +300,25 @@ private:
             if ( !usesMatte() ) {
                 frames.setFramesNeeded(*_matte, one);
             } else {
-                const double s = matteStep(t), life = std::max( 1., at(eLife, t) ) * longest(t);
+                const double s = matteStep(t), life = std::max( 1., at(eLife, t) ) * longest(t) + splashOf(t).longest();
                 double a = std::floor( std::floor(t - life) / s ) * s;
                 if ( !_before->getValueAtTime(t) ) { a = std::max( a, std::floor( std::floor( at(eStart, t) ) / s ) * s ); }
                 for (double f = std::min( a, std::floor(t / s) * s ); f <= t; f += s) {
                     const OfxRangeD r = { f, f };
                     frames.setFramesNeeded(*_matte, r);
+                }
+            }
+        }
+        if ( _solid->isConnected() ) {
+            if ( !(collideWith(t) & 2) ) {
+                frames.setFramesNeeded(*_solid, one);
+            } else {
+                std::vector<double> f;
+                double step;
+                solidFrames(t, &f, &step);
+                for (size_t i = 0; i < f.size(); ++i) {
+                    const OfxRangeD r = { f[i], f[i] };
+                    frames.setFramesNeeded(*_solid, r);
                 }
             }
         }
@@ -266,6 +328,7 @@ private:
     {
         if ( _src->isConnected() ) { rois.setRegionOfInterest(*_src, args.regionOfInterest); }
         if ( _matte->isConnected() ) { rois.setRegionOfInterest( *_matte, _matte->getRegionOfDefinition(args.time) ); }
+        if ( _solid->isConnected() ) { rois.setRegionOfInterest( *_solid, _solid->getRegionOfDefinition(args.time) ); }
         for (int i = 0; i < P::kSprites; ++i) { if ( _image[i]->isConnected() ) { rois.setRegionOfInterest( *_image[i], _image[i]->getRegionOfDefinition(args.time) ); } }
         if ( _std.maskClip && _std.maskClip->isConnected() ) { rois.setRegionOfInterest(*_std.maskClip, args.regionOfInterest); }
     }
@@ -320,6 +383,7 @@ private:
         }
         cs.addClipPlane(*_src, kFnOfxImagePlaneColour);
         cs.addClipPlane(*_matte, kFnOfxImagePlaneColour);
+        cs.addClipPlane(*_solid, kFnOfxImagePlaneColour);
         for (int i = 0; i < P::kSprites; ++i) { cs.addClipPlane(*_image[i], kFnOfxImagePlaneColour); }
         if (_std.maskClip) { cs.addClipPlane(*_std.maskClip, kFnOfxImagePlaneColour); }
         cs.setPassThroughClip(_src, args.time, args.view);
@@ -380,7 +444,7 @@ private:
         e.seed = _seed->getValueAtTime(t);
         r->from = _from->getValueAtTime(t);
         double c[3] = { l.colour[0] - l.colourEnd[0], l.colour[1] - l.colourEnd[1], l.colour[2] - l.colourEnd[2] };
-        r->lives = r->ramps.any() || (c[0] != 0.) || (c[1] != 0.) || (c[2] != 0.) || ( (l.shape == P::eImage) && (l.play == P::ePlayBirth) );
+        r->lives = r->ramps.any() || (c[0] != 0.) || (c[1] != 0.) || (c[2] != 0.) || ( (l.shape == P::eImage) && (l.play == P::ePlayBirth) ) || collideWith(t);
     }
 
     static P::Seen seen(const Rules& r, const P::Birth& b, double t)
@@ -403,6 +467,21 @@ private:
         return P::lookAt( r.look, r.ramps, -1., c->age, 1., -1., t, P::Rng(r.born.seed, i, 777) );
     }
 
+    // the picture of a particle that is gone, for its drops
+    static P::Seen last(const Rules& r, const P::Birth& b, double t) { return seen( r, b, std::min(t, b.time + b.life * 0.999) ); }
+    static P::Seen last(const Rules& r, int i, double t, const P::Cycle& c)
+    {
+        return P::lookAt( r.look, r.ramps, 0.999, c.life * 0.999, c.life, -1., t, P::Rng(r.born.seed, i, 777 + 1000 * c.number) );
+    }
+    static P::Cycle lifeBefore(P::Cycle c)
+    {
+        c.number -= 1;
+        c.age += c.life;
+        c.u = 1.;
+
+        return c;
+    }
+
     int howMany(double t) const { return (int)std::min( 2e6, std::max( 0., at(eAmount, t) ) ); }
 
     // images and their frames that are seen at a time
@@ -410,17 +489,22 @@ private:
     {
         Rules r;
         rules(t, &r);
+        const double after = splashOf(t).longest();
         if (r.from == eFromFrame) {
             const int n = howMany(t);
             for (int i = 0; i < n; ++i) {
                 P::Cycle c;
                 const P::Seen s = seen(r, i, t, &c);
                 if (s.sprite >= 0) { used->insert( std::make_pair(s.sprite, s.frame) ); }
+                if (c.age < after) {
+                    const P::Seen o = last( r, i, t, lifeBefore(c) );
+                    if (o.sprite >= 0) { used->insert( std::make_pair(o.sprite, o.frame) ); }
+                }
             }
         } else {
-            const std::vector<P::Birth> all = P::births(r.born, t);
+            const std::vector<P::Birth> all = P::births(r.born, t, after);
             for (size_t i = 0; i < all.size(); ++i) {
-                const P::Seen s = seen(r, all[i], t);
+                const P::Seen s = last(r, all[i], t);
                 if (s.sprite >= 0) { used->insert( std::make_pair(s.sprite, s.frame) ); }
             }
         }
@@ -470,6 +554,223 @@ private:
         return w;
     }
 
+    // the collide matte at a frame, as distance to its edge. Null: no picture there
+    P::DistancePtr solidAt(double f, double scale)
+    {
+        std::unique_ptr<Image> img( _solid->fetchImage(f) );
+        if ( !img || (img->getPixelDepth() != eBitDepthFloat) ) {
+            return P::DistancePtr();
+        }
+        const OfxRectI b = img->getBounds();
+        const int W = b.x2 - b.x1, H = b.y2 - b.y1, nc = img->getPixelComponentCount(), ch = nc == 4 ? 3 : 0;
+        if ( (W < 1) || (H < 1) ) {
+            return P::DistancePtr();
+        }
+        const int step = std::max( 1, (int)std::ceil(std::max(W, H) / 640.) );
+        std::shared_ptr<P::Distance> d(new P::Distance);
+        // one empty cell around it: outside of the picture there is nothing
+        d->w = (W + step - 1) / step;
+        d->h = (H + step - 1) / step;
+        d->cell = step / scale;
+        d->x0 = b.x1 / scale + 0.5 * d->cell;
+        d->y0 = b.y1 / scale + 0.5 * d->cell;
+        std::vector<float> m( (size_t)d->w * d->h, 0.f );
+        for (int y = 0; y < H; ++y) {
+            const float* p = (const float*)img->getPixelAddress(b.x1, b.y1 + y);
+            float* o = &m[(size_t)(y / step) * d->w];
+            for (int x = 0; p && x < W; ++x) { const float v = p[x * nc + ch]; o[x / step] += v > 0.f ? (v < 1.f ? v : 1.f) : 0.f; }
+        }
+        P::U64 key = 1469598103934665603ULL;
+        for (int y = 0; y < d->h; ++y) {
+            for (int x = 0; x < d->w; ++x) {
+                float& v = m[(size_t)y * d->w + x];
+                v /= (float)( std::min( step, W - x * step ) * std::min( step, H - y * step ) );
+                unsigned bits;
+                std::memcpy( &bits, &v, sizeof(bits) );
+                key = (key ^ bits) * 1099511628211ULL;
+            }
+        }
+        const double at_[5] = { d->x0, d->y0, d->cell, (double)d->w, (double)d->h };
+        for (int i = 0; i < 5; ++i) {
+            P::U64 bits;
+            std::memcpy( &bits, &at_[i], sizeof(bits) );
+            key = P::mixBits(key ^ bits);
+        }
+        {
+            std::lock_guard<std::mutex> l(_solidMutex);
+            for (std::list<std::pair<P::U64, P::DistancePtr> >::iterator i = _solids.begin(); i != _solids.end(); ++i) {
+                if (i->first == key) {
+                    _solids.splice(_solids.begin(), _solids, i);
+
+                    return _solids.front().second;
+                }
+            }
+        }
+        d->make(m);
+        std::lock_guard<std::mutex> l(_solidMutex);
+        _solids.push_front( std::make_pair(key, d) );
+        if (_solids.size() > 80) { _solids.pop_back(); }
+
+        return d;
+    }
+
+    // everything they can hit around t. false: stopped
+    bool wallsAt(double t, double scale, const APFXOps::ParallelFor& pf, P::FlatWalls* w)
+    {
+        const int with = collideWith(t);
+        w->ground = with & 1;
+        w->height = at(eGround, t);
+        std::vector<double> f;
+        solidFrames(t, &f, &w->step);
+        w->first = f[0];
+        w->movedFrom = f[0] - 1.;
+        for (double x = w->movedFrom; x <= f.back() + 1.; x += 1.) {
+            std::array<double, 2> m = { { 0., 0. } };
+            _move->getValueAtTime(x, m[0], m[1]);
+            w->moved.push_back(m);
+        }
+        if ( !(with & 2) ) {
+            return true;
+        }
+        P::DistancePtr some;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if ( abort() ) {
+                return false;
+            }
+            w->frames.push_back( solidAt(f[i], scale) );
+            if ( !some && w->frames.back() ) { some = w->frames.back(); }
+        }
+        if (!some) {
+            w->frames.clear();
+
+            return true;
+        }
+        // frames without a picture: like the one before
+        for (size_t i = 0; i < f.size(); ++i) { if (w->frames[i]) { some = w->frames[i]; } else { w->frames[i] = some; } }
+        w->ways.assign( f.size() - 1, P::Ways() );
+        pf([&](int a, int b) {
+            for (int i = a; i < b; ++i) {
+                const P::DistancePtr &p = w->frames[i], &q = w->frames[i + 1];
+                if (p == q) {
+                    continue;
+                }
+                bool found = false;
+                {
+                    std::lock_guard<std::mutex> l(_solidMutex);
+                    for (std::list<Drift>::const_iterator k = _drifts.begin(); !found && k != _drifts.end(); ++k) {
+                        if ( (k->a == p) && (k->b == q) ) { w->ways[i] = k->ways; found = true; }
+                    }
+                }
+                if (found) {
+                    continue;
+                }
+                w->ways[i] = P::waysOf(*p, *q);
+                std::lock_guard<std::mutex> l(_solidMutex);
+                const Drift k = { p, q, w->ways[i] };
+                _drifts.push_front(k);
+                if (_drifts.size() > 80) { _drifts.pop_back(); }
+            }
+        }, (int)f.size() - 1);
+
+        return true;
+    }
+
+    // one that can hit something: known before it flies
+    struct Flying
+    {
+        double p[3], v[3], birth, until, life, turb;    // until: now, or its end
+        double part;                                    // of the move of the plate (parallax)
+        double small_, depth, appear;
+        long long key;                                  // for its drops
+        float id;
+        P::Seen look, end;                              // now, and for its drops
+        bool drawn, copy, around;
+        double free_[2];                                // around: where it would be now
+    };
+
+    typedef std::function<void (const double*, const double*, const P::Seen&, double, double, P::Info&)> Add;
+
+    // follows them from their birth, and adds them and their drops
+    void fly(const P::Air& air, const P::Ramps& ramps, const P::FlatWalls& walls, const P::Splash& splash, const std::vector<Flying>& all, double t, int seed, double w, double h, double cx, double cy,
+             const APFXOps::ParallelFor& pf, const Add& add)
+    {
+        if ( all.empty() ) {
+            return;
+        }
+        const int how = _hit->getValueAtTime(t);
+        const double bounce = at(eBounce, t), friction = at(eFriction, t);
+        struct Done { P::Body b; double at[2]; std::vector<P::Drop> drops; };
+        std::vector<Done> done( all.size() );
+        const int part = 64;
+        pf([&](int ja, int jb) {
+            for (int i = ja * part; i < std::min( (int)all.size(), jb * part ); ++i) {
+                const Flying& f = all[i];
+                double zero[2];
+                walls.move(f.birth, zero);
+                const P::FlatView view(walls, f.part, zero[0], zero[1]);
+                P::Air calm = air;
+                P::Flight z;
+                z.air = &calm;
+                z.ramps = &ramps;
+                z.walls = &view;
+                z.how = how;
+                z.bounce = bounce;
+                z.friction = friction;
+                z.windPart = f.part;
+                if (f.around) {
+                    calm.gravity = calm.drag = 0.;
+                    z.home = 0.12;
+                }
+                Done& o = done[i];
+                o.b = z.fly(f.p, f.v, f.birth, f.until, f.life, f.turb);
+                P::Splash far_ = splash;
+                far_.speed *= f.small_;
+                far_.gravity *= f.small_;
+                P::splash(far_, o.b, &view, t, seed, f.key, true, &o.drops);
+                view.shift(t, o.at);
+            }
+        }, ( (int)all.size() + part - 1 ) / part);
+        const auto side = [&](double x, double y) { return P::ease( std::min( ( 0.5 - std::fabs(x - cx) / w ) * w, ( 0.5 - std::fabs(y - cy) / h ) * h ) / (0.04 * h) ); };
+        for (size_t i = 0; i < all.size(); ++i) {
+            const Flying& f = all[i];
+            const Done& o = done[i];
+            for (size_t k = 0; k < o.drops.size(); ++k) {
+                const P::Drop& d = o.drops[k];
+                P::Seen s = f.end;
+                s.size *= d.size;
+                s.alpha *= d.alpha * f.appear;
+                const double a[2] = { d.p[0] + o.at[0], d.p[1] + o.at[1] }, b[2] = { a[0] + d.v[0] * 0.5, a[1] + d.v[1] * 0.5 };
+                if (s.alpha <= 0.) {
+                    continue;
+                }
+                P::Info info;
+                info.id = P::particleId(seed, 100, f.key, d.number);
+                info.life = (float)(d.age / d.life);
+                info.age = (float)d.age;
+                add(a, b, s, f.small_, f.depth, info);
+            }
+            if ( !f.drawn || o.b.gone || (f.copy && !o.b.hit) ) {
+                continue;
+            }
+            P::Seen s = f.look;
+            const double a[2] = { o.b.p[0] + o.at[0], o.b.p[1] + o.at[1] }, b[2] = { a[0] + o.b.v[0] * 0.5, a[1] + o.b.v[1] * 0.5 };
+            const double u = o.b.age / f.life;
+            if (f.around) {
+                // softly over the borders, also those of the place where it would be
+                s.alpha *= f.appear * P::cycleFade(u) * side(a[0], a[1]) * ( o.b.hit ? 1. : side(f.free_[0], f.free_[1]) );
+            }
+            if (s.alpha <= 0.) {
+                continue;
+            }
+            P::Info info;
+            info.id = f.id;
+            info.life = (float)u;
+            info.age = (float)o.b.age;
+            for (int k = 0; k < 2; ++k) { info.push[k] = (float)o.b.push[k]; }
+            add(a, b, s, f.small_, f.depth, info);
+        }
+    }
+
     void render(const RenderArguments& args) OVERRIDE FINAL
     {
         // which pictures are asked for
@@ -517,11 +818,12 @@ private:
         const double start = at(eStart, t);
         const bool before = rule.born.before, align = _align->getValueAtTime(t), stretched = look_.stretched() || ramps.on(P::eRampWidth) || ramps.on(P::eRampHeight);
         const OfxRectD full = frame();
+        const P::Splash splash = splashOf(t);
         const double fw = full.x2 - full.x1, fh = full.y2 - full.y1;
         double mx, my;
         _move->getValueAtTime(t, mx, my);
         {
-            const double life = 2. * std::max( 1., at(eLife, t) ) * longest(t) + 2.;
+            const double life = 2. * std::max( 1., at(eLife, t) ) * longest(t) + splash.longest() + 2.;
             air.wind.make( from == eFromFrame ? start : t - life, t, [this](double f, double* w) { _wind->getValueAtTime(f, w[0], w[1]); w[2] = 0.; } );
         }
         // when they leave
@@ -532,6 +834,14 @@ private:
             v[1] = std::sin(a) * s;
             v[2] = 0.;
         };
+        // what they hit
+        const int with = collideWith(t);
+        P::FlatWalls walls;
+        const double share = std::max( 0., std::min( 1., at(eShare, t) ) );
+        if ( with && !wallsAt(t, scale, pf, &walls) ) {
+            return;
+        }
+        std::vector<Flying> flying;
         P::Drawing drawing;
         std::vector<P::Dot>& dots = drawing.dots;
         {
@@ -605,9 +915,70 @@ private:
             const double edge = 0.04 * fh + 1.6 * std::fabs(air.turbulence) + 3. * std::fabs(look_.size * look_.sizeRandom.hi * std::max(look_.width, look_.height)) + 2. * blur;
             const double w = fw + 2. * edge, h = fh + 2. * edge, cx = (full.x1 + full.x2) * 0.5, cy = (full.y1 + full.y2) * 0.5;
             dots.reserve(n);
+            const auto begin = [&](int i, const P::Cycle& c, const P::Seen& s, const P::Seen& end, bool drawn) {
+                P::Rng g(seed, i, 555 + 1000 * c.number);
+                const double p[3] = { g.next() * w, g.next() * h, g.next() * 1000. }, depth = g.next(), k = 1. / (1. + parallax * 3. * depth), box[2] = { w, h }, middle[2] = { cx, cy };
+                Flying f;
+                double v[3];
+                velocity(g, start, v);
+                f.appear = before ? 1. : P::ease( (t - start - g.next() * life) / 6. );
+                f.birth = t - c.age;
+                f.until = drawn ? t : f.birth + c.life;
+                f.life = c.life;
+                f.part = k;
+                f.small_ = k;
+                f.depth = depth;
+                f.turb = turbulent.at( P::Rng(seed, i, 888 + 1000 * c.number).next() ) * k;
+                f.look = s;
+                f.end = end;
+                f.drawn = drawn;
+                f.around = true;
+                double m0[2], m1[2], all[2], most = 0.;
+                walls.move(f.birth, m0);
+                walls.move(t, m1);
+                const double go = ramps.way(P::eRampSpeed, c.age, c.life, 0.);
+                const double now_[2] = { p[0] + (v[0] * go + air.wind(t, 0) + mx) * k, p[1] + (v[1] * go + air.wind(t, 1) + my) * k };
+                int axis = 1;
+                for (int e = 0; e < 2; ++e) {
+                    f.free_[e] = P::wrapInto(now_[e], middle[e], box[e]);
+                    all[e] = ( v[e] * go + air.wind(t, e) - air.wind(f.birth, e) + m1[e] - m0[e] ) * k;
+                    f.p[e] = f.free_[e] - all[e];
+                    f.v[e] = v[e] * k;
+                    if (std::fabs(all[e]) / box[e] > most) { most = std::fabs(all[e]) / box[e]; axis = e; }
+                }
+                f.p[2] = p[2] * 0.01 * air.turbulenceSize;
+                f.v[2] = 0.;
+                // the ones that would be out of the frame by now can lie in it: the same one, one frame further
+                const int copies = std::min( 6, (int)std::ceil(most) );
+                for (int copy = 0; copy <= copies; ++copy) {
+                    Flying o = f;
+                    o.p[axis] += (all[axis] > 0. ? box[axis] : -box[axis]) * copy;
+                    if (most > 0.) {
+                        // under a roof, or in something: it would never have come here
+                        const double far_[3] = { o.p[0] - all[0] / most * 2., o.p[1] - all[1] / most * 2., 0. };
+                        P::Contact roof;
+                        if ( P::FlatView(walls, k, m0[0], m0[1]).meets(far_, o.p, f.birth, f.birth, &roof) ) {
+                            continue;
+                        }
+                    }
+                    o.copy = copy > 0;
+                    o.id = P::particleId(seed, copy, i, c.number);
+                    o.key = (long long)( P::mixBits( ( (P::U64)i << 24 ) ^ (P::U64)c.number ^ ( (P::U64)copy << 60 ) ) >> 2 );
+                    flying.push_back(o);
+                }
+            };
             for (int i = 0; i < n; ++i) {
                 P::Cycle c;
                 P::Seen s = seen(rule, i, t, &c);
+                if ( with && (P::Rng(seed, i, 999 + 1000 * c.number).next() < share) ) {
+                    begin(i, c, s, s, true);
+                    if (c.age < splash.longest()) {
+                        const P::Cycle o = lifeBefore(c);
+                        const P::Seen z = last(rule, i, t, o);
+                        begin(i, o, z, z, false);
+                    }
+                    continue;
+                }
                 P::Rng g(seed, i, 555 + 1000 * c.number);
                 const double p[3] = { g.next() * w, g.next() * h, g.next() * 1000. }, depth = g.next(), k = 1. / (1. + parallax * 3. * depth);
                 double v[3];
@@ -651,10 +1022,11 @@ private:
                 info.age = (float)(rule.lives ? c.age : t - start);
                 add(q[0], q[1], s, k, depth, info);
             }
+            fly(air, ramps, walls, splash, flying, t, seed, w, h, cx, cy, pf, add);
             // far first
             std::sort( dots.begin(), dots.end(), [](const P::Dot& a, const P::Dot& b) { return a.depth > b.depth; } );
         } else {
-            const std::vector<P::Birth> all = P::births(rule.born, t);
+            const std::vector<P::Birth> all = P::births( rule.born, t, splash.longest() );
             std::map<double, Where> mattes;
             const double step = matteStep(t);
             const bool matte = usesMatte();
@@ -700,6 +1072,29 @@ private:
                 const double turb = turbulent.at( more.next() );
                 p[0] += shift[0] + shake[0] * more.both();
                 p[1] += shift[1] + shake[1] * more.both();
+                const bool dead = age >= b.life;
+                if ( with && (more.next() < share) ) {
+                    Flying f;
+                    for (int k = 0; k < 3; ++k) { f.p[k] = p[k]; f.v[k] = v[k]; }
+                    f.birth = b.time;
+                    f.until = std::min(t, b.time + b.life);
+                    f.life = b.life;
+                    f.turb = turb;
+                    f.part = f.small_ = f.appear = 1.;
+                    f.depth = 0.;
+                    f.end = last(rule, b, t);
+                    f.look = f.end;
+                    f.drawn = !dead;
+                    f.copy = f.around = false;
+                    f.free_[0] = f.free_[1] = 0.;
+                    f.id = P::particleId(seed, 0, b.frame, b.index);
+                    f.key = (long long)( P::mixBits( ( (P::U64)b.frame << 32 ) ^ (P::U64)(unsigned)b.index ) >> 2 );
+                    flying.push_back(f);
+                    continue;
+                }
+                if (dead) {
+                    continue;
+                }
                 double q[2][3], pushed[3] = { 0., 0., 0. };
                 for (int k = 0; k < 2; ++k) {
                     const double a = age + k * 0.5;
@@ -714,6 +1109,7 @@ private:
                 for (int k = 0; k < 3; ++k) { info.push[k] = (float)pushed[k]; }
                 add(q[0], q[1], seen(rule, b, t), 1., 0., info);
             }
+            fly(air, ramps, walls, splash, flying, t, seed, fw, fh, 0., 0., pf, add);
         }
         if ( abort() ) {
             return;
@@ -781,6 +1177,7 @@ private:
     Clip* _dst;
     Clip* _src;
     Clip* _matte;
+    Clip* _solid;
     Clip* _image[P::kSprites];
     ChoiceParam* _preset;
     ChoiceParam* _from;
@@ -797,6 +1194,7 @@ private:
     ParametricParam *_rampLife, *_rampAge;
     Double2DParam* _wind;
     ChoiceParam* _shape;
+    ChoiceParam *_collide, *_hit;
     RGBParam* _colour;
     RGBParam* _colourEnd;
     IntParam* _seed;
@@ -804,6 +1202,12 @@ private:
     BooleanParam* _before;
     ChoiceParam* _output;
     APFXOfx::StdParams _std;
+
+    // the last collide mattes, and how they moved
+    struct Drift { P::DistancePtr a, b; P::Ways ways; };
+    std::mutex _solidMutex;
+    std::list<std::pair<P::U64, P::DistancePtr> > _solids;
+    std::list<Drift> _drifts;
 };
 
 mDeclarePluginFactory(APFXParticles2DFactory, {}, {});
@@ -815,7 +1219,7 @@ APFXParticles2DFactory::describe(ImageEffectDescriptor& desc)
                             "APFX Particles2D: dust, snow, rain, sparks, embers, ash, smoke puffs and debris straight on a plate. Choose a preset, then change it. "
                             "They fill the whole frame, or come out of a point, a matte or the edges of a matte. Nothing has to be calculated beforehand: every frame is made on its own.\n"
                             "To stick them to a shot link 'move' to a tracker: near ones move more than far ones.\n"
-                            "matte: where they are born (alpha). img1 to img8: your own pictures, every particle takes one of them.\n"
+                            "matte: where they are born (alpha). collide: a matte that they hit, moving or not (roto of a person, a car, an umbrella): they bounce, slide, stick or splash. img1 to img8: your own pictures, every particle takes one of them.\n"
                             "Values are: the value, times something random between two numbers, times a ramp over the life. "
                             "For particles between 3D objects or with a tracked 3D camera use Particles3D.");
     desc.setPluginGrouping("Draw");
@@ -869,11 +1273,11 @@ void
 APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, true);
-    for (int i = 0; i <= P::kSprites; ++i) {
-        const std::string number(1, (char)('0' + i));
-        ClipDescriptor* c = desc.defineClip(i == 0 ? std::string("Matte") : "Image" + number);
-        c->setLabel(i == 0 ? std::string("matte") : "img" + number);
-        if (i == 0) { c->addSupportedComponent(ePixelComponentAlpha); }
+    for (int i = -1; i <= P::kSprites; ++i) {
+        const std::string number( 1, (char)( '0' + std::max(0, i) ) );
+        ClipDescriptor* c = desc.defineClip(i < 0 ? std::string("Matte") : i == 0 ? std::string("Collide") : "Image" + number);
+        c->setLabel(i < 0 ? std::string("matte") : i == 0 ? std::string("collide") : "img" + number);
+        if (i <= 0) { c->addSupportedComponent(ePixelComponentAlpha); }
         c->addSupportedComponent(ePixelComponentRGBA);
         c->setTemporalClipAccess(true);
         c->setSupportsTiles(false);
@@ -933,7 +1337,8 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
         DoubleParamDescriptor* p = APFXOfx::defineDouble(desc, page, n, label, hint, def, lo, hi, rlo, rhi);
         p->setParent(*g);
         // these hold for the whole life of a particle
-        for (const char* k : { "gravity", "drag", "turbulenceSize", "turbulenceSpeed", "life", "start", "parallax" }) {
+        for (const char* k : { "gravity", "drag", "turbulenceSize", "turbulenceSpeed", "life", "start", "parallax", "groundHeight", "bounce", "friction", "share", "splash", "splashSpeed", "splashSize", "splashLife",
+                               "splashGravity" }) {
             if (std::string(n) == k) { p->setAnimates(false); }
         }
 
@@ -1069,6 +1474,20 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
         p->setParent(*g);
         page->addChild(*p);
     }
+
+    g = group(desc, page, "collideGroup", "collide", false);
+    choice(desc, page, "collide", "collide with", "collide input: the alpha of a matte, moving or not. Nothing falls below or behind it. Heavy with many particles and a long life.",
+           { "nothing", "ground", "collide input", "ground and collide input" })->setParent(*g);
+    choice(desc, page, "onHit", "on hit", "What they do. stick: they go along with what they lie on (snow). disappear: for rain, with a splash.", { "bounce", "slide", "stick", "disappear" })->setParent(*g);
+    num("groundHeight", "ground height", "Pixels from the bottom. It goes along with 'move'.", 0., 0., 1080., -1e6, 1e6);
+    num("bounce", "bounce", "Part of the speed that is left.", 0.4, 0., 1., 0., 10.);
+    num("friction", "friction", "How much the surface slows them down.", 0.3, 0., 1., 0., 1.);
+    num("share", "part that collides", "The others pass in front. 1 = all of them.", 1., 0., 1., 0., 1.);
+    num("splash", "splash", "How many drops fly off where a particle hits something for the first time. 0 = none. They look like the particle.", 0., 0., 20., 0., 200.);
+    num("splashSpeed", "splash speed", "Pixels per frame.", 6., 0., 40., 0., 1e6);
+    num("splashSize", "splash size", "Times the size of the particle.", 0.4, 0., 2., 0., 1e4);
+    num("splashLife", "splash life", "Frames.", 8., 1., 50., 1., 1e4);
+    num("splashGravity", "splash gravity", "Pulls the drops down.", 1., 0., 3., -1e6, 1e6);
 
     g = group(desc, page, "passGroup", "passes", false);
     for (int i = 0; i < P::ePasses; ++i) {

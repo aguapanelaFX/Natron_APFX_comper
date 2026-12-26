@@ -863,13 +863,13 @@ struct Emission
 
 // the particles that live at 'time', in the order of their birth
 inline std::vector<Birth>
-births(const Emission& e, double time)
+births(const Emission& e, double time, double after = 0.)
 {
     std::vector<Birth> r;
     const double life = std::max(1., e.life), lo = std::max( 0., std::min(e.lifeRandom.lo, e.lifeRandom.hi) ), hi = std::max( 0.01, std::max(e.lifeRandom.lo, e.lifeRandom.hi) );
     const int most = 2000000;
     const long long last = (long long)std::floor(time);
-    for (long long f = (long long)std::floor( time - life * hi ); f <= last; ++f) {
+    for (long long f = (long long)std::floor( time - after - life * hi ); f <= last; ++f) {
         if ( !e.before && ( (double)(f + 1) <= e.start ) ) {
             continue;
         }
@@ -883,7 +883,7 @@ births(const Emission& e, double time)
             b.index = i;
             b.time = f + (i + g.next()) / n;
             b.life = std::max( 0.01, life * ( lo + (hi - lo) * g.next() ) );
-            if ( (b.time <= time) && (time < b.time + b.life) && ( e.before || (b.time >= e.start) ) && ( (int)r.size() < most ) ) { r.push_back(b); }
+            if ( (b.time <= time) && (time < b.time + b.life + after) && ( e.before || (b.time >= e.start) ) && ( (int)r.size() < most ) ) { r.push_back(b); }
         }
     }
     if ( (e.burst > 0) && (time >= e.start) ) {
@@ -894,7 +894,7 @@ births(const Emission& e, double time)
             b.index = -1 - i;
             b.time = e.start;
             b.life = std::max( 0.01, life * ( lo + (hi - lo) * g.next() ) );
-            if (time < b.time + b.life) { r.push_back(b); }
+            if (time < b.time + b.life + after) { r.push_back(b); }
         }
     }
 
@@ -928,6 +928,736 @@ wrapInto(double x, double middle, double width)
 
     return middle + ( k - std::floor(k) - 0.5 ) * width;
 }
+
+// ---------------------------------------------------------------- flying into things, through forces
+// The way is followed from the birth, in steps that begin at the birth: it is the same whenever it is asked for
+struct Contact
+{
+    double at[3], n[3], vel[3];     // place, the side it came from (length 1), way of the wall per frame
+    double part;                    // when: 0 .. 1 of the asked way
+    int piece;                      // of the wall, for follow()
+    double spot[2], side;
+};
+
+struct Walls
+{
+    virtual ~Walls() {}
+    // what is hit first on the way from a (at t0) to b (at t1). The walls can move
+    virtual bool meets(const double* a, const double* b, double t0, double t1, Contact* c) const = 0;
+    // where something is at t that lies on the wall since 'from'. false: it lost its hold, at *lost
+    virtual bool follow(const Contact& c, double from, double t, double* p, double* lost) const = 0;
+    // in something at that time: whoever is born there comes out freely
+    virtual bool inside(const double* p, double t) const { (void)p; (void)t; return false; }
+};
+
+struct Pushes
+{
+    virtual ~Pushes() {}
+    // change of the speed v at p in h frames, added to dv
+    virtual void push(const double* p, const double* v, double time, double h, double* dv) const = 0;
+};
+
+enum Hit { eHitBounce = 0, eHitSlide, eHitStick, eHitVanish };
+
+// one particle at the asked time
+struct Body
+{
+    double p[3], v[3];              // place, way per frame
+    double push[3];                 // by the turbulence
+    double age, rest;               // rest: age when it came to lie still (< 0: it moves)
+    bool gone, hit;
+    double hitTime;                 // the first one
+    Contact first;
+};
+
+struct Flight
+{
+    const Air* air;
+    const Ramps* ramps;
+    const Pushes* pushes;           // or null
+    const Walls* walls;             // or null
+    int how;                        // see Hit
+    double bounce, friction, windPart;
+    double home;                    // > 0: after a hit they come back to the speed they had, that part of it per frame (weather without gravity)
+    Flight() : air(0), ramps(0), pushes(0), walls(0), how(eHitBounce), bounce(0.4), friction(0.3), windPart(1.), home(0.) {}
+
+    // born at 'birth' in p0 with speed v0. turb: its own part of the turbulence
+    Body fly(const double* p0, const double* v0, double birth, double time, double life, double turb) const
+    {
+        Body b;
+        b.age = time - birth;
+        b.rest = -1.;
+        b.gone = b.hit = false;
+        b.hitTime = 0.;
+        for (int i = 0; i < 3; ++i) { b.p[i] = p0[i]; b.v[i] = b.push[i] = 0.; }
+        const double dt = pushes ? 0.5 : 1.;
+        const double fall = std::sqrt(v0[0] * v0[0] + v0[1] * v0[1] + v0[2] * v0[2]);
+        // what pulls it against a wall it lies on, and where to
+        const double pull = std::fabs(air->gravity) + home * fall;
+        double down_[3] = { 0., -1., 0. };
+        if ( (home > 0.) && (fall > 1e-9) ) { for (int i = 0; i < 3; ++i) { down_[i] = v0[i] / fall; } }
+        const bool ramp = ramps->on(eRampSpeed);
+        // the way: start + launch speed (known) + wind (known) + d (gravity and forces). Exact without forces
+        struct State { double p[3], v[3], from, d[3], dv[3], way; bool back; } z;
+        for (int i = 0; i < 3; ++i) { z.p[i] = p0[i]; z.v[i] = v0[i]; z.d[i] = z.dv[i] = 0.; }
+        z.from = birth;
+        z.way = 0.;
+        z.back = false;
+        const auto restart = [&](const double* p, const double* v, double t) { for (int i = 0; i < 3; ++i) { z.back = home > 0.; z.p[i] = p[i]; z.v[i] = z.back ? v0[i] : v[i]; z.d[i] = 0.; z.dv[i] = v[i] - z.v[i]; } z.from = t; z.way = 0.; };
+        const auto place = [&](const State& q, double t, double* o) { for (int i = 0; i < 3; ++i) { o[i] = q.p[i] + q.v[i] * q.way + (air->wind(t, i) - air->wind(q.from, i)) * windPart + q.d[i]; } };
+        // the turbulence begins at zero after every hit, or it would throw them into the wall
+        const auto shake = [&](const State& q, double t, double* o, double* pushed) {
+            const double a = t - birth, c = t - q.from, m = air->turbulence * turb * ramps->at(eRampTurbulence, a / life, a) * c / (c + 12.);
+            if (m == 0.) {
+                return;
+            }
+            const double g = 1. / std::max(1e-6, air->turbulenceSize), x[3] = { o[0] * g, o[1] * g, o[2] * g };
+            double w[3];
+            swirl(x, t * air->turbulenceSpeed, w);
+            for (int i = 0; i < 3; ++i) { o[i] += w[i] * m; if (pushed) { pushed[i] = w[i] * m; } }
+        };
+        const auto step = [&](State q, double t, double h) {
+            const double k = q.back ? home : std::max(0., air->drag), age = t - q.from, m = age + h * 0.5, e = k > 1e-6 ? (1. - std::exp(-k * h)) / k : h, g = k > 1e-6 ? (h - e) / k : 0.5 * h * h;
+            // the ramp of the speed is for the speed they leave with: until they hit something
+            const bool first = ramp && (q.from == birth);
+            double f[3] = { 0., 0., 0. };
+            if (pushes) {
+                const double now = (first ? ramps->at(eRampSpeed, age / life, age) : 1.) * (q.back ? 1. : std::exp(-k * age));
+                double x[3], v[3];
+                place(q, t, x);
+                for (int i = 0; i < 3; ++i) { v[i] = q.v[i] * now + q.dv[i] + (air->wind(t + 0.5, i) - air->wind(t - 0.5, i)) * windPart; }
+                pushes->push(x, v, t, h, f);
+            }
+            q.way = q.back ? age + h : first ? q.way + h * ramps->at(eRampSpeed, m / life, m) * std::exp(-k * m) : k > 1e-6 ? (1. - std::exp( -k * (age + h) )) / k : age + h;
+            for (int i = 0; i < 3; ++i) {
+                const double down = i == 1 ? air->gravity : 0.;
+                q.d[i] += q.dv[i] * e - down * g + f[i] * 0.5 * h;
+                q.dv[i] = q.dv[i] * (1. - k * e) - down * e + f[i];
+            }
+
+            return q;
+        };
+        double a[3];
+        place(z, birth, a);
+        int hits = 0, busy = 0;
+        long long guard = 0;
+        bool in = walls && walls->inside(a, birth);
+        for (long long i = 0;; ) {
+            const double t = z.from + i * dt, next = std::min( time, z.from + (i + 1) * dt );
+            const State q = step(z, t, next - t);
+            double x[3];
+            if (walls) {
+                place(q, next, x);
+                shake(q, next, x, 0);
+                Contact c;
+                if (in) {
+                    in = walls->inside(x, next);
+                } else if ( (next > t) && walls->meets(a, x, t, next, &c) && (++guard < 100000) ) {
+                    const double when = t + (next - t) * c.part;
+                    if (!b.hit) {
+                        b.hit = true;
+                        b.hitTime = when;
+                        b.first = c;
+                    }
+                    if (how == eHitVanish) {
+                        b.gone = true;
+
+                        return b;
+                    }
+                    // speed against the wall
+                    double w[3], away = 0., p[3], v[3];
+                    for (int e = 0; e < 3; ++e) { w[e] = (x[e] - a[e]) / std::max(1e-9, next - t) - c.vel[e]; away += w[e] * c.n[e]; }
+                    // a little above it
+                    const double lift = 1e-3 + 1e-4 * ( std::fabs(c.at[0]) + std::fabs(c.at[1]) + std::fabs(c.at[2]) );
+                    for (int e = 0; e < 3; ++e) { p[e] = c.at[e] + c.n[e] * lift; }
+                    // is there something that takes it away again?
+                    double f[3] = { 0., 0., 0. };
+                    if (pushes) {
+                        const double still[3] = { 0., 0., 0. };
+                        pushes->push(p, still, when, 1., f);
+                    }
+                    const bool held = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) <= pull;
+                    const double up = -away * std::max(0., bounce);
+                    const bool weak = up < pull * 1.5, flat = c.n[0] * down_[0] + c.n[1] * down_[1] + c.n[2] * down_[2] < -0.6;
+                    if ( (how == eHitStick) || ( (how == eHitBounce) && held && ( (weak && flat) || (hits >= 12) ) ) ) {
+                        double lost = time;
+                        if ( walls->follow(c, when, time, b.p, &lost) ) {
+                            double y[3];
+                            if ( !walls->follow(c, when, time + 0.25, y, &lost) ) { std::copy(b.p, b.p + 3, y); }
+                            for (int e = 0; e < 3; ++e) { b.v[e] = (y[e] - b.p[e]) * 4.; }
+                            b.rest = when - birth;
+
+                            return b;
+                        }
+                        // what it lay on is gone
+                        for (int e = 0; e < 3; ++e) { v[e] = 0.; a[e] = b.p[e]; }
+                        restart(b.p, v, lost);
+                        i = 0;
+                        continue;
+                    }
+                    ++hits;
+                    if ( (how == eHitSlide) || weak ) {
+                        // along the wall for the rest of the step
+                        const double left = next - when, keep = std::pow( 1. - std::max( 0., std::min(1., friction) ), std::max(0., next - t) );
+                        double to[3], in = 0.;
+                        for (int e = 0; e < 3; ++e) { in += ( x[e] - c.at[e] - c.vel[e] * left ) * c.n[e]; }
+                        for (int e = 0; e < 3; ++e) { to[e] = x[e] - c.n[e] * in + c.n[e] * lift; v[e] = (w[e] - away * c.n[e]) * keep + c.vel[e]; }
+                        Contact d;
+                        if ( (left > 1e-9) && walls->meets(p, to, when, next, &d) ) {
+                            // a wall that turns, or a corner: in small steps, and when that does not help it is carried along
+                            double lost = next;
+                            if ( (++busy <= 8) && (left > 0.02) ) {
+                                std::copy(p, p + 3, a);
+                                restart(p, v, when);
+                                i = 0;
+                                continue;
+                            }
+                            if ( !walls->follow(c, when, next, to, &lost) ) { std::copy(p, p + 3, to); }
+                            std::copy(c.vel, c.vel + 3, v);
+                        }
+                        busy = 0;
+                        if (next >= time) {
+                            for (int e = 0; e < 3; ++e) { b.p[e] = to[e]; b.v[e] = v[e]; }
+
+                            return b;
+                        }
+                        std::copy(to, to + 3, a);
+                        restart(to, v, next);
+                        i = 0;
+                        continue;
+                    }
+                    const double keep = 1. - std::max( 0., std::min(1., friction) );
+                    for (int e = 0; e < 3; ++e) { v[e] = (w[e] - away * c.n[e]) * keep + c.n[e] * up + c.vel[e]; a[e] = p[e]; }
+                    restart(p, v, when);
+                    i = 0;
+                    if (when >= time - 1e-6) {
+                        for (int e = 0; e < 3; ++e) { b.p[e] = p[e]; b.v[e] = v[e]; }
+
+                        return b;
+                    }
+                    continue;
+                }
+                std::copy(x, x + 3, a);
+            }
+            if (next >= time) {
+                const State later = step(z, t, next - t + 0.25);
+                double y[3];
+                place(q, time, b.p);
+                place(later, time + 0.25, y);
+                shake(q, time, b.p, b.push);
+                shake(later, time + 0.25, y, 0);
+                for (int e = 0; e < 3; ++e) { b.v[e] = (y[e] - b.p[e]) * 4.; }
+
+                return b;
+            }
+            z = q;
+            ++i;
+        }
+    }
+};
+
+// small ones that fly off where a particle hits something for the first time
+struct Splash
+{
+    double amount, speed, size, life, gravity;      // amount: how many per hit, size: times the particle
+    Splash() : amount(0.), speed(3.), size(0.4), life(10.), gravity(0.5) {}
+    double longest() const { return amount > 0. ? std::max(1., life) * 1.4 : 0.; }
+};
+struct Drop { double p[3], v[3], size, alpha, age, life; int number; };
+
+// the drops of one hit that are seen at 'time'. flat: 2D
+inline void
+splash(const Splash& s, const Body& b, const Walls* walls, double time, int seed, long long key, bool flat, std::vector<Drop>* out)
+{
+    const double since = time - b.hitTime;
+    if ( !b.hit || (s.amount <= 0.) || (since < 0.) || (since >= s.longest()) ) {
+        return;
+    }
+    Rng c(seed, key, 400000000LL);
+    const int n = (int)std::min( 200., std::floor( s.amount + c.next() ) );
+    for (int i = 0; i < n; ++i) {
+        Rng g(seed, key, 400000001LL + i);
+        Drop d;
+        d.number = i;
+        d.life = std::max(1., s.life) * (0.6 + 0.8 * g.next());
+        d.age = since;
+        double v[3];
+        if (flat) {
+            const double a = std::atan2(b.first.n[1], b.first.n[0]) + g.both() * 1.2;
+            v[0] = std::cos(a); v[1] = std::sin(a); v[2] = 0.;
+        } else {
+            scatter(b.first.n, 65., g, v);
+        }
+        const double q = s.speed * (0.3 + 0.7 * g.next()), r = g.next();
+        d.size = s.size * (0.4 + r * r * 1.2);
+        if (since >= d.life) {
+            continue;
+        }
+        double over = 0.;
+        for (int k = 0; k < 3; ++k) {
+            v[k] = v[k] * q + b.first.vel[k];
+            const double down = k == 1 ? s.gravity : 0.;
+            d.p[k] = b.first.at[k] + v[k] * since - 0.5 * down * since * since;
+            d.v[k] = v[k] - down * since;
+            over += ( d.p[k] - b.first.at[k] - b.first.vel[k] * since ) * b.first.n[k];
+        }
+        // back in the wall, or in another one
+        if (over < 0.) {
+            continue;
+        }
+        if (walls && (since > 0.)) {
+            const double lift = 1e-3 + 1e-4 * ( std::fabs(b.first.at[0]) + std::fabs(b.first.at[1]) + std::fabs(b.first.at[2]) );
+            double from[3];
+            for (int k = 0; k < 3; ++k) { from[k] = b.first.at[k] + b.first.n[k] * lift; }
+            Contact c;
+            if ( walls->meets(from, d.p, b.hitTime, time, &c) ) {
+                continue;
+            }
+        }
+        d.alpha = ease( (1. - since / d.life) / 0.6 );
+        out->push_back(d);
+    }
+}
+
+// ---------------------------------------------------------------- walls in 2D: a matte and the ground
+// distance to the edge of a matte, below 0 inside
+struct Distance
+{
+    int w, h;
+    double x0, y0, cell;            // middle of the first cell
+    std::vector<float> d;
+    // things in the matte that do not touch each other, and which one is the nearest to every cell
+    struct Part { double x, y, cells; };
+    std::vector<Part> parts;
+    std::vector<unsigned char> near_;
+    Distance() : w(0), h(0), x0(0.), y0(0.), cell(1.) {}
+
+    // m: matte (w x h)
+    void make(const std::vector<float>& m)
+    {
+        const size_t n = (size_t)w * h;
+        findParts(m);
+        d.assign(n, 0.f);
+        std::vector<float> f[2];
+        for (int side = 0; side < 2; ++side) {
+            f[side].resize(n);
+            for (size_t i = 0; i < n; ++i) { f[side][i] = (m[i] >= 0.5f) == (side == 0) ? 0.f : 1e10f; }
+            squares(f[side]);
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const float a = std::min(1e5f, std::sqrt(f[0][i])), b = std::min(1e5f, std::sqrt(f[1][i]));
+            d[i] = (a > 0.f ? a - 0.5f : 0.5f - b) * (float)cell;
+            // a part of a cell: the edge goes through it
+            if ( (m[i] > 0.02f) && (m[i] < 0.98f) && (std::fabs(d[i]) < (float)cell) ) { d[i] = (0.5f - m[i]) * (float)cell; }
+        }
+        // the steps of the pixels away: the normals come from here
+        {
+            std::vector<float> s(d);
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    float t = 0.f;
+                    for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) { t += s[(size_t)std::max( 0, std::min(h - 1, y + j) ) * w + std::max( 0, std::min(w - 1, x + i) )]; } }
+                    d[(size_t)y * w + x] = t / 9.f;
+                }
+            }
+        }
+    }
+
+    int partAt(double x, double y) const
+    {
+        if ( parts.empty() ) {
+            return -1;
+        }
+        const int i = std::max( 0, std::min(w - 1, (int)std::floor( (x - x0) / cell + 0.5 ) ) ), j = std::max( 0, std::min(h - 1, (int)std::floor( (y - y0) / cell + 0.5 ) ) );
+
+        return near_[(size_t)j * w + i];
+    }
+
+    double at(double x, double y) const
+    {
+        if ( d.empty() ) {
+            return 1e9;
+        }
+        const double u = (x - x0) / cell, v = (y - y0) / cell, cu = std::max( 0., std::min(w - 1., u) ), cv = std::max( 0., std::min(h - 1., v) );
+        const int i = std::min( std::max(0, w - 2), (int)cu ), j = std::min( std::max(0, h - 2), (int)cv ), i1 = std::min(w - 1, i + 1), j1 = std::min(h - 1, j + 1);
+        const double a = cu - i, b = cv - j;
+        const double r = ( d[(size_t)j * w + i] * (1. - a) + d[(size_t)j * w + i1] * a ) * (1. - b) + ( d[(size_t)j1 * w + i] * (1. - a) + d[(size_t)j1 * w + i1] * a ) * b;
+        // outside of the picture there is nothing
+        const double off = std::sqrt( (u - cu) * (u - cu) + (v - cv) * (v - cv) ) * cell;
+
+        return off > 0. ? std::max(0., r) + off : r;
+    }
+
+private:
+    void findParts(const std::vector<float>& m)
+    {
+        const size_t n = (size_t)w * h;
+        std::vector<int> label(n, -1);
+        std::vector<Part> all;
+        std::vector<int> todo;
+        for (size_t s = 0; s < n; ++s) {
+            if ( (m[s] < 0.5f) || (label[s] >= 0) ) {
+                continue;
+            }
+            const int id = (int)all.size();
+            Part p = { 0., 0., 0. };
+            label[s] = id;
+            todo.assign(1, (int)s);
+            while ( !todo.empty() ) {
+                const int c = todo.back(), x = c % w, y = c / w;
+                todo.pop_back();
+                p.x += x0 + x * cell;
+                p.y += y0 + y * cell;
+                p.cells += 1.;
+                for (int e = 0; e < 4; ++e) {
+                    const int X = x + (e == 0) - (e == 1), Y = y + (e == 2) - (e == 3);
+                    if ( (X < 0) || (Y < 0) || (X >= w) || (Y >= h) ) {
+                        continue;
+                    }
+                    const int o = Y * w + X;
+                    if ( (label[o] < 0) && (m[o] >= 0.5f) ) { label[o] = id; todo.push_back(o); }
+                }
+            }
+            p.x /= p.cells;
+            p.y /= p.cells;
+            all.push_back(p);
+        }
+        // the largest ones
+        std::vector<int> order( all.size() ), to(all.size(), -1);
+        for (size_t i = 0; i < order.size(); ++i) { order[i] = (int)i; }
+        std::sort( order.begin(), order.end(), [&all](int a, int b) { return all[a].cells != all[b].cells ? all[a].cells > all[b].cells : a < b; } );
+        parts.clear();
+        for (size_t i = 0; (i < order.size()) && (i < 24); ++i) { to[order[i]] = (int)i; parts.push_back(all[order[i]]); }
+        near_.assign(n, 0);
+        if ( parts.empty() ) {
+            return;
+        }
+        // from their borders outwards
+        std::vector<unsigned char> known(n, 0);
+        std::vector<int> ring, next;
+        for (size_t i = 0; i < n; ++i) {
+            if ( (label[i] >= 0) && (to[label[i]] >= 0) ) { known[i] = 1; near_[i] = (unsigned char)to[label[i]]; ring.push_back( (int)i ); }
+        }
+        while ( !ring.empty() ) {
+            next.clear();
+            for (size_t k = 0; k < ring.size(); ++k) {
+                const int c = ring[k], x = c % w, y = c / w;
+                for (int e = 0; e < 4; ++e) {
+                    const int X = x + (e == 0) - (e == 1), Y = y + (e == 2) - (e == 3);
+                    if ( (X < 0) || (Y < 0) || (X >= w) || (Y >= h) || known[Y * w + X] ) {
+                        continue;
+                    }
+                    known[Y * w + X] = 1;
+                    near_[Y * w + X] = near_[c];
+                    next.push_back(Y * w + X);
+                }
+            }
+            ring.swap(next);
+        }
+    }
+
+    // squared distance to the nearest zero, line by line in both directions
+    void squares(std::vector<float>& f) const
+    {
+        const int most = std::max(w, h);
+        std::vector<double> g(most), z(most + 1);
+        std::vector<int> v(most);
+        for (int pass = 0; pass < 2; ++pass) {
+            const int n = pass ? h : w, lines = pass ? w : h, st = pass ? w : 1, ln = pass ? 1 : w;
+            for (int l = 0; l < lines; ++l) {
+                float* p = &f[(size_t)l * ln];
+                for (int i = 0; i < n; ++i) { g[i] = p[(size_t)i * st]; }
+                int k = 0;
+                v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+                for (int q = 1; q < n; ++q) {
+                    double s = ( (g[q] + (double)q * q) - (g[v[k]] + (double)v[k] * v[k]) ) / (2. * q - 2. * v[k]);
+                    while (s <= z[k]) {
+                        --k;
+                        s = ( (g[q] + (double)q * q) - (g[v[k]] + (double)v[k] * v[k]) ) / (2. * q - 2. * v[k]);
+                    }
+                    ++k;
+                    v[k] = q; z[k] = s; z[k + 1] = 1e20;
+                }
+                k = 0;
+                for (int q = 0; q < n; ++q) {
+                    while (z[k + 1] < q) { ++k; }
+                    p[(size_t)q * st] = (float)( (double)(q - v[k]) * (q - v[k]) + g[v[k]] );
+                }
+            }
+        }
+    }
+};
+typedef std::shared_ptr<const Distance> DistancePtr;
+
+// how far the parts of a matte have moved, from a to b: where their edges fit best
+typedef std::vector<std::array<double, 2> > Ways;
+inline Ways
+waysOf(const Distance& a, const Distance& b)
+{
+    const std::array<double, 2> none = { { 0., 0. } };
+    Ways all(a.parts.size(), none);
+    const double wide = 18. * a.cell;
+    std::vector<std::vector<std::array<double, 3> > > edges( a.parts.size() );
+    for (int y = 0; y < a.h; ++y) {
+        for (int x = 0; x < a.w; ++x) {
+            const size_t i = (size_t)y * a.w + x;
+            if ( !edges.empty() && (std::fabs(a.d[i]) < 3. * a.cell) ) {
+                const std::array<double, 3> p = { { a.x0 + x * a.cell, a.y0 + y * a.cell, a.d[i] } };
+                edges[a.near_[i]].push_back(p);
+            }
+        }
+    }
+    for (size_t q = 0; q < edges.size(); ++q) {
+        const std::vector<std::array<double, 3> >& edge = edges[q];
+        const size_t skip = edge.size() / 1200 + 1;
+        const auto miss = [&](double x, double y) {
+            double s = 0., n = 0.;
+            for (size_t i = 0; i < edge.size(); i += skip) {
+                const double px = edge[i][0] + x, py = edge[i][1] + y;
+                n += 1.;
+                // out of the picture: not known
+                if ( (px < b.x0) || (py < b.y0) || ( px > b.x0 + (b.w - 1) * b.cell ) || ( py > b.y0 + (b.h - 1) * b.cell ) ) {
+                    s += 0.3 * a.cell;
+                    continue;
+                }
+                s += std::min( wide, std::fabs( b.at(px, py) - edge[i][2] ) );
+            }
+
+            return n > 0. ? s / n : 0.;
+        };
+        // from not at all, or from the way to a part of about the same size
+        std::array<double, 2> w = none;
+        double best = miss(0., 0.);
+        for (size_t o = 0; o < b.parts.size(); ++o) {
+            const double size = b.parts[o].cells / a.parts[q].cells;
+            if ( (size < 0.5) || (size > 2.) ) {
+                continue;
+            }
+            const double x = b.parts[o].x - a.parts[q].x, y = b.parts[o].y - a.parts[q].y, m = miss(x, y);
+            if (m < best * 0.98) { best = m; w[0] = x; w[1] = y; }
+        }
+        int guard = 0;
+        for (double go = wide * 0.5; (go > 0.05 * a.cell) && (best > 0.02 * a.cell) && (++guard < 100); ) {
+            const double x = w[0], y = w[1], way[4][2] = { { go, 0. }, { -go, 0. }, { 0., go }, { 0., -go } };
+            bool better = false;
+            for (int i = 0; i < 4; ++i) {
+                const double m = miss(x + way[i][0], y + way[i][1]);
+                // a straight edge does not say how far along: not at all then
+                if (m < best * 0.995) { best = m; w[0] = x + way[i][0]; w[1] = y + way[i][1]; better = true; }
+            }
+            if (!better) { go *= 0.5; }
+        }
+        all[q] = w;
+    }
+
+    return all;
+}
+
+struct FlatWalls
+{
+    std::vector<DistancePtr> frames;        // at first, first + step, ... straight between them
+    double first, step;
+    bool ground;
+    double height;
+    std::vector<Ways> ways;                 // of the parts from every frame to the next one: what lies on them goes along
+    Ways moved;  // of the plate since the first frame, every frame from movedFrom. The ground goes along
+    double movedFrom;
+    FlatWalls() : first(0.), step(1.), ground(false), height(0.), movedFrom(0.) {}
+
+    double at(double x, double y, double t) const
+    {
+        if ( frames.empty() ) {
+            return 1e9;
+        }
+        const double u = std::max( 0., std::min( frames.size() - 1., (t - first) / step ) );
+        const size_t i = std::min( frames.size() - 1, (size_t)u ), j = std::min(frames.size() - 1, i + 1);
+        const double k = u - i;
+        if ( !(k > 0.) || (frames[i] == frames[j]) ) {
+            return frames[i]->at(x, y);
+        }
+        double o[2];
+        way(i, x, y, k, o);
+        const double a = frames[i]->at(x - o[0] * k, y - o[1] * k), b = frames[j]->at( x + o[0] * (1. - k), y + o[1] * (1. - k) );
+
+        return a + (b - a) * k;
+    }
+    // way from frame i to the next one of what is at x, y a part of k later
+    void way(size_t i, double x, double y, double k, double* o) const
+    {
+        o[0] = o[1] = 0.;
+        if ( ( i >= ways.size() ) || ways[i].empty() ) {
+            return;
+        }
+        int p = frames[i]->partAt(x, y);
+        const int q = frames[i]->partAt(x - ways[i][p][0] * k, y - ways[i][p][1] * k);
+        // two that say something else: the one that is there when it is taken back
+        if (q != p) { p = frames[i]->at(x - ways[i][p][0] * k, y - ways[i][p][1] * k) < frames[i]->at(x - ways[i][q][0] * k, y - ways[i][q][1] * k) ? p : q; }
+        o[0] = ways[i][p][0];
+        o[1] = ways[i][p][1];
+    }
+    // per frame, at a time
+    void speed(double x, double y, double t, double* o) const
+    {
+        const double u = std::max( 0., (t - first) / step );
+        way(std::min(ways.size(), (size_t)u), x, y, u - std::floor(u), o);
+        o[0] /= step;
+        o[1] /= step;
+    }
+    double grid() const { return frames.empty() ? 1. : std::max(1e-3, frames[0]->cell); }
+    void slope(double x, double y, double t, double* n) const
+    {
+        const double e = grid();
+        n[0] = at(x + e, y, t) - at(x - e, y, t);
+        n[1] = at(x, y + e, t) - at(x, y - e, t);
+        const double l = std::sqrt(n[0] * n[0] + n[1] * n[1]);
+        if (l > 1e-9) { n[0] /= l; n[1] /= l; } else { n[0] = 0.; n[1] = 1.; }
+    }
+    void move(double t, double* o) const { between(moved, t - movedFrom, o); }
+
+private:
+    static void between(const Ways& l, double u, double* o)
+    {
+        o[0] = o[1] = 0.;
+        if ( l.empty() ) {
+            return;
+        }
+        u = std::max( 0., std::min(l.size() - 1., u) );
+        const size_t i = std::min( l.size() - 1, (size_t)u ), j = std::min(l.size() - 1, i + 1);
+        for (int k = 0; k < 2; ++k) { o[k] = l[i][k] + (l[j][k] - l[i][k]) * (u - i); }
+    }
+};
+
+// the walls as a particle sees them that moves with the plate: its place + part x (move now - 'zero')
+struct FlatView
+    : public Walls
+{
+    const FlatWalls& w;
+    double part, zero[2];
+    FlatView(const FlatWalls& walls, double p, double zx, double zy) : w(walls), part(p) { zero[0] = zx; zero[1] = zy; }
+
+    void shift(double t, double* o) const { w.move(t, o); for (int k = 0; k < 2; ++k) { o[k] = (o[k] - zero[k]) * part; } }
+
+    bool meets(const double* a, const double* b, double t0, double t1, Contact* c) const
+    {
+        double s0[2], s1[2];
+        shift(t0, s0);
+        shift(t1, s1);
+        const double ax = a[0] + s0[0], ay = a[1] + s0[1], dx = b[0] + s1[0] - ax, dy = b[1] + s1[1] - ay, len = std::sqrt(dx * dx + dy * dy), dt = t1 - t0;
+        double best = 2., n[2] = { 0., 1. }, vel[2] = { 0., 0. };
+        c->piece = 0;
+        if (w.ground) {
+            // the ground goes with the plate
+            double g0[2], g1[2];
+            w.move(t0, g0);
+            w.move(t1, g1);
+            const double h0 = ay - w.height - g0[1], h1 = ay + dy - w.height - g1[1];
+            if ( (h0 >= 0.) && (h1 < 0.) ) {
+                best = h0 / (h0 - h1);
+                c->piece = -1;
+                if (dt > 1e-9) { for (int k = 0; k < 2; ++k) { vel[k] = (g1[k] - g0[k]) / dt; } }
+            }
+        }
+        const auto far_ = [&](double u) { return w.at(ax + dx * u, ay + dy * u, t0 + dt * u); };
+        double f = w.frames.empty() ? -1. : far_(0.);
+        if (f >= 0.) {
+            // as far as the distance allows, at least half a cell
+            const double g = w.grid();
+            double u = 0., last = 0.;
+            for (int guard = 0; (u < std::min(1., best)) && (guard < 4000); ++guard) {
+                last = u;
+                u = std::min( std::min(1., best), u + std::max(f * 0.9, g * 0.5) / std::max(len, g) );
+                f = far_(u);
+                if (f < 0.) {
+                    break;
+                }
+            }
+            if (f < 0.) {
+                for (int i = 0; i < 20; ++i) { const double m = 0.5 * (last + u); if (far_(m) < 0.) { u = m; } else { last = m; } }
+                best = last;
+                c->piece = 0;
+                const double x = ax + dx * best, y = ay + dy * best, t = t0 + dt * best;
+                w.slope(x, y, t, n);
+                // the edge comes nearer: it moves along the normal
+                const double r = w.at(x, y, t + 0.5) - w.at(x, y, t - 0.5);
+                double o[2];
+                w.speed(x, y, t, o);
+                const double along = o[0] * n[0] + o[1] * n[1];
+                for (int k = 0; k < 2; ++k) { vel[k] = o[k] - n[k] * (along + r); }
+            }
+        }
+        if (best > 1.) {
+            return false;
+        }
+        c->part = best;
+        c->at[0] = a[0] + (b[0] - a[0]) * best;
+        c->at[1] = a[1] + (b[1] - a[1]) * best;
+        c->at[2] = a[2] + (b[2] - a[2]) * best;
+        c->n[0] = n[0]; c->n[1] = n[1]; c->n[2] = 0.;
+        for (int k = 0; k < 2; ++k) { c->vel[k] = vel[k] - (dt > 1e-9 ? (s1[k] - s0[k]) / dt : 0.); }
+        c->vel[2] = 0.;
+        c->side = 1.;
+
+        return true;
+    }
+
+    bool follow(const Contact& c, double from, double t, double* p, double* lost) const
+    {
+        double s[2], x[2];
+        shift(from, s);
+        x[0] = c.at[0] + s[0];
+        x[1] = c.at[1] + s[1];
+        const double g = w.grid();
+        bool held = true;
+        double now = from;
+        if (c.piece >= 0) {
+            // with the matte, and always to the nearest edge. When that is far away the matte is gone
+            for (int i = 1; now < t; ++i) {
+                const double last = now;
+                double o[2];
+                now = std::min(t, from + i * 0.5);
+                w.speed(x[0], x[1], last, o);
+                for (int k = 0; k < 2; ++k) { x[k] += o[k] * (now - last); }
+                const double d = w.at(x[0], x[1], now);
+                if (std::fabs(d) > 25. * g) {
+                    held = false;
+                    now = from + i * 0.5;
+                    break;
+                }
+                if (std::fabs(d) > 0.02 * g) {
+                    double n[2];
+                    w.slope(x[0], x[1], now, n);
+                    x[0] -= n[0] * d;
+                    x[1] -= n[1] * d;
+                }
+            }
+        } else {
+            double o[2], q[2];
+            w.move(from, o);
+            w.move(t, q);
+            for (int k = 0; k < 2; ++k) { x[k] += q[k] - o[k]; }
+            now = t;
+        }
+        if (!held && (now >= t)) {
+            held = true;
+            now = t;
+        }
+        shift(now, s);
+        p[0] = x[0] - s[0];
+        p[1] = x[1] - s[1];
+        p[2] = c.at[2];
+        *lost = now;
+
+        return held;
+    }
+
+    bool inside(const double* p, double t) const
+    {
+        double s[2];
+        shift(t, s);
+
+        return !w.frames.empty() && (w.at(p[0] + s[0], p[1] + s[1], t) < 0.);
+    }
+};
 
 // ---------------------------------------------------------------- drawing in 2D
 struct Dot

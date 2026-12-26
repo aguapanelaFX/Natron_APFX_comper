@@ -29,7 +29,7 @@ struct Val { std::string s; double d = 0; int i = 0; void* p = nullptr; };
 struct Props { std::map<std::string, std::vector<Val>> m; Val& at(const std::string& n, int i) { auto& v = m[n]; if ((int)v.size() <= i) v.resize(i + 1); return v[i]; }
     void S(const char* n, const std::string& v, int i = 0) { at(n, i).s = v; } void I(const char* n, int v, int i = 0) { at(n, i).i = v; } void D(const char* n, double v, int i = 0) { at(n, i).d = v; } void P(const char* n, void* v, int i = 0) { at(n, i).p = v; } };
 struct Img { int x1 = 0, y1 = 0, x2 = 0, y2 = 0, c = 4; std::vector<float> d; unsigned tex = 0; Img() {} Img(int w, int h, int comps = 4) : x2(w), y2(h), c(comps), d((size_t)w * h * comps) {} float* px(int x, int y) { return &d[((size_t)(y - y1) * (x2 - x1) + x - x1) * c]; } };
-struct Param { std::string type; Props props; std::vector<double> v; std::string s; std::map<int, std::map<double, double>> curves; };
+struct Param { std::string type; Props props; std::vector<double> v; std::string s; std::map<int, std::map<double, double>> curves; std::map<int, std::function<double(double)>> moves; /* over time */ };
 struct Clip { Props props; Img* img = nullptr; std::map<std::string, Img*> layers; std::function<Img*(double)> at; /* sequences */ int fetched = 0; };
 struct Effect { Props props, params; std::map<std::string, std::unique_ptr<Param>> p; std::map<std::string, std::unique_ptr<Clip>> clips; std::vector<std::string> order; };
 inline int& threads() { static int n = std::max(1u, std::thread::hardware_concurrency()); return n; }
@@ -101,7 +101,7 @@ inline bool isStr(const std::string& t) { return t == kOfxParamTypeString || t =
 inline OfxStatus parGet(OfxParamHandle h, va_list a) { MINI_LOCK; Param* p = (Param*)h; if (isStr(p->type)) { *va_arg(a, const char**) = p->s.c_str(); return 0; } p->v.resize(4); for (int i = 0; i < dims(p->type); ++i) { if (isInt(p->type)) *va_arg(a, int*) = (int)p->v[i]; else *va_arg(a, double*) = p->v[i]; } return 0; }
 inline OfxStatus parSet(OfxParamHandle h, va_list a) { MINI_LOCK; Param* p = (Param*)h; if (isStr(p->type)) { p->s = va_arg(a, const char*); return 0; } p->v.resize(4); for (int i = 0; i < dims(p->type); ++i) p->v[i] = isInt(p->type) ? va_arg(a, int) : va_arg(a, double); return 0; }
 static OfxStatus parGetV(OfxParamHandle h, ...) { va_list a; va_start(a, h); OfxStatus s = parGet(h, a); va_end(a); return s; }
-static OfxStatus parGetT(OfxParamHandle h, OfxTime t, ...) { va_list a; va_start(a, t); OfxStatus s = parGet(h, a); va_end(a); return s; }
+static OfxStatus parGetT(OfxParamHandle h, OfxTime t, ...) { va_list a; va_start(a, t); { MINI_LOCK; Param* p = (Param*)h; p->v.resize(4); for (auto& m : p->moves) { p->v[m.first] = m.second(t); } } OfxStatus s = parGet(h, a); va_end(a); return s; }
 static OfxStatus parDer(OfxParamHandle, OfxTime, ...) { return kOfxStatFailed; }
 static OfxStatus parInt(OfxParamHandle, OfxTime, OfxTime, ...) { return kOfxStatFailed; }
 static OfxStatus parSetV(OfxParamHandle h, ...) { va_list a; va_start(a, h); OfxStatus s = parSet(h, a); va_end(a); return s; }
@@ -168,6 +168,8 @@ public:
         h.S(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0); h.S(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral, 1); h.S(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat);
         h.S(kOfxImageEffectPropOpenGLRenderSupported, "true"); h.I(kOfxParamHostPropMaxParameters, -1); h.I(kOfxParamHostPropMaxPages, 0); h.I(kOfxParamHostPropPageRowColumnCount, 0, 1);
         static OfxHost host; host.host = H(h); host.fetchSuite = fetch; pl->setHost(&host);
+        // like in an application: described by one thread only
+        static std::mutex once; std::lock_guard<std::mutex> l(once);
         call(kOfxActionLoad, nullptr, nullptr, nullptr);
         call(kOfxActionDescribe, &desc, nullptr, nullptr);
         Props in; in.S(kOfxImageEffectPropContext, kOfxImageEffectContextGeneral); call(kOfxImageEffectActionDescribeInContext, &desc, &in, nullptr);
@@ -189,6 +191,13 @@ public:
         return pl->mainEntry(kOfxImageEffectActionRender, &desc, H(in), H(out));
     }
     // as if the user had changed a value ("OfxTypeParameter") or an input ("OfxTypeClip")
+    void curve(const std::string& name, int dim, const std::function<double(double)>& f) { desc.p.at(name)->moves[dim] = f; }
+    // frames of a clip that it says it needs
+    std::vector<double> needs(double t, const std::string& clip)
+    {
+        Props in, out; in.D(kOfxPropTime, t); call(kOfxImageEffectActionGetFramesNeeded, &desc, &in, &out);
+        std::vector<double> r; for (auto& v : out.m["OfxImageClipPropFrameRange_" + clip]) r.push_back(v.d); return r;
+    }
     void changed(const std::string& name, const char* type = kOfxTypeParameter)
     {
         Props in; in.S(kOfxPropType, type); in.S(kOfxPropName, name); in.S(kOfxPropChangeReason, kOfxChangeUserEdited); in.D(kOfxPropTime, 1); in.D(kOfxImageEffectPropRenderScale, 1, 0); in.D(kOfxImageEffectPropRenderScale, 1, 1);

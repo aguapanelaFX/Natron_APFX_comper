@@ -57,7 +57,7 @@
 #define PLUGINID_SOLV3D_FORCETURB      "com.aguapanelafx.solv3d.ForceTurbulence"
 #define PLUGINID_SOLV3D_FORCEDRAG      "com.aguapanelafx.solv3d.ForceDrag"
 
-namespace Solv3D { struct ParticleSurface; struct ForceField; }
+namespace Solv3D { struct ParticleSurface; class MovingSurface; struct ParticleWalls; struct ForceField; }
 
 NATRON_NAMESPACE_ENTER
 
@@ -812,6 +812,7 @@ public:
     virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "Particles3D"; }
     virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     enum Input { eGeo = 0, eCam, eCollide, eForces, eImg, eInputs = eImg + 8 };
+    virtual void onInputChanged(int inputNo) OVERRIDE FINAL;
     virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return eInputs; }
     virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual std::string getInputHint(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -823,7 +824,7 @@ public:
 
 private:
     enum Number { eAmount = 0, eSize, eWidth, eHeight, eOpacity, eArea, eSpread, eSpeed, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eInherit, eLife, eStart, eHue, eSaturation, eValue,
-                  eGlow, eFlicker, eRotation, eSpin, eShutter, eStreak, eLit, eGround, eBounce, eFriction, eRampFrames, eCount };
+                  eGlow, eFlicker, eRotation, eSpin, eShutter, eStreak, eLit, eGround, eBounce, eFriction, eSplash, eSplashSpeed, eSplashSize, eSplashLife, eSplashGravity, eRampFrames, eCount };
     enum Spans { eSizeSpan = 0, eWidthSpan, eHeightSpan, eOpacitySpan, eLifeSpan, eSpeedSpan, eTurbulenceSpan, eRotationSpan, eSpinSpan, eHueSpan, eSaturationSpan, eValueSpan, eSpans };
 
     virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
@@ -850,9 +851,14 @@ private:
     std::mutex _keptMutex;
     std::list<Kept> _kept;
     struct Surface { U64 hash; int input; double frame; std::shared_ptr<const Solv3D::ParticleSurface> surface; };
-    std::shared_ptr<const Solv3D::ParticleSurface> surfaceOf(int input, double frame, double first, bool rays);
+    std::shared_ptr<const Solv3D::ParticleSurface> surfaceOf(int input, double frame, double first);
     std::mutex _surfaceMutex;
     std::list<Surface> _surfaces;
+    // what they bounce on from one time to another, piece by piece
+    struct Piece { U64 hash; double from, step; std::shared_ptr<const Solv3D::ParticleSurface> a, b; std::shared_ptr<const Solv3D::MovingSurface> piece; };
+    void wallsOf(double from, double to, Solv3D::ParticleWalls* walls);
+    std::mutex _pieceMutex;
+    std::list<Piece> _pieces;
 };
 
 // forces for Particles3D: chained one after the other into its 'forces' input
