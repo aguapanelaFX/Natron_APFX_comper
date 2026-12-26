@@ -439,6 +439,8 @@ solv3DGrouping(const std::string& id,
     } else if ( (id == PLUGINID_SOLV3D_BASICMATERIAL) || (id == PLUGINID_SOLV3D_MATERIALX) || (id == PLUGINID_SOLV3D_ASSIGNMATERIAL) ||
                 (id == PLUGINID_SOLV3D_MATERIAL) || (id == PLUGINID_SOLV3D_PROJECT3D) ) {
         sub = "Shading";
+    } else if (id.compare(0, 29, "com.aguapanelafx.solv3d.Force") == 0) {
+        sub = "Forces";
     } else if ( (id == PLUGINID_SOLV3D_SCENE) || (id == PLUGINID_SOLV3D_SCANLINE) ) {
         sub = "Render";
     }
@@ -5495,7 +5497,7 @@ Solv3DParticles::at(Number n, double t) const
 std::string
 Solv3DParticles::getInputLabel(int i) const
 {
-    const char* n[eImg] = { "geo", "cam", "collide" };
+    const char* n[eImg] = { "geo", "cam", "collide", "forces" };
 
     return i < eImg ? std::string(n[std::max(0, i)]) : std::string("img") + (char)( '1' + std::min(P3::kSprites - 1, i - eImg) );
 }
@@ -5505,7 +5507,8 @@ Solv3DParticles::getInputHint(int i) const
 {
     const char* n[eImg] = { "Geometry that the particles come out of (emit from: geometry).",
                             "Camera of the shot: 'around the camera' fills the space in front of it.",
-                            "Geometry that the particles bounce on (collide with). It is used as it is at the first frame." };
+                            "Geometry that the particles bounce on (collide with). It is used as it is at the first frame.",
+                            "Force nodes (ForceVortex, ForceAttract ...), chained one after the other. The particles are followed from their birth then: slower with many of them or a long life." };
 
     return i < eImg ? n[std::max(0, i)] : "Your own picture for the particles (shape: image). Every particle takes one of the connected ones.";
 }
@@ -6013,6 +6016,29 @@ Solv3DParticles::buildScene(double t, Scene* scene)
         s.air.wind.make( back, t, [&](double f, double* w) { const Vec3 v = vec(_wind.lock(), f); w[0] = v.x; w[1] = v.y; w[2] = v.z; } );
         const double first = s.emission.start;
         s.surface = [&](double f) { return surfaceOf(eGeo, f, first, false); };
+        // forces of the input at a frame. Ones that do not change: read once
+        ForceFields still;
+        const EffectInstancePtr push = getInput(eForces);
+        const bool moving = push && push->isFrameVaryingOrAnimated_Recursive();
+        if (push) {
+            s.forces = [&](double f) {
+                if (still && !moving) {
+                    return still;
+                }
+                std::shared_ptr<std::vector<ForceField> > r = std::make_shared<std::vector<ForceField> >();
+                Scene fs;
+                inputScene(this, eForces, f, &fs);
+                for (const auto& kv : fs.prims()) {
+                    if (kv.second.force) {
+                        r->push_back(*kv.second.force);
+                        r->back().setPlace( fs.worldMatrix(kv.first) );
+                    }
+                }
+                still = r;
+
+                return still;
+            };
+        }
         if (collide & 2) { s.walls = surfaceOf(eCollide, first, first, true); }
         set = makeParticles(s, t);
         std::lock_guard<std::mutex> g(_keptMutex);
@@ -6056,6 +6082,154 @@ Solv3DParticles::buildScene(double t, Scene* scene)
         g.region = true;
         g.node = nodeName();
         g.attributes["purpose"] = "guide";
+    }
+}
+
+// ============================================================================ forces
+std::string
+Solv3DForce::getPluginID() const
+{
+    const char* id[ForceField::eKinds] = { PLUGINID_SOLV3D_FORCEATTRACT, PLUGINID_SOLV3D_FORCEVORTEX, PLUGINID_SOLV3D_FORCEWIND, PLUGINID_SOLV3D_FORCETURB, PLUGINID_SOLV3D_FORCEDRAG };
+
+    return id[_kind];
+}
+
+std::string
+Solv3DForce::getPluginLabel() const
+{
+    const char* n[ForceField::eKinds] = { "ForceAttract", "ForceVortex", "ForceWind", "ForceTurbulence", "ForceDrag" };
+
+    return n[_kind];
+}
+
+std::string
+Solv3DForce::getPluginDescription() const
+{
+    const char* n[ForceField::eKinds] = { "Pulls particles to a place, or pushes them away from it (strength below 0).",
+                                          "Turns particles around an axis: tornado, swirl, drain.",
+                                          "Wind in a part of the scene: a fan, something that drives by.",
+                                          "Swirling air in a part of the scene.",
+                                          "Slows particles down or stops them in a part of the scene." };
+
+    return std::string(n[_kind]) + " Connect it to the forces input of Particles3D. Several forces: one after the other, each one into the forces input of the next. "
+           "The same chain can go into several Particles3D nodes.";
+}
+
+void
+Solv3DForce::initializeKnobs()
+{
+    KnobPagePtr page = makePage( this, getPluginLabel().c_str() );
+    struct Of { double value, lo, hi; const char* hint; };
+    static const Of of[ForceField::eKinds] = {
+        { 0.3, -2., 2., "More speed towards the middle every frame (units per frame). Below 0: away from it." },
+        { 8., -40., 40., "Speed around the axis (units per frame). The axis is the y axis of the shape. Below 0: the other way around." },
+        { 10., 0., 60., "Speed of the wind (units per frame)." },
+        { 0.4, 0., 3., "More speed every frame (units per frame), always in another direction. They get faster and faster: some air drag helps." },
+        { 0.2, 0., 1., "0.03 = light, 0.2 = they slow down soon, 1 = they stop." } };
+    _strength = makeDouble(this, page, "strength", "strength", 1, of[_kind].value, of[_kind].lo, of[_kind].hi, of[_kind].hint);
+    _amount = makeDouble(this, page, "amount", "amount", 1, 1., 0., 1., "0 = off. Animate it to switch the force on and off softly.");
+    if (_kind == ForceField::eVortex) {
+        _pull = makeDouble(this, page, "pull", "pull", 1, 0., -10., 10., "Speed to the axis (units per frame). Below 0: away from it.");
+        _lift = makeDouble(this, page, "lift", "lift", 1, 0., -20., 20., "Speed along the axis (units per frame). 0 = it leaves that alone.");
+    }
+    if (_kind == ForceField::eWind) {
+        KnobDoublePtr k = makeDouble(this, page, "direction", "direction", 3, 0., -1., 1., "Where it blows to. It turns with the shape.");
+        k->setDefaultValue(1., 0);
+        _direction = k;
+    }
+    if ( (_kind == ForceField::eVortex) || (_kind == ForceField::eWind) ) {
+        KnobDoublePtr k = makeDouble(this, page, "response", "response", 1, _kind == ForceField::eWind ? 0.1 : 0.15, 0., 1.,
+                                     "How fast the particles take the speed. 0.05 = heavy ones, 0.5 = very light ones.");
+        k->setMinimum(0.);
+        _response = k;
+    }
+    if (_kind == ForceField::eTurbulence) {
+        KnobDoublePtr k = makeDouble(this, page, "swirl_size", "swirl size", 1, 80., 1., 500., "Size of the swirls (units).");
+        k->setMinimum(0.01);
+        _swirlSize = k;
+        _swirlSpeed = makeDouble(this, page, "swirl_speed", "swirl speed", 1, 0.02, 0., 0.1, "How fast the swirls change.");
+        _swirlSpeed.lock()->setAnimationEnabled(false);
+    }
+    makeDivider(this, page, "area_divider");
+    const char* ar[4] = { "point", "sphere", "box", "everywhere" };
+    _area = makeChoice(this, page, "area", "area", std::vector<std::string>(ar, ar + 4), _kind == ForceField::eAttract ? 0 : 1,
+                       "Where it works. point: everywhere, but weaker with the distance (half of it at the radius). sphere, box: only inside. everywhere: the same in the whole scene.");
+    KnobDoublePtr k = makeDouble(this, page, "area_size", "area size", 1, 200., 1., 1000., "Size of the area (units). The scale below changes it too.");
+    k->setMinimum(0.001);
+    _size = k;
+    _softness = makeDouble(this, page, "softness", "softness", 1, 0.5, 0., 1., "Fades from the border to the inside. 0 = hard border, 1 = only full in the middle.");
+    makeDivider(this, page, "xform_divider");
+    _xf.create(this, page);
+    refresh();
+}
+
+void
+Solv3DForce::refresh()
+{
+    const int a = _area.lock()->getValue();
+    _softness.lock()->setAllDimensionsEnabled( (a == ForceField::eSphere) || (a == ForceField::eBox) );
+}
+
+bool
+Solv3DForce::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool mainThread)
+{
+    if ( k == _area.lock().get() ) {
+        refresh();
+
+        return true;
+    }
+
+    return Solv3DNode::knobChanged(k, reason, view, time, mainThread);
+}
+
+void
+Solv3DForce::buildScene(double t, Scene* scene)
+{
+    inputScene(this, 0, t, scene);
+    std::shared_ptr<ForceField> f = std::make_shared<ForceField>();
+    const auto value = [t](const KnobDoubleWPtr& w, double other) { const KnobDoublePtr k = w.lock(); return k ? k->getValueAtTime(t) : other; };
+    f->kind = _kind;
+    f->area = _area.lock()->getValueAtTime(t);
+    f->strength = value(_strength, 0.);
+    f->amount = value(_amount, 1.);
+    f->softness = value(_softness, 0.5);
+    f->response = value(_response, 0.1);
+    f->pull = value(_pull, 0.);
+    f->lift = value(_lift, 0.);
+    f->swirlSize = value(_swirlSize, 80.);
+    f->swirlSpeed = value(_swirlSpeed, 0.02);
+    if ( const KnobDoublePtr d = _direction.lock() ) { f->direction = Vec3( d->getValueAtTime(t, 0), d->getValueAtTime(t, 1), d->getValueAtTime(t, 2) ); }
+    const double size = std::max( 1e-3, value(_size, 200.) );
+    const Mat4 place = axisParent(this, 1, t) * _xf.matrix(t) * Mat4::scale( Vec3(size, size, size) );
+    const std::string path = primPath();
+    Prim& p = scene->define(path + "_force", PrimType::Xform);
+    p.local = place;
+    p.force = f;
+    p.node = nodeName();
+    p.selectable = p.editable = false;
+    // the area, and where it blows or the axis: only for the 3D view of this node
+    const auto guide = [&](const std::string& at, const std::shared_ptr<Mesh>& m, const Mat4& local) {
+        Prim& g = scene->define(at, PrimType::Mesh);
+        g.mesh = m;
+        g.local = local;
+        g.display = 1;
+        g.render = 0;
+        g.selectable = false;
+        g.castShadow = g.receiveShadow = false;
+        g.region = true;
+        g.node = nodeName();
+        g.attributes["purpose"] = "guide";
+    };
+    guide(path, f->area == ForceField::eBox ? makeCube(1.) : f->area == ForceField::eEverywhere ? makeSphere(0.02, 6, 8) : makeSphere(0.5, 8, 16), place);
+    if ( (_kind == ForceField::eVortex) || (_kind == ForceField::eWind) ) {
+        // y of the line turned to the direction
+        const Vec3 y = _kind == ForceField::eVortex || (dot(f->direction, f->direction) < 1e-12) ? Vec3(0, 1, 0) : normalize(f->direction);
+        const Vec3 x = normalize( cross( std::fabs(y.x) < 0.7 ? Vec3(1, 0, 0) : Vec3(0, 0, 1), y ) ), z = cross(x, y);
+        Mat4 turn;
+        const Vec3 c[3] = { x, y, z };
+        for (int i = 0; i < 3; ++i) { turn.m[0][i] = c[i].x; turn.m[1][i] = c[i].y; turn.m[2][i] = c[i].z; }
+        guide( path + "/line", makeCylinder(0.004, 1.2, 6, false), turn );
+        guide( path + "/tip", makeCube(0.04), turn * Mat4::translate( Vec3(0, _kind == ForceField::eVortex && (f->lift < 0.) ? -0.6 : 0.6, 0) ) );
     }
 }
 

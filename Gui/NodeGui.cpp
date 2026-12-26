@@ -634,6 +634,9 @@ NodeGui::solvfxShapeFor() const
                                  "com.aguapanelafx.solv3d.AssignMaterial", "com.aguapanelafx.solv3d.Normals",
                                  "com.aguapanelafx.solv3d.EditGeo", "com.aguapanelafx.solv3d.SplatCrop",
                                  "com.aguapanelafx.solv3d.SplatGrade", "com.aguapanelafx.solv3d.Particles",
+                                 "com.aguapanelafx.solv3d.ForceAttract", "com.aguapanelafx.solv3d.ForceVortex",
+                                 "com.aguapanelafx.solv3d.ForceWind", "com.aguapanelafx.solv3d.ForceTurbulence",
+                                 "com.aguapanelafx.solv3d.ForceDrag",
                                  "com.aguapanelafx.deep.DeepToPoints" };
     for (std::size_t i = 0; i < sizeof(geo) / sizeof(geo[0]); ++i) {
         if (id == geo[i]) {

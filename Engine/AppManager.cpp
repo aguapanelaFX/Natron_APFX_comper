@@ -1637,6 +1637,11 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DSplatCrop>(QString(), false, false);
     registerBuiltInPlugin<Solv3DSplatGrade>(QString(), false, false);
     registerBuiltInPlugin<Solv3DParticles>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DForceAttract>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DForceVortex>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DForceWind>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DForceTurbulence>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DForceDrag>(QString(), false, false);
     registerBuiltInPlugin<Solv3DScanline>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepRead>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepWrite>(QString(), false, false);

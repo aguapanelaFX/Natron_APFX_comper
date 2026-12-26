@@ -51,8 +51,13 @@
 #define PLUGINID_SOLV3D_SPLATCROP      "com.aguapanelafx.solv3d.SplatCrop"
 #define PLUGINID_SOLV3D_SPLATGRADE     "com.aguapanelafx.solv3d.SplatGrade"
 #define PLUGINID_SOLV3D_PARTICLES      "com.aguapanelafx.solv3d.Particles"
+#define PLUGINID_SOLV3D_FORCEATTRACT   "com.aguapanelafx.solv3d.ForceAttract"
+#define PLUGINID_SOLV3D_FORCEVORTEX    "com.aguapanelafx.solv3d.ForceVortex"
+#define PLUGINID_SOLV3D_FORCEWIND      "com.aguapanelafx.solv3d.ForceWind"
+#define PLUGINID_SOLV3D_FORCETURB      "com.aguapanelafx.solv3d.ForceTurbulence"
+#define PLUGINID_SOLV3D_FORCEDRAG      "com.aguapanelafx.solv3d.ForceDrag"
 
-namespace Solv3D { struct ParticleSurface; }
+namespace Solv3D { struct ParticleSurface; struct ForceField; }
 
 NATRON_NAMESPACE_ENTER
 
@@ -806,7 +811,7 @@ public:
     virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_PARTICLES; }
     virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "Particles3D"; }
     virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
-    enum Input { eGeo = 0, eCam, eCollide, eImg, eInputs = eImg + 8 };
+    enum Input { eGeo = 0, eCam, eCollide, eForces, eImg, eInputs = eImg + 8 };
     virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return eInputs; }
     virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual std::string getInputHint(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -849,6 +854,47 @@ private:
     std::mutex _surfaceMutex;
     std::list<Surface> _surfaces;
 };
+
+// forces for Particles3D: chained one after the other into its 'forces' input
+class Solv3DForce
+    : public Solv3DNode
+{
+public:
+    // kind: Solv3D::ForceField::Kind
+    Solv3DForce(NodePtr n, int kind) : Solv3DNode(n), _kind(kind) {}
+
+    virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 2; }
+    virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN { return i == 1 ? "axis" : "forces"; }
+    virtual bool isInputOptional(int) const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual void buildScene(double time, Solv3D::Scene* scene) OVERRIDE FINAL;
+    virtual void onKnobsLoaded() OVERRIDE FINAL { refresh(); }
+
+private:
+    virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
+    void refresh();
+
+    int _kind;
+    KnobChoiceWPtr _area;
+    KnobDoubleWPtr _strength, _amount, _size, _softness, _response, _pull, _lift, _direction, _swirlSize, _swirlSpeed;
+    Solv3DXformKnobs _xf;
+};
+
+#define SOLV3D_FORCE_CLASS(NAME, KIND) \
+    class NAME : public Solv3DForce \
+    { \
+public: \
+        explicit NAME(NodePtr n) : Solv3DForce(n, KIND) {} \
+        static EffectInstance* BuildEffect(NodePtr n) { return new NAME(n); } \
+    };
+SOLV3D_FORCE_CLASS(Solv3DForceAttract, 0)
+SOLV3D_FORCE_CLASS(Solv3DForceVortex, 1)
+SOLV3D_FORCE_CLASS(Solv3DForceWind, 2)
+SOLV3D_FORCE_CLASS(Solv3DForceTurbulence, 3)
+SOLV3D_FORCE_CLASS(Solv3DForceDrag, 4)
 
 // SplatCrop: keeps or removes a part of Gaussian splats, and cleans them up
 class Solv3DSplatCrop

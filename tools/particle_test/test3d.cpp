@@ -362,6 +362,122 @@ main(int argc, char** argv)
         q.surface = [](double) { return ParticleSurfacePtr(); };
         check("surface: nothing there, no particles", makeParticles(q, 50)->count == 0, 0);
     }
+    // ---- forces
+    {
+        const auto with = [](ParticleSettings& q, const std::vector<ForceField>& f) { const ForceFields k = std::make_shared<std::vector<ForceField> >(f); q.forces = [k](double) { return k; }; };
+        const auto place = [](ForceField f, const Mat4& m) { f.setPlace(m); return f; };
+        const auto close = [](const SplatsPtr& a, const SplatsPtr& b) {
+            double e = a->count == b->count ? 0 : 1e9;
+            for (size_t i = 0; e < 1e8 && i < a->pos.size(); ++i) { e = std::max( e, (double)std::fabs(a->pos[i] - b->pos[i]) ); }
+            return e;
+        };
+        ForceField none;    // a force that does nothing
+        none.strength = 0; none.area = ForceField::eEverywhere;
+        for (int i : { 4, 5, 8, 2 }) {
+            ParticleSettings a = settings(i), b = settings(i);
+            with( b, { place( none, Mat4() ) } );
+            if (i == 2) { a.ramps.set( false, P::eRampSize, [](double x) { return .9 + .2 * x; } ); b.ramps = a.ramps; }
+            const double e = close( makeParticles(a, 40), makeParticles(b, 40) );
+            check(std::string("no force = the known way: ") + P::preset(true, i).name, e < .02, e);
+        }
+        const auto flat = [&](double speed) {
+            ParticleSettings q = settings(8);
+            q.air.gravity = q.air.turbulence = 0; q.air.drag = 0;
+            q.leave = [=](double) { ParticleSettings::Leave l; l.speed = speed; l.spread = 180; l.direction = Vec3(0, 1, 0); return l; };
+            q.place = [](double) { return Mat4::scale( Vec3(200, 200, 200) ); };
+            q.emission.life = 100; q.emission.before = true; q.emission.amount = [](double) { return 2000.; };
+            return q;
+        };
+        const auto far_ = [](const SplatsPtr& p, bool old) { double s = 0; int n = 0; for (size_t i = 0; i < p->count; ++i) { if (!old || p->looks[i].info.age > 60) { s += std::sqrt(p->pos[i * 3] * p->pos[i * 3] + p->pos[i * 3 + 1] * p->pos[i * 3 + 1] + p->pos[i * 3 + 2] * p->pos[i * 3 + 2]); ++n; } } return s / n; };
+        const double free_ = far_(makeParticles(flat(1), 200), true);
+        ForceField f;
+        f.kind = ForceField::eAttract; f.strength = .3; f.area = ForceField::eEverywhere;
+        ParticleSettings q = flat(1);
+        with( q, { place( f, Mat4::scale( Vec3(200, 200, 200) ) ) } );
+        const double in = far_(makeParticles(q, 200), true);
+        f.strength = -.3;
+        with( q, { place( f, Mat4::scale( Vec3(200, 200, 200) ) ) } );
+        const double out = far_(makeParticles(q, 200), true);
+        check("attract pulls in, below 0 pushes out", in < free_ * .8 && out > free_ * 2, in / free_);
+        // vortex: circles, held
+        ForceField v;
+        v.kind = ForceField::eVortex; v.strength = 6; v.response = .2; v.area = ForceField::eEverywhere;
+        q = flat(0);
+        with( q, { place( v, Mat4::scale( Vec3(200, 200, 200) ) ) } );
+        SplatsPtr p = makeParticles(q, 200);
+        double turn = 0, away = 0, t0 = now(); int n = 0;
+        for (size_t i = 0; i < p->count; ++i) {
+            const double x = p->pos[i * 3], z = p->pos[i * 3 + 2], l = std::hypot(x, z);
+            if (l > 20 && p->looks[i].info.age > 40) { turn += (z * p->vel[i * 3] - x * p->vel[i * 3 + 2]) / l; away += (x * p->vel[i * 3] + z * p->vel[i * 3 + 2]) / l; ++n; }
+        }
+        check("vortex: turns with its speed", std::fabs(turn / n - 6) < 1.2, turn / n);
+        check("vortex: they stay on their circles", std::fabs(away / n) < .4, away / n);
+        // wind only in its box, drag stops them
+        ForceField w;
+        w.kind = ForceField::eWind; w.strength = 9; w.response = .3; w.area = ForceField::eBox; w.softness = .1;
+        q = flat(0);
+        with( q, { place( w, Mat4::translate( Vec3(0, 50, 0) ) * Mat4::scale( Vec3(5000, 100, 5000) ) ) } );
+        p = makeParticles(q, 200);
+        double up = 0, down = 0; int nu = 0, nd = 0;
+        for (size_t i = 0; i < p->count; ++i) { if (p->looks[i].info.age < 40) { continue; } if (p->pos[i * 3 + 1] > 20 && p->pos[i * 3 + 1] < 80) { up += p->vel[i * 3]; ++nu; } if (p->pos[i * 3 + 1] < -1) { down += std::fabs(p->vel[i * 3]); ++nd; } }
+        check("wind: its speed inside of the box", std::fabs(up / nu - 9) < .3, up / nu);
+        check("wind: nothing outside of it", nd > 100 && down == 0, down);
+        ForceField d;
+        d.kind = ForceField::eDrag; d.strength = 1; d.area = ForceField::eEverywhere;
+        q = flat(5);
+        with( q, { place( d, Mat4() ) } );
+        p = makeParticles(q, 200);
+        double fast = 0;
+        for (size_t i = 0; i < p->count; ++i) { if (p->looks[i].info.age > 20) { fast = std::max( fast, (double)p->looks[i].info.speed ); } }
+        check("drag: they stop", fast < .01, fast);
+        // the same way whenever it is asked for, smooth, with moving forces and walls
+        ForceField tb;
+        tb.kind = ForceField::eTurbulence; tb.strength = .4; tb.area = ForceField::eSphere; tb.swirlSize = 60;
+        for (int walls = 0; walls < 2; ++walls) {
+            q = flat(3);
+            q.air.gravity = walls ? .4 : 0;
+            q.ground = walls;
+            q.groundHeight = -110;
+            q.forces = [&](double t) { return std::make_shared<std::vector<ForceField> >( std::vector<ForceField>{ place( v, Mat4::translate( Vec3(t * .5, 0, 0) ) * Mat4::scale( Vec3(200, 200, 200) ) ), place( tb, Mat4::scale( Vec3(300, 300, 300) ) ) } ); };
+            t0 = now();
+            const SplatsPtr a = makeParticles(q, 150);
+            const double ms = now() - t0;
+            const SplatsPtr b = makeParticles(q, 150.05);
+            std::map<unsigned, size_t> at;
+            for (size_t i = 0; i < b->count; ++i) { unsigned u; memcpy(&u, &b->looks[i].info.id, 4); at[u] = i; }
+            double e = 0; int c = 0, below = 0, off = 0;
+            for (size_t i = 0; i < a->count; ++i) {
+                unsigned u; memcpy(&u, &a->looks[i].info.id, 4);
+                below += a->pos[i * 3 + 1] < -110.001;
+                if ( !at.count(u) ) { continue; }
+                double m = 0;
+                for (int k = 0; k < 3; ++k) { m = std::max( m, (double)std::fabs(a->pos[i * 3 + k] + a->vel[i * 3 + k] * .05 - b->pos[at[u] * 3 + k]) ); }
+                ++c; e = std::max(e, m); off += m > .1;
+            }
+            printf("     %d particles, 2 forces, life 100: %.0f ms\n", (int)a->count, ms);
+            check(walls ? "forces and ground: they fly on where they were (jumps)" : "forces: they fly on where they were (jumps)", c > 1000 && off <= (walls ? c / 50 : 0), off);
+            if (walls) { check("forces and ground: none under it", below == 0, below); }
+        }
+        // around the camera: calm where there is no force, as dense as before
+        q = settings(2);
+        ParticleSettings calm = q;
+        f.kind = ForceField::eVortex; f.strength = 10; f.response = .2; f.area = ForceField::eSphere;
+        with( q, { place( f, Mat4::translate( Vec3(0, 120, 0) ) * Mat4::scale( Vec3(150, 150, 150) ) ) } );
+        double lo = 1e30, hi = 0;
+        t0 = now();
+        for (int t = 10; t < 500; t += 98) { p = makeParticles(q, t); double l = 0; for (size_t i = 0; i < p->count; ++i) { l += p->alpha[i]; } lo = std::min(lo, l); hi = std::max(hi, l); }
+        printf("     12000 snow flakes around the camera with a vortex: %.0f ms\n", (now() - t0) / 5);
+        check("around with a force: equally dense (most / least)", hi / lo < 1.1, hi / lo);
+        Scene st;
+        stage(st, true);
+        q = settings( 5, Mat4::translate( Vec3(40, 5, 20) ) );
+        q.emission.amount = [](double) { return 1500.; };
+        f.strength = 7; f.lift = 3; f.pull = .5; f.area = ForceField::eEverywhere; f.response = .15;
+        with( q, { place( f, Mat4::translate( Vec3(40, 60, 20) ) * Mat4::scale( Vec3(150, 150, 150) ) ) } );
+        put( st, makeParticles(q, 120) );
+        std::vector<Scene> one(1, st);
+        save(dir, "vortex", render(one, W, H), W, H);
+    }
     printf(bad ? "%d failed\n" : "all passed\n", bad);
 
     return bad;

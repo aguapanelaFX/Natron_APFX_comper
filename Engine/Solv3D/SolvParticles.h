@@ -30,6 +30,32 @@ struct ParticleSurface
 };
 typedef std::shared_ptr<const ParticleSurface> ParticleSurfacePtr;
 
+// pushes the particles that fly through its area
+struct ForceField
+{
+    enum Kind { eAttract = 0, eVortex, eWind, eTurbulence, eDrag, eKinds };
+    enum Area { ePoint = 0, eSphere, eBox, eEverywhere };   // point: weaker with the distance, half of it at the radius
+
+    int kind = eAttract, area = ePoint;
+    double amount = 1., softness = 0.5; // softness: part of the way from the border to the middle where it fades in
+    double strength = 0.;               // attract, turbulence: more speed per frame. vortex, wind: speed. drag: like the air drag
+    double response = 0.1;              // vortex, wind: how fast they take the speed
+    double pull = 0., lift = 0.;        // vortex: speed to the axis and along it
+    Vec3 direction = Vec3(1, 0, 0);     // wind, turns with the area
+    double swirlSize = 80., swirlSpeed = 0.02;
+
+    // shapes of size 1 around 0 -> world. Has to be called before the use
+    void setPlace(const Mat4& m);
+    double weight(const double* p) const;
+    // change of the speed 'v' (way per frame) of something at p in h frames, added to dv
+    void push(const double* p, const double* v, double time, double h, double* dv) const;
+
+private:
+    Mat4 _in;
+    double _centre[3] = { 0., 0., 0. }, _axis[3] = { 0., 1., 0. }, _wind[3] = { 1., 0., 0. }, _radius = 0.5;
+};
+typedef std::shared_ptr<const std::vector<ForceField> > ForceFields;
+
 struct ParticleSettings
 {
     enum From { eAround = 0, ePoint, eBox, eSphere, eSurface };
@@ -58,6 +84,9 @@ struct ParticleSettings
     bool align = false;                 // their top points to where they fly
     unsigned long long node = 0;        // different for every node: the ID mattes keep them apart
     double streak = 0., shutter = 0.;   // frames
+
+    // forces at a frame, or empty. With forces the way is followed in steps of half a frame, from the birth of each particle
+    std::function<ForceFields(double)> forces;
 
     bool ground = false;                // hits the plane y = groundHeight
     double groundHeight = 0.;
