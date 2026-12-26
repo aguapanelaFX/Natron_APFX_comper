@@ -5495,20 +5495,19 @@ Solv3DParticles::at(Number n, double t) const
 std::string
 Solv3DParticles::getInputLabel(int i) const
 {
-    const char* n[eInputs] = { "geo", "cam", "img", "collide" };
+    const char* n[eImg] = { "geo", "cam", "collide" };
 
-    return n[std::max( 0, std::min( (int)eInputs - 1, i ) )];
+    return i < eImg ? std::string(n[std::max(0, i)]) : std::string("img") + (char)( '1' + std::min(P3::kSprites - 1, i - eImg) );
 }
 
 std::string
 Solv3DParticles::getInputHint(int i) const
 {
-    const char* n[eInputs] = { "Geometry that the particles come out of (emit from: geometry).",
-                               "Camera of the shot: 'around the camera' fills the space in front of it.",
-                               "Your own picture for the particles (shape: image).",
-                               "Geometry that the particles bounce on (collide with). It is used as it is at the first frame." };
+    const char* n[eImg] = { "Geometry that the particles come out of (emit from: geometry).",
+                            "Camera of the shot: 'around the camera' fills the space in front of it.",
+                            "Geometry that the particles bounce on (collide with). It is used as it is at the first frame." };
 
-    return n[std::max( 0, std::min( (int)eInputs - 1, i ) )];
+    return i < eImg ? n[std::max(0, i)] : "Your own picture for the particles (shape: image). Every particle takes one of the connected ones.";
 }
 
 std::string
@@ -5517,7 +5516,8 @@ Solv3DParticles::getPluginDescription() const
     return "Dust, snow, rain, sparks, embers, ash, smoke puffs and debris in the 3D scene. Choose a preset, then change it. They fill the space "
            "in front of the camera, or come out of a point, a box, a sphere or geometry, and can bounce on the ground and on geometry. "
            "Nothing has to be calculated beforehand: every frame is made on its own. Connect it to a Scene with everything else: ScanlineRender "
-           "puts them in front of and behind surfaces and splats, with motion blur, depth, motion vectors and deep. "
+           "puts them in front of and behind surfaces and splats, with motion blur, depth, motion vectors and deep; its AOVs page has passes for life, age, "
+           "speed, id mattes and more. Values are: the value, times something random between two numbers, times a ramp over the life. "
            "For particles straight on a plate use Particles2D.";
 }
 
@@ -5543,10 +5543,22 @@ Solv3DParticles::initializeKnobs()
         _d[n] = k;
     };
     num(eAmount, page, "amount", "amount", "How many are seen at the same time (about). Around the camera: in the whole area.", d.amount, 0., 20000., true);
-    num(eWidth, page, "area", "area size", "Around the camera: size of the space that is filled. Smaller = denser and closer.", 600., 10., 3000., true, false);
+    num(eArea, page, "area", "area size", "Around the camera: size of the space that is filled. Smaller = denser and closer.", 600., 10., 3000., true, false);
     num(eSize, page, "size", "size", "Radius (units of the scene).", d.size, 0., 10., true);
-    num(eSizeVary, page, "size_variation", "size variation", "0 = all the same.", d.sizeVary, 0., 1., true);
+    const auto random = [&](Spans n, const auto& parent, const char* name, const char* label, const char* hint, double a, double b, double lo, double hi) {
+        KnobDoublePtr k = makeDouble(this, parent, name, label, 2, 1., lo, hi, (std::string(hint) + " Every particle keeps its own.").c_str());
+        k->setDefaultValue(a, 0);
+        k->setDefaultValue(b, 1);
+        k->setDimensionName(0, "min");
+        k->setDimensionName(1, "max");
+        _span[n] = k;
+
+        return k;
+    };
+    const char* times = "Times something between these two.";
+    random(eSizeSpan, page, "size_random", "size random", times, 1. - d.sizeVary, 1. + d.sizeVary, 0., 3.);
     num(eOpacity, page, "opacity", "opacity", "", d.opacity, 0., 1., true);
+    random(eOpacitySpan, page, "opacity_random", "opacity random", times, 1., 1., 0., 1.);
 
     KnobGroupPtr g = makeGroup(this, page, "motion", "Motion", true);
     const auto vec = [&](const char* name, const char* label, const char* hint, double x, double y, double z, double range) {
@@ -5561,18 +5573,19 @@ Solv3DParticles::initializeKnobs()
     _normal = makeBool(this, g, "away_from_surface", "away from the surface", true, "Geometry: they leave it straight out, instead of in the direction.");
     num(eSpread, g, "spread", "spread", "Degrees around the direction. 180 = everywhere.", d.spread, 0., 180., true);
     num(eSpeed, g, "speed", "speed", "Units per frame, when they come out. Around the camera: animate the wind instead.", d.speed, 0., 40., true);
-    num(eSpeedVary, g, "speed_variation", "speed variation", "0 = all the same.", d.speedVary, 0., 1., true);
+    random(eSpeedSpan, g, "speed_random", "speed random", times, 1. - d.speedVary, 1. + d.speedVary, 0., 3.);
     num(eGravity, g, "gravity", "gravity", "Pulls them down (units per frame, more every frame). Real for 24 frames per second and centimetres: 1.7. Below 0: they rise.", d.gravity, -1., 2., false, false);
     num(eDrag, g, "air_drag", "air drag", "Slows them down. 0.03 = light, 0.2 = they stop soon.", d.drag, 0., 0.3, true, false);
     _wind = vec("wind", "wind", "Units per frame. Can be animated: gusts.", 0., 0., 0., 10.);
     num(eTurbulence, g, "turbulence", "turbulence", "How far the air pushes them around (units).", d.turbulence, 0., 100., true);
+    random(eTurbulenceSpan, g, "turbulence_random", "turbulence random", times, 1., 1., 0., 3.);
     num(eTurbulenceSize, g, "turbulence_size", "turbulence size", "Size of the swirls (units).", d.turbulenceSize, 1., 500., true, false);
     num(eTurbulenceSpeed, g, "turbulence_speed", "turbulence speed", "How fast the swirls change.", d.turbulenceSpeed, 0., 0.1, true, false);
     num(eInherit, g, "inherit_motion", "inherit motion", "Part of the speed of the moving shape that they take along: sparks of something that drives by.", 0., 0., 1., false, false);
 
     g = makeGroup(this, page, "life_group", "Life", false);
     num(eLife, g, "life", "life", "Frames that a particle lives.", d.life, 1., 200., true, false);
-    num(eLifeVary, g, "life_variation", "life variation", "0 = all the same.", d.lifeVary, 0., 1., true, false);
+    random(eLifeSpan, g, "life_random", "life random", times, 1. - d.lifeVary, 1. + d.lifeVary, 0., 3.)->setAnimationEnabled(false);
     num(eStart, g, "first_frame", "first frame", "Frame of the first particle.", 1., 1., 200., false, false);
     _before = makeBool(this, g, "already_going", "already going", true, "They were there before the first frame.");
     _before.lock()->setAnimationEnabled(false);
@@ -5586,13 +5599,9 @@ Solv3DParticles::initializeKnobs()
     b->setHintToolTip( std::string("That many at once at the first frame: hits, explosions. Set the amount to 0 for only the burst.") );
     g->addKnob(b);
     _burst = b;
-    num(eFadeIn, g, "fade_in", "fade in", "Part of the life.", d.fadeIn, 0., 1., true);
-    num(eFadeOut, g, "fade_out", "fade out", "Part of the life.", d.fadeOut, 0., 1., true);
-    num(eSizeEnd, g, "size_end", "size at the end", "Times the size at birth. Smoke grows, sparks shrink.", d.sizeEnd, 0., 5., true);
-
     g = makeGroup(this, page, "look", "Look", true);
     const char* sh[7] = { "soft dot", "disc", "bokeh", "flake", "smoke", "debris", "image" };
-    _shape = makeChoice(this, g, "shape", "shape", std::vector<std::string>(sh, sh + 7), 0, "They always face the camera. image: the img input. The 3D view shows soft dots.");
+    _shape = makeChoice(this, g, "shape", "shape", std::vector<std::string>(sh, sh + 7), 0, "They always face the camera. image: the img inputs. The 3D view shows soft dots.");
     const auto colour = [&](const char* name, const char* label, const char* hint) {
         KnobColorPtr c = AppManager::createKnob<KnobColor>( this, std::string(label), 3 );
         c->setName(name);
@@ -5603,16 +5612,102 @@ Solv3DParticles::initializeKnobs()
         return c;
     };
     _colour = colour("colour", "colour", "Linear. Above 1 = bright enough to glow.");
-    _colourEnd = colour("colour_end", "colour at the end", "It changes to this one along the life.");
-    num(eColourVary, g, "brightness_variation", "brightness variation", "0 = all the same.", d.colourVary, 0., 1., true);
+    _colourEnd = colour("colour_end", "colour at the end", "It changes to this one along the life. The same as the colour: no change.");
+    num(eHue, g, "hue", "hue", "Turns the colours, of images too (degrees).", 0., -180., 180., false);
+    random(eHueSpan, g, "hue_random", "hue random", "Adds something between these two (degrees).", 0., 0., -180., 180.);
+    num(eSaturation, g, "saturation", "saturation", "0 = grey.", 1., 0., 2., true);
+    random(eSaturationSpan, g, "saturation_random", "saturation random", times, 1., 1., 0., 2.);
+    num(eValue, g, "value", "value", "Brightness.", 1., 0., 2., true);
+    random(eValueSpan, g, "value_random", "value random", times, 1. - d.colourVary, 1. + d.colourVary, 0., 2.);
     num(eGlow, g, "glow", "glow", "0 = they cover what is behind them (ash, snow). 1 = they only add light (sparks).", d.glow, 0., 1., true);
     num(eLit, g, "lit", "lit by the scene", "0 = the colours as they are. 1 = the colours times the lights of the scene, with their shadows.", 0., 0., 1., true);
     num(eFlicker, g, "flicker", "flicker", "", d.flicker, 0., 1., true);
-    num(eSpin, g, "spin", "spin", "Degrees per frame, at most.", d.spin, 0., 45., true, false);
     num(eShutter, g, "motion_blur", "motion blur", "How long the shutter is open, in frames. When the motion blur of ScanlineRender is on, its own shutter is used instead.", 0.5, 0., 2., true);
     num(eStreak, g, "streak", "streak", "Makes them longer the way they fly (frames), without getting weaker: rain, sparks.", d.streak, 0., 2., true);
     KnobBoolPtr cast = makeBool(this, g, "cast_shadow", "cast shadow", false, "Thick clouds of them (smoke) throw shadows. Needs a light with shadows on.");
     _geo.castShadow = cast;
+
+    g = makeGroup(this, page, "sprites", "Sprites", false);
+    for (int i = 0; i < P3::kSprites; ++i) {
+        const std::string n(1, (char)('1' + i));
+        KnobDoublePtr k = makeDouble(this, g, ("image_amount" + n).c_str(), ("img" + n + " amount").c_str(), 1, 1., 0., 5., "How many particles show this image, compared with the others. 0 = none.");
+        k->setMinimum(0.);
+        _weight[i] = k;
+    }
+    const char* pl[4] = { "timeline", "from birth", "from a random frame", "one random frame" };
+    _play = makeChoice(this, g, "play", "play", std::vector<std::string>(pl, pl + 4), 0,
+                       "For image sequences. timeline: all show the frame of the timeline. from birth: every particle plays it from its first frame. "
+                       "from a random frame: every one begins somewhere else. one random frame: a still, another one for every particle. Long sequences need memory.");
+    const auto whole = [&](const char* name, const char* label, int def) {
+        KnobIntPtr k = AppManager::createKnob<KnobInt>( this, std::string(label) );
+        k->setName(name);
+        k->setDefaultValue(def);
+        k->setDisplayMinimum(0);
+        k->setDisplayMaximum(200);
+        k->setAnimationEnabled(false);
+        k->setHintToolTip( std::string("Frames of the sequences.") );
+        g->addKnob(k);
+
+        return k;
+    };
+    _firstImage = whole("first_image", "first image frame", 1);
+    _lastImage = whole("last_image", "last image frame", 50);
+    _loop = makeBool(this, g, "loop", "loop", true, "Begins again after the last frame. Off: it stays on it.");
+    num(eWidth, g, "width", "width", "Times the size.", 1., 0., 3., true);
+    random(eWidthSpan, g, "width_random", "width random", times, 1., 1., 0., 3.);
+    num(eHeight, g, "height", "height", "Times the size.", 1., 0., 3., true);
+    random(eHeightSpan, g, "height_random", "height random", times, 1., 1., 0., 3.);
+    _flipH = makeBool(this, g, "random_flip", "random flip", false, "Mirrors half of them.");
+    _flipV = makeBool(this, g, "random_flop", "random flop", false, "Turns half of them upside down.");
+    num(eRotation, g, "rotation", "rotation", "Degrees.", 0., -180., 180., false);
+    random(eRotationSpan, g, "rotation_random", "rotation random", "Adds something between these two (degrees).", 0., 360., -360., 360.);
+    num(eSpin, g, "spin", "spin", "Degrees per frame.", d.spin, 0., 45., false, false);
+    random(eSpinSpan, g, "spin_random", "spin random", times, -1., 1., -1., 1.);
+    _align = makeBool(this, g, "align", "align with the motion", false, "The top of the picture points to where it flies. The rotation is added.");
+    _pivot = makeDouble(this, g, "sprite_pivot", "sprite pivot", 2, 0., -1., 1.,
+                        "Point of the picture that sits on the particle and that it turns around: 0, 0 = the middle, 0, -1 = the middle of its lower side.");
+    _offset = vec("position", "position", "Moves the place where they are born (units).", 0., 0., 0., 100.);
+    _offsetRandom = vec("position_random", "position random", "Up to this far away from there, to both sides (units).", 0., 0., 0., 100.);
+
+    g = makeGroup(this, page, "ramps", "Ramps", false);
+    {
+        std::vector<std::string> values, shapes;
+        for (int i = 0; i < P3::eRamps; ++i) { values.push_back( P3::rampName(i) ); }
+        for (int i = 0; i < P3::kReadyRamps; ++i) { shapes.push_back( P3::readyRampName(i) ); }
+        KnobChoicePtr of = makeChoice(this, g, "ramp_of", "ready ramp for", values, 0, "Which value gets it.", false);
+        KnobChoicePtr sh = makeChoice(this, g, "ramp_shape", "", shapes, 1, "The ramp.", false);
+        of->setEvaluateOnChange(false);
+        sh->setEvaluateOnChange(false);
+        _rampOf = of;
+        _rampShape = sh;
+        KnobButtonPtr k = AppManager::createKnob<KnobButton>( this, std::string("set") );
+        k->setName("ramp_set");
+        k->setHintToolTip( std::string("Puts the ready ramp on the curve 'over life' of that value.") );
+        g->addKnob(k);
+        _rampSet = k;
+    }
+    static const double tones[P3::eRamps][3] = { { .9, .9, .9 }, { .9, .6, .3 }, { .9, .8, .3 }, { .6, .6, .6 }, { .3, .8, .9 }, { .5, .6, 1. }, { .4, .85, .5 }, { 1., .4, .8 }, { .8, .4, 1. }, { 1., 1., .6 } };
+    for (int q = 0; q < 2; ++q) {
+        if (q == 1) { num(eRampFrames, g, "ramp_frames", "age ramp length", "Frames from the left to the right side of the curve 'over age'.", 100., 1., 200., true, false); }
+        KnobParametricPtr k = AppManager::createKnob<KnobParametric>( this, std::string(q ? "over age" : "over life"), (int)P3::eRamps );
+        k->setName(q ? "ramp_age" : "ramp_life");
+        k->setHintToolTip( std::string(q ? "The same, but over the frames since the birth: all particles change at the same age, however long they live."
+                                         : "Left = birth, right = end of the life. Every value is multiplied by its curve; hue is added (1 = once around the colour wheel).")
+                           + " Flat curves change nothing. Around the camera: with a ramp the particles live, fade out and come back somewhere else." );
+        k->setParametricRange(0., 1.);
+        for (int i = 0; i < P3::eRamps; ++i) {
+            k->setDimensionName( i, P3::rampName(i) );
+            k->setCurveColor(i, tones[i][0], tones[i][1], tones[i][2]);
+            k->setMinimum(i == P3::eRampHue ? -1e6 : 0., i);
+            k->setMaximum(1e6, i);
+            k->setDisplayMinimum(i == P3::eRampHue ? -1. : 0., i);
+            k->setDisplayMaximum(2., i);
+        }
+        g->addKnob(k);
+        _ramps[q] = k;
+        for (int i = 0; i < P3::eRamps; ++i) { setCurve(q, i, P3::Points()); }
+        k->setDefaultCurvesFromCurves();
+    }
 
     g = makeGroup(this, page, "collide_group", "Collide", false);
     const char* co[4] = { "nothing", "ground", "collide input", "ground and collide input" };
@@ -5637,17 +5732,41 @@ Solv3DParticles::initializeKnobs()
     refresh();
 }
 
+bool
+Solv3DParticles::images() const
+{
+    for (int i = 0; i < P3::kSprites; ++i) { if ( getInput(eImg + i) ) { return true; } }
+
+    return false;
+}
+
+void
+Solv3DParticles::setCurve(int which, int ramp, const std::vector<std::pair<double, double> >& points)
+{
+    const KnobParametricPtr k = _ramps[which].lock();
+    const P3::Points p = points.empty() ? P3::readyRamp(0, ramp) : points;
+    StatusEnum st = k->deleteAllControlPoints(eValueChangedReasonPluginEdited, ramp);
+    for (const std::pair<double, double>& q : p) { st = k->addControlPoint(eValueChangedReasonPluginEdited, ramp, q.first, q.second); }
+    (void)st;
+}
+
 void
 Solv3DParticles::refresh()
 {
     const int from = _from.lock()->getValue();
     const bool around = from == ParticleSettings::eAround;
-    const Number born[8] = { eLife, eLifeVary, eGravity, eDrag, eFadeIn, eFadeOut, eSizeEnd, eInherit };
+    const Number born[3] = { eGravity, eDrag, eInherit };
     for (Number n : born) { _d[n].lock()->setAllDimensionsEnabled(!around); }
-    _d[eLife].lock()->setAllDimensionsEnabled(true);        // also how long it takes until they are all there
-    _d[eWidth].lock()->setAllDimensionsEnabled(around);
+    _d[eArea].lock()->setAllDimensionsEnabled(around);
     _burst.lock()->setAllDimensionsEnabled(!around);
-    _colourEnd.lock()->setAllDimensionsEnabled(!around);
+    _offset.lock()->setAllDimensionsEnabled(!around);
+    _offsetRandom.lock()->setAllDimensionsEnabled(!around);
+    const bool image = _shape.lock()->getValue() == P3::eImage, film = image && (_play.lock()->getValue() != P3::ePlayNow);
+    for (int i = 0; i < P3::kSprites; ++i) { _weight[i].lock()->setAllDimensionsEnabled(image); }
+    _play.lock()->setAllDimensionsEnabled(image);
+    _firstImage.lock()->setAllDimensionsEnabled(film);
+    _lastImage.lock()->setAllDimensionsEnabled(film);
+    _loop.lock()->setAllDimensionsEnabled(film && (_play.lock()->getValue() != P3::ePlayStill));
     _collide.lock()->setAllDimensionsEnabled(!around);
     _normal.lock()->setAllDimensionsEnabled(from == ParticleSettings::eSurface);
     _direction.lock()->setAllDimensionsEnabled( (from != ParticleSettings::eSurface) || !_normal.lock()->getValue() );
@@ -5672,10 +5791,22 @@ Solv3DParticles::usePreset(int i)
         }
         _xf.uniform.lock()->setValue(p.area * 2.);
     }
-    const std::pair<Number, double> v[] = { { eAmount, p.amount }, { eSize, p.size }, { eSizeVary, p.sizeVary }, { eOpacity, p.opacity }, { eSpread, p.spread }, { eSpeed, p.speed },
-                                            { eSpeedVary, p.speedVary }, { eGravity, p.gravity }, { eDrag, p.drag }, { eTurbulence, p.turbulence }, { eTurbulenceSize, p.turbulenceSize },
-                                            { eTurbulenceSpeed, p.turbulenceSpeed }, { eLife, p.life }, { eLifeVary, p.lifeVary }, { eFadeIn, p.fadeIn }, { eFadeOut, p.fadeOut },
-                                            { eSizeEnd, p.sizeEnd }, { eColourVary, p.colourVary }, { eGlow, p.glow }, { eFlicker, p.flicker }, { eSpin, p.spin }, { eStreak, p.streak } };
+    const std::pair<Number, double> v[] = { { eAmount, p.amount }, { eSize, p.size }, { eWidth, 1. }, { eHeight, 1. }, { eOpacity, p.opacity }, { eSpread, p.spread }, { eSpeed, p.speed },
+                                            { eGravity, p.gravity }, { eDrag, p.drag }, { eTurbulence, p.turbulence }, { eTurbulenceSize, p.turbulenceSize }, { eTurbulenceSpeed, p.turbulenceSpeed },
+                                            { eLife, p.life }, { eHue, 0. }, { eSaturation, 1. }, { eValue, 1. }, { eGlow, p.glow }, { eFlicker, p.flicker }, { eRotation, 0. }, { eSpin, p.spin },
+                                            { eStreak, p.streak } };
+    const std::pair<Spans, P3::Span> r[] = { { eSizeSpan, P3::Span(1. - p.sizeVary, 1. + p.sizeVary) }, { eWidthSpan, P3::Span() }, { eHeightSpan, P3::Span() }, { eOpacitySpan, P3::Span() },
+                                             { eLifeSpan, P3::Span(1. - p.lifeVary, 1. + p.lifeVary) }, { eSpeedSpan, P3::Span(1. - p.speedVary, 1. + p.speedVary) }, { eTurbulenceSpan, P3::Span() },
+                                             { eRotationSpan, P3::Span(0., 360.) }, { eSpinSpan, P3::Span(-1., 1.) }, { eHueSpan, P3::Span(0., 0.) }, { eSaturationSpan, P3::Span() },
+                                             { eValueSpan, P3::Span(1. - p.colourVary, 1. + p.colourVary) } };
+    for (const std::pair<Spans, P3::Span>& e : r) {
+        _span[e.first].lock()->setValue(e.second.lo, ViewSpec::all(), 0);
+        _span[e.first].lock()->setValue(e.second.hi, ViewSpec::all(), 1);
+    }
+    for (int k = 0; k < P3::eRamps; ++k) {
+        setCurve( 0, k, P3::presetRamp(p, k) );
+        setCurve( 1, k, P3::Points() );
+    }
     for (const std::pair<Number, double>& e : v) { _d[e.first].lock()->setValue(e.second); }
     for (int k = 0; k < 3; ++k) {
         _direction.lock()->setValue(p.direction[k], ViewSpec::all(), k);
@@ -5683,7 +5814,7 @@ Solv3DParticles::usePreset(int i)
         _colour.lock()->setValue(p.colour[k], ViewSpec::all(), k);
         _colourEnd.lock()->setValue(p.colourEnd[k], ViewSpec::all(), k);
     }
-    if ( !getInput(eImg) ) { _shape.lock()->setValue(p.shape); }
+    if ( !images() ) { _shape.lock()->setValue(p.shape); }
     // weather is there already, hits begin
     _before.lock()->setValue( (p.from == 0) || (p.gravity <= 0.) );
     endChanges();
@@ -5700,7 +5831,22 @@ Solv3DParticles::knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec v
 
         return true;
     }
-    if ( ( k == _from.lock().get() ) || ( k == _collide.lock().get() ) || ( k == _hit.lock().get() ) || ( k == _normal.lock().get() ) ) {
+    if ( k == _rampSet.lock().get() ) {
+        const int ramp = _rampOf.lock()->getValue();
+        setCurve( 0, ramp, P3::readyRamp(_rampShape.lock()->getValue(), ramp) );
+
+        return true;
+    }
+    if ( ( k == _from.lock().get() ) && (reason == eValueChangedReasonUserEdited) && (_from.lock()->getValue() != ParticleSettings::eAround) ) {
+        // they are born and die now: softly, when nothing else was set
+        bool flat = true;
+        for (int i = 0; i <= 8; ++i) {
+            double y = 1.;
+            if (_ramps[0].lock()->getValue(P3::eRampOpacity, i / 8., &y) == eStatusOK) { flat = flat && (y == 1.); }
+        }
+        if (flat) { setCurve( 0, P3::eRampOpacity, P3::readyRamp(4, P3::eRampOpacity) ); }
+    }
+    if ( ( k == _shape.lock().get() ) || ( k == _play.lock().get() ) || ( k == _from.lock().get() ) || ( k == _collide.lock().get() ) || ( k == _hit.lock().get() ) || ( k == _normal.lock().get() ) ) {
         refresh();
 
         return true;
@@ -5746,7 +5892,7 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     s.from = _from.lock()->getValueAtTime(t);
     const auto vec = [](const KnobDoublePtr& k, double f) { return Vec3( k->getValueAtTime(f, 0), k->getValueAtTime(f, 1), k->getValueAtTime(f, 2) ); };
     const Mat4 here = _xf.matrix(t);
-    s.width = std::max( 1e-3, at(eWidth, t) );
+    s.width = std::max( 1e-3, at(eArea, t) );
     s.centre = here.point( Vec3() );
     if (s.from == ParticleSettings::eAround) {
         Scene cs;
@@ -5763,10 +5909,11 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     s.place = [this](double f) { return _xf.matrix(f); };
     s.inherit = at(eInherit, t);
     s.fromSurface = _normal.lock()->getValueAtTime(t);
+    const auto span = [&](Spans n, double f) { const KnobDoublePtr k = _span[n].lock(); return P3::Span( k->getValueAtTime(f, 0), k->getValueAtTime(f, 1) ); };
     s.leave = [&](double f) {
         ParticleSettings::Leave l;
         l.speed = at(eSpeed, f);
-        l.speedVary = at(eSpeedVary, f);
+        l.speedRandom = span(eSpeedSpan, f);
         l.spread = at(eSpread, f);
         l.direction = vec(_direction.lock(), f);
 
@@ -5774,7 +5921,7 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     };
     s.emission.amount = [this](double f) { return at(eAmount, f); };
     s.emission.life = std::max( 1., at(eLife, t) );
-    s.emission.lifeVary = at(eLifeVary, t);
+    s.emission.lifeRandom = span(eLifeSpan, t);
     s.emission.start = at(eStart, t);
     s.emission.before = _before.lock()->getValueAtTime(t);
     s.emission.burst = _burst.lock()->getValueAtTime(t);
@@ -5787,16 +5934,41 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     P3::Look& l = s.look;
     l.shape = _shape.lock()->getValueAtTime(t);
     l.size = at(eSize, t);
-    l.sizeVary = at(eSizeVary, t);
-    l.sizeEnd = at(eSizeEnd, t);
+    if ( (l.shape == P3::eImage) && !images() ) { l.shape = P3::eSoft; }
+    l.sizeRandom = span(eSizeSpan, t);
+    l.width = at(eWidth, t);
+    l.height = at(eHeight, t);
+    l.widthRandom = span(eWidthSpan, t);
+    l.heightRandom = span(eHeightSpan, t);
+    l.hue = at(eHue, t);
+    l.hueRandom = span(eHueSpan, t);
+    l.saturation = at(eSaturation, t);
+    l.saturationRandom = span(eSaturationSpan, t);
+    l.value = at(eValue, t);
+    l.valueRandom = span(eValueSpan, t);
+    l.rotation = at(eRotation, t);
+    l.rotationRandom = span(eRotationSpan, t);
+    l.spinRandom = span(eSpinSpan, t);
+    l.opacityRandom = span(eOpacitySpan, t);
+    l.flipH = _flipH.lock()->getValueAtTime(t);
+    l.flipV = _flipV.lock()->getValueAtTime(t);
+    for (int i = 0; i < P3::kSprites; ++i) { l.weight[i] = getInput(eImg + i) ? _weight[i].lock()->getValueAtTime(t) : 0.; }
+    l.play = _play.lock()->getValueAtTime(t);
+    l.first = _firstImage.lock()->getValueAtTime(t);
+    l.last = _lastImage.lock()->getValueAtTime(t);
+    l.loop = _loop.lock()->getValueAtTime(t);
+    s.turbulenceRandom = span(eTurbulenceSpan, t);
+    s.offset = vec(_offset.lock(), t);
+    s.offsetRandom = vec(_offsetRandom.lock(), t);
+    for (int k = 0; k < 2; ++k) { s.pivot[k] = _pivot.lock()->getValueAtTime(t, k); }
+    s.align = _align.lock()->getValueAtTime(t);
+    s.node = 14695981039346656037ULL;
+    for (char c : nodeName()) { s.node = (s.node ^ (unsigned char)c) * 1099511628211ULL; }
     for (int k = 0; k < 3; ++k) {
         l.colour[k] = _colour.lock()->getValueAtTime(t, k);
         l.colourEnd[k] = _colourEnd.lock()->getValueAtTime(t, k);
     }
-    l.colourVary = at(eColourVary, t);
     l.opacity = at(eOpacity, t);
-    l.fadeIn = at(eFadeIn, t);
-    l.fadeOut = at(eFadeOut, t);
     l.flicker = at(eFlicker, t);
     l.spin = at(eSpin, t);
     l.glow = at(eGlow, t);
@@ -5813,6 +5985,9 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     HowText how("");
     how << here << s.centre << s.eye << vec(_wind.lock(), t);
     for (int i = 0; i < eCount; ++i) { how << at( (Number)i, t ); }
+    for (int i = 0; i < eSpans; ++i) { const P3::Span q = span( (Spans)i, t ); how << q.lo << q.hi; }
+    for (int i = 0; i < P3::kSprites; ++i) { how << l.weight[i]; }
+    how << s.offset << s.offsetRandom << s.pivot[0] << s.pivot[1];
     how << Vec3(l.colour[0], l.colour[1], l.colour[2]) << Vec3(l.colourEnd[0], l.colourEnd[1], l.colourEnd[2]);
     const U64 hash = getHash();
     {
@@ -5822,7 +5997,18 @@ Solv3DParticles::buildScene(double t, Scene* scene)
         }
     }
     if (!set) {
-        const double back = s.from == ParticleSettings::eAround ? s.emission.start : t - 2. * s.emission.life - 2.;
+        for (int q = 0; q < 2; ++q) {
+            const KnobParametricPtr k = _ramps[q].lock();
+            for (int i = 0; i < P3::eRamps; ++i) {
+                s.ramps.set(q == 1, i, [&](double x) {
+                    double y = P3::rampRest(i);
+
+                    return k->getValue(i, x, &y) == eStatusOK ? y : P3::rampRest(i);
+                });
+            }
+        }
+        s.ramps.ageSpan = std::max( 1., at(eRampFrames, t) );
+        const double back = s.from == ParticleSettings::eAround ? s.emission.start : t - 2. * s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) - 2.;
         s.air.wind.make( back, t, [&](double f, double* w) { const Vec3 v = vec(_wind.lock(), f); w[0] = v.x; w[1] = v.y; w[2] = v.z; } );
         const double first = s.emission.start;
         s.surface = [&](double f) { return surfaceOf(eGeo, f, first, false); };
@@ -5843,7 +6029,15 @@ Solv3DParticles::buildScene(double t, Scene* scene)
     p.mesh->splatShape = 0.;
     p.mesh->splatShadow = 0.;
     p.mesh->splatCast = _geo.castShadow.lock()->getValueAtTime(t);
-    if (l.shape == P3::eImage) { p.mesh->texture = texRef( getInput(eImg) ); }
+    for (const std::pair<int, int>& q : set->pictures) {
+        const std::shared_ptr<void> h = texRef( getInput(eImg + q.first) );
+        if ( h && (l.play != P3::ePlayNow) ) {
+            Solv3DTexRef* ref = static_cast<Solv3DTexRef*>( h.get() );
+            ref->fixedFrame = true;
+            ref->frame = q.second;
+        }
+        p.mesh->pictures.push_back(h);
+    }
     _geo.apply(scene, t, nodeName(), path);
     p.editable = false;
     if (s.from != ParticleSettings::eSurface) {
@@ -6121,6 +6315,31 @@ Solv3DScanline::initializeKnobs()
         _aovPass[i] = makeBool(this, aovp, pn[i][0], pl[i], false,
                                (std::string(pn[i][1]) + ". base + specular + reflection + coat + emission = rgb.").c_str(), i % 4 != 3);
     }
+    KnobGroupPtr pg = makeGroup(this, aovp, "particle_passes", "Particles", false);
+    for (int i = 0; i < P3::ePasses; ++i) {
+        const P3::PassKind& k = P3::passKind(i);
+        if (i == P3::ePassMotion) {
+            continue;   // in 'motion vectors'
+        }
+        _particlePass[i] = makeBool( this, pg, (std::string("particle_") + k.name).c_str(), k.label, false,
+                                     (std::string(k.hint) + " Layer: " + k.plane + (k.parts ? "00 ..." : "") + ". Where particles overlap: the front one that is really seen.").c_str() );
+    }
+}
+
+// layer of a pass of the particles
+static ImagePlaneDesc
+particlePlane(int pass, int part)
+{
+    const P3::PassKind& k = P3::passKind(pass);
+    std::vector<std::string> ch;
+    std::string all;
+    for (int i = 0; i < k.channels; ++i) {
+        ch.push_back(k.channel[i]);
+        all += k.channel[i];
+    }
+    const std::string n = P3::passPlane(pass, part);
+
+    return ImagePlaneDesc(n, n, all, ch);
 }
 
 const ImagePlaneDesc&
@@ -6221,6 +6440,10 @@ Solv3DScanline::getComponentsNeededAndProduced(double time, ViewIdx view, Effect
     if ( _aovMotion.lock()->getValue() ) { outp.push_back( motionPlane() ); }
     for (int i = 0; i < 7; ++i) {
         if ( _aovPass[i].lock()->getValue() ) { outp.push_back( passPlane(i) ); }
+    }
+    for (int i = 0; i < P3::ePasses; ++i) {
+        const KnobBoolPtr k = _particlePass[i].lock();
+        for (int q = 0; k && k->getValue() && (q < P3::passParts(i)); ++q) { outp.push_back( particlePlane(i, q) ); }
     }
     (*comps)[2].push_back( ImagePlaneDesc::getRGBAComponents() );
     (*comps)[3].push_back( ImagePlaneDesc::getRGBAComponents() );
@@ -6387,7 +6610,8 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
         }
     }
     // textures: fetch every referenced upstream image once
-    std::map<const void*, std::shared_ptr<TexImage> > texCache;
+    typedef std::pair<const void*, double> TexKey;  // the image and its frame
+    std::map<TexKey, std::shared_ptr<TexImage> > texCache;
     auto fetchTex = [&](const std::shared_ptr<void>& h) {
         Solv3DTexRef* ref = static_cast<Solv3DTexRef*>( h.get() );
         if (!ref) {
@@ -6396,23 +6620,25 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
         EffectInstancePtr e = ref->effect.lock();
         if ( !e && ref->image ) {
             // texture file of the geometry: already loaded
-            texCache[ ref->image.get() ] = ref->image;
+            texCache[ TexKey(ref->image.get(), 0.) ] = ref->image;
 
             return;
         }
         // keyed by the image node: every motion blur step makes its own handles
-        if ( !e || texCache.count( e.get() ) ) {
+        const double when = ref->fixedFrame ? ref->frame : t;
+        const TexKey key(e.get(), ref->fixedFrame ? ref->frame : 0.5);
+        if ( !e || texCache.count(key) ) {
             return;
         }
         std::shared_ptr<TexImage> ti;
         if (e) {
             RectD rod;
             bool isProjectFormat = false;
-            if (e->getRegionOfDefinition_public(e->getRenderHash(), t, args.originalScale, args.view, &rod, &isProjectFormat) != eStatusFailed) {
+            if (e->getRegionOfDefinition_public(e->getRenderHash(), when, args.originalScale, args.view, &rod, &isProjectFormat) != eStatusFailed) {
                 const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
                 RectI roiPixel;
                 EffectInstance::solvfxSetInputOverride(e);
-                ImagePtr img = getImage(0, t, args.originalScale, args.view, &rod, &rgba, false, true, eStorageModeRAM, 0, &roiPixel);
+                ImagePtr img = getImage(0, when, args.originalScale, args.view, &rod, &rgba, false, true, eStorageModeRAM, 0, &roiPixel);
                 EffectInstance::solvfxSetInputOverride( EffectInstancePtr() );
                 ti = std::make_shared<TexImage>();
                 if ( toTexImage(img, rod, sx, sy, ti.get() ) ) {
@@ -6424,8 +6650,14 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
                 }
             }
         }
-        texCache[e.get()] = ti;
+        texCache[key] = ti;
     };
+    // particles: every step of the motion blur has its own list
+    for (size_t i = 0; i <= mbScenes.size(); ++i) {
+        for (const auto& kv : (i ? mbScenes[i - 1] : scene).prims()) {
+            if (kv.second.mesh) { for (const std::shared_ptr<void>& h : kv.second.mesh->pictures) { fetchTex(h); } }
+        }
+    }
     for (const auto& kv : scene.prims()) {
         if (kv.second.mesh) {
             fetchTex(kv.second.mesh->texture);
@@ -6515,6 +6747,14 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
         aov.pass[i] = wantPass[i] ? &passBuf[i] : 0;
     }
     aov.material = wantPass[6] ? &passBuf[6] : 0;
+    P3::InfoImage particles;
+    std::map<std::string, std::pair<int, int> > particlePlanes;
+    for (int i = 0; i < P3::ePasses; ++i) {
+        for (int q = 0; (i != P3::ePassMotion) && (q < P3::passParts(i)); ++q) { particlePlanes[particlePlane(i, q).getPlaneID()] = std::make_pair(i, q); }
+    }
+    for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator it = args.outputPlanes.begin(); it != args.outputPlanes.end(); ++it) {
+        if ( particlePlanes.count( it->first.getPlaneID() ) ) { aov.particles = &particles; }
+    }
     Scene nextScene;
     if (wantMV) {
         std::string cp;
@@ -6578,8 +6818,8 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
                         [&](const std::shared_ptr<void>& h) -> const TexImage* {
                             Solv3DTexRef* ref = static_cast<Solv3DTexRef*>( h.get() );
                             EffectInstancePtr e = ref ? ref->effect.lock() : EffectInstancePtr();
-                            const void* key = e ? (const void*)e.get() : (ref ? (const void*)ref->image.get() : 0);
-                            std::map<const void*, std::shared_ptr<TexImage> >::const_iterator it = texCache.find(key);
+                            const TexKey key = e ? TexKey(e.get(), ref->fixedFrame ? ref->frame : 0.5) : TexKey(ref ? (const void*)ref->image.get() : 0, 0.);
+                            std::map<TexKey, std::shared_ptr<TexImage> >::const_iterator it = texCache.find(key);
                             return it == texCache.end() ? (const TexImage*)0 : it->second.get();
                         },
                         0, &buf, aov);
@@ -6607,6 +6847,7 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
 
         return eStatusOK;
     }
+    const int partOriginX = st.originX, partOriginY = st.originY;
     if (distort) {
         const int sX = st.originX, sY = st.originY, sW = st.width, sH = st.height;
         auto resample = [&](std::vector<float>* b, int nc, bool linear) {
@@ -6668,6 +6909,7 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
         st.width = outW;
         st.height = outH;
     }
+    const int partX = distort ? partOriginX : outX, partY = distort ? partOriginY : outY;
     // over bg
     ImagePtr bgImg;
     if ( getInput(2) ) {
@@ -6679,6 +6921,23 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
         const ImagePtr& dst = it->second;
         const int dnc = (int)dst->getComponentsCount();
         Image::WriteAccess wa( dst.get() );
+        {
+            const std::map<std::string, std::pair<int, int> >::const_iterator pp = particlePlanes.find( it->first.getPlaneID() );
+            if ( pp != particlePlanes.end() ) {
+                for (int y = args.roi.y1; y < args.roi.y2; ++y) {
+                    float* d = (float*)wa.pixelAt(args.roi.x1, y);
+                    for (int x = args.roi.x1; d && (x < args.roi.x2); ++x, d += dnc) {
+                        // whole pixels: these values can not be blended
+                        double ux = x + 0.5, uy = y + 0.5;
+                        if (distort) { undistort(x + 0.5, y + 0.5, &ux, &uy); }
+                        float v[4];
+                        P3::passValue(pp->second.first, pp->second.second, particles.at( (int)std::floor(ux) - partX, (int)std::floor(uy) - partY ), v);
+                        for (int c = 0; c < dnc; ++c) { d[c] = c < 4 ? v[c] : 0.f; }
+                    }
+                }
+                continue;
+            }
+        }
         const bool isDepth = it->first.getPlaneID() == depthPlane().getPlaneID();
         const bool isShadow = it->first.getPlaneID() == shadowPlane().getPlaneID();
         const bool isAO = it->first.getPlaneID() == aoPlane().getPlaneID();

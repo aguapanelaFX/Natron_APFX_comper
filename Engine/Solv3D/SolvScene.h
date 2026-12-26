@@ -136,6 +136,7 @@ struct Mesh
     double splatShape = 0.5;       // relight: how much the direction of the surface counts
     double splatShadow = 0.5;      // how dark shadows of the scene make the light they were made with
     bool splatCast = false;        // they throw shadows on the surfaces
+    std::vector<std::shared_ptr<void> > pictures; // particles: images in the order of Splats::pictures (handles like 'texture')
     std::shared_ptr<void> texture; // opaque image handle (resolved by the renderer), null = none
     std::string textureFile;       // diffuse texture file from the source file (USD), loaded by the reader node
     Material material;

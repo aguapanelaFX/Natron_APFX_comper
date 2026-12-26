@@ -8,6 +8,9 @@
 #include "ofxMultiThread.h"
 #include "ofxOpenGLRender.h"
 #include "ofxParam.h"
+#include "ofxParametricParam.h"
+#include "nuke/fnOfxExtensions.h"
+#include <algorithm>
 #include "ofxProperty.h"
 #include <cstdarg>
 #include <cstdio>
@@ -26,8 +29,8 @@ struct Val { std::string s; double d = 0; int i = 0; void* p = nullptr; };
 struct Props { std::map<std::string, std::vector<Val>> m; Val& at(const std::string& n, int i) { auto& v = m[n]; if ((int)v.size() <= i) v.resize(i + 1); return v[i]; }
     void S(const char* n, const std::string& v, int i = 0) { at(n, i).s = v; } void I(const char* n, int v, int i = 0) { at(n, i).i = v; } void D(const char* n, double v, int i = 0) { at(n, i).d = v; } void P(const char* n, void* v, int i = 0) { at(n, i).p = v; } };
 struct Img { int x1 = 0, y1 = 0, x2 = 0, y2 = 0, c = 4; std::vector<float> d; unsigned tex = 0; Img() {} Img(int w, int h, int comps = 4) : x2(w), y2(h), c(comps), d((size_t)w * h * comps) {} float* px(int x, int y) { return &d[((size_t)(y - y1) * (x2 - x1) + x - x1) * c]; } };
-struct Param { std::string type; Props props; std::vector<double> v; std::string s; };
-struct Clip { Props props; Img* img = nullptr; std::function<Img*(double)> at; /* sequences */ int fetched = 0; };
+struct Param { std::string type; Props props; std::vector<double> v; std::string s; std::map<int, std::map<double, double>> curves; };
+struct Clip { Props props; Img* img = nullptr; std::map<std::string, Img*> layers; std::function<Img*(double)> at; /* sequences */ int fetched = 0; };
 struct Effect { Props props, params; std::map<std::string, std::unique_ptr<Param>> p; std::map<std::string, std::unique_ptr<Clip>> clips; std::vector<std::string> order; };
 inline int& threads() { static int n = std::max(1u, std::thread::hardware_concurrency()); return n; }
 inline thread_local int tIndex = -1;
@@ -73,6 +76,12 @@ inline Props* imageProps(Clip* c, bool texture, double t = 0)
 }
 static OfxStatus clipImage(OfxImageClipHandle c, OfxTime t, const OfxRectD*, OfxPropertySetHandle* p) { if (!((Clip*)c)->img) return kOfxStatFailed; *p = (OfxPropertySetHandle)imageProps((Clip*)c, false, t); return 0; }
 static OfxStatus clipTexture(OfxImageClipHandle c, OfxTime, const char*, const OfxRectD*, OfxPropertySetHandle* p) { if (!((Clip*)c)->img) return kOfxStatFailed; *p = (OfxPropertySetHandle)imageProps((Clip*)c, true); return 0; }
+static OfxStatus clipLayer(OfxImageClipHandle c, OfxTime t, const char* plane, const OfxRectD*, OfxPropertySetHandle* p)
+{
+    Clip* k = (Clip*)c; if (std::string(plane) == kFnOfxImagePlaneColour) return clipImage(c, t, nullptr, p);
+    if (!k->layers.count(plane)) return kOfxStatFailed; Clip l; l.img = k->layers[plane]; Props* r = imageProps(&l, false, t); r->S(kOfxImageEffectPropComponents, plane); *p = (OfxPropertySetHandle)r; return 0;
+}
+static FnOfxImageEffectPlaneSuiteV1 planeSuite = { clipLayer };
 static OfxStatus clipFree(OfxPropertySetHandle p) { delete (Props*)p; return 0; }
 static OfxStatus clipRod(OfxImageClipHandle c, OfxTime, OfxRectD* r) { Img* i = ((Clip*)c)->img; if (!i) return kOfxStatFailed; r->x1 = i->x1; r->y1 = i->y1; r->x2 = i->x2; r->y2 = i->y2; return 0; }
 static int fxAbort(OfxImageEffectHandle) { return 0; }
@@ -107,6 +116,16 @@ static OfxStatus parEdB(OfxParamSetHandle, const char*) { return 0; }
 static OfxStatus parEdE(OfxParamSetHandle) { return 0; }
 static OfxParameterSuiteV1 parSuite = { parDefine, parHandle, parSetProps, parProps, parGetV, parGetT, parDer, parInt, parSetV, parSetT, parKeys, parKeyT, parKeyI, parDel, parDelA, parCopy, parEdB, parEdE };
 
+// curves: straight lines between the points
+static OfxStatus curGet(OfxParamHandle h, int c, OfxTime, double x, double* v) { MINI_LOCK; auto& m = ((Param*)h)->curves[c]; *v = 0; if (m.empty()) return 0; auto b = m.lower_bound(x); if (b == m.end()) { *v = m.rbegin()->second; return 0; } if (b == m.begin()) { *v = b->second; return 0; } auto a = std::prev(b); *v = a->second + (b->second - a->second) * (x - a->first) / (b->first - a->first); return 0; }
+static OfxStatus curN(OfxParamHandle h, int c, double, int* n) { MINI_LOCK; *n = (int)((Param*)h)->curves[c].size(); return 0; }
+static OfxStatus curNth(OfxParamHandle h, int c, double, int n, double* k, double* v) { MINI_LOCK; auto& m = ((Param*)h)->curves[c]; if (n >= (int)m.size()) return kOfxStatErrBadIndex; auto i = std::next(m.begin(), n); *k = i->first; *v = i->second; return 0; }
+static OfxStatus curSet(OfxParamHandle h, int c, double, int n, double k, double v, bool) { MINI_LOCK; auto& m = ((Param*)h)->curves[c]; if (n >= (int)m.size()) return kOfxStatErrBadIndex; m.erase(std::next(m.begin(), n)); m[k] = v; return 0; }
+static OfxStatus curAdd(OfxParamHandle h, int c, double, double k, double v, bool) { MINI_LOCK; ((Param*)h)->curves[c][k] = v; return 0; }
+static OfxStatus curDel(OfxParamHandle h, int c, int n) { MINI_LOCK; auto& m = ((Param*)h)->curves[c]; if (n >= (int)m.size()) return kOfxStatErrBadIndex; m.erase(std::next(m.begin(), n)); return 0; }
+static OfxStatus curDelA(OfxParamHandle h, int c) { MINI_LOCK; ((Param*)h)->curves[c].clear(); return 0; }
+static OfxParametricParameterSuiteV1 curSuite = { curGet, curN, curNth, curSet, curAdd, curDel, curDelA };
+
 static OfxStatus mAlloc(void*, size_t n, void** p) { *p = malloc(n); return 0; }
 static OfxStatus mFree(void* p) { free(p); return 0; }
 static OfxMemorySuiteV1 memSuite = { mAlloc, mFree };
@@ -130,7 +149,7 @@ static char dummySuite[4096];
 static const void* fetch(OfxPropertySetHandle, const char* n, int v)
 {
     const std::string s = n;
-    if (s == kOfxImageEffectSuite) return &fxSuite; if (s == kOfxPropertySuite) return &propSuite; if (s == kOfxParameterSuite) return &parSuite; if (s == kOfxMemorySuite) return &memSuite;
+    if (s == kOfxImageEffectSuite) return &fxSuite; if (s == kOfxPropertySuite) return &propSuite; if (s == kOfxParameterSuite) return &parSuite; if (s == kOfxMemorySuite) return &memSuite; if (s == kOfxParametricParameterSuite && v == 1) return &curSuite; if (s == kFnOfxImageEffectPlaneSuite && v == 1) return &planeSuite;
     if (s == kOfxMultiThreadSuite) return &mtSuite; if (s == kOfxMessageSuite) return v == 1 ? (void*)&msg1 : (void*)&msg2; if (s == kOfxOpenGLRenderSuite) return &glSuite; if (s == kOfxInteractSuite) return dummySuite;
     return nullptr;
 }
@@ -166,6 +185,7 @@ public:
     {
         Props in, out; in.D(kOfxPropTime, t); in.S(kOfxImageEffectPropFieldToRender, kOfxImageFieldNone); const int r[4] = { x1, y1, x2, y2 }; for (int i = 0; i < 4; ++i) in.I(kOfxImageEffectPropRenderWindow, r[i], i);
         in.D(kOfxImageEffectPropRenderScale, scale, 0); in.D(kOfxImageEffectPropRenderScale, scale, 1); in.I(kOfxImageEffectPropOpenGLEnabled, gl); in.I(kOfxImageEffectPropSequentialRenderStatus, 0); in.I(kOfxImageEffectPropInteractiveRenderStatus, 0);
+        for (size_t i = 0; i < planes.size(); ++i) in.S(kOfxImageEffectPropRenderPlanes, planes[i], (int)i);
         return pl->mainEntry(kOfxImageEffectActionRender, &desc, H(in), H(out));
     }
     // as if the user had changed a value ("OfxTypeParameter") or an input ("OfxTypeClip")
@@ -175,6 +195,9 @@ public:
         call(kOfxActionInstanceChanged, &desc, &in, nullptr);
     }
     int glAttach(bool on) { Props a, b; return pl->mainEntry(on ? kOfxActionOpenGLContextAttached : kOfxActionOpenGLContextDetached, &desc, H(a), H(b)); }
+    // a layer of the output, asked for by the next renders. comps: its channels, like "XYZ"
+    std::string layer(const std::string& name, const std::string& comps, Img* i) { std::string p = "NatronOfxImageComponentsPlaneName_" + name + "_PlaneLabel_" + name; for (char c : comps) p += std::string("_Channel_") + c; desc.clips.at("Output")->layers[p] = i; planes.push_back(p); return p; }
+    std::vector<std::string> planes;
     Effect desc;
 private:
     void call(const char* a, void* h, Props* in, Props* out) { const int s = pl->mainEntry(a, h, (OfxPropertySetHandle)in, (OfxPropertySetHandle)out); if (s != kOfxStatOK && s != kOfxStatReplyDefault) printf("%s: status %d\n", a, s); }

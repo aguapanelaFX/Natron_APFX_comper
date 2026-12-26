@@ -1694,16 +1694,19 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             it.receiveShadow = p.receiveShadow;
             it.castShadow = p.castShadow;
             it.sprite = it.splats->sprite;
-            if (p.mesh->texture && !it.splats->roll.empty() ) {
-                // particles that show an image
-                const TexImage* tex = textures(p.mesh->texture);
+            // particles that show images
+            const int limit = p.mesh->pictures.size() > 16 ? 256 : 512;
+            for (const std::shared_ptr<void>& h : p.mesh->pictures) {
+                const TexImage* tex = h ? textures(h) : nullptr;
+                APFXParticles::SpritePtr kept;
                 if ( tex && (tex->w > 0) && (tex->h > 0) ) {
-                    APFXParticles::SpritePtr& kept = sprites[tex];
-                    if (!kept) {
-                        kept = APFXParticles::spriteFrom(tex->w, tex->h, [tex](int x, int y, float* o) { std::memcpy(o, &tex->data[( (size_t)y * tex->w + x ) * 4], 16); });
+                    APFXParticles::SpritePtr& known = sprites[tex];
+                    if (!known) {
+                        known = APFXParticles::spriteFrom(tex->w, tex->h, [tex](int x, int y, float* o) { std::memcpy(o, &tex->data[( (size_t)y * tex->w + x ) * 4], 16); }, limit);
                     }
-                    it.sprite = kept;
+                    kept = known;
                 }
+                it.pictures.push_back(kept);
             }
             stp.splats.push_back(it);
             continue;
@@ -2725,6 +2728,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
     }
     const bool mix = !splat.front.empty();   // surfaces and splats in one picture
+    // passes of the particles: depths of the surfaces in every pixel (some of the samples, 0 = open)
+    const int kSolid = std::min(8, nS);
+    std::vector<float> solid(aov.particles && mix ? npx * kSolid : 0, 0.f);
 
     for (int si = 0; si < nS && (anyTris || !anySplats); ++si) {
         const double ox = ( (si % grid) + 0.5 ) / grid, oy = ( (si / grid) + 0.5 ) / grid;
@@ -3020,6 +3026,10 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             }
             sampleCol.swap(sm);
         }
+        if ( !solid.empty() && (si * kSolid / nS != (si + 1) * kSolid / nS) ) {
+            const int q = si * kSolid / nS;
+            for (size_t k = 0; k < npx; ++k) { solid[k * kSolid + q] = sampleCol[k * C + 3] > 0.5f ? sampleZ[k] : 0.f; }
+        }
         // with splats: the part of every row that has surfaces at all, the rest is only splats
         std::vector<int> from, to;
         float whole = 0.f;      // the weights of all the samples around a pixel
@@ -3140,6 +3150,67 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                     wsum[k] += ws;
                 }
             }
+        });
+    }
+    if (aov.particles && !aov.deep) {
+        aov.particles->clear(W, H);
+        bool moves = false;
+        for (int i = 1; i < nSteps; ++i) { moves = moves || (stepIndex[i] != stepIndex[0]); }
+        for (int i = 0; anySplats && i < (moves ? nSteps : 1); ++i) {
+            const Step& at = stepsData[stepIndex[i]];
+            const bool last = i + 1 == nSteps, end = last || (i == 0), values = !moves || (i == nSteps / 2);
+            const float w = moves ? (float)( (end ? 0.5 : 1.) / (nSteps - 1) ) : 1.f;
+            const Step& other = moves ? stepsData[stepIndex[last ? i - 1 : i + 1]] : at;
+            std::vector<SplatItem> items;
+            for (const SplatItem& it : at.splats) {
+                if ( it.splats->looks.empty() ) {
+                    continue;
+                }
+                const size_t n = &it - at.splats.data();
+                items.push_back(it);
+                if ( moves && (n < other.splats.size()) && !other.splats[n].splats->vel.empty() ) {
+                    items.back().nextPixel = &other.splats[n].pixel;
+                    items.back().nextWorld = &other.splats[n].world;
+                    items.back().nextFrames = other.splats[n].splats->frame - it.splats->frame;
+                }
+            }
+            if ( items.empty() ) {
+                continue;
+            }
+            SplatSettings st;
+            st.width = W;
+            st.height = H;
+            st.sortPixels = s.splatSortPixels;
+            st.threads = s.threads;
+            st.nearClip = at.nearClip;
+            st.farClip = at.farClip;
+            st.focusScale = at.lensPixels;
+            st.focus = at.focus;
+            st.motionFrom = !moves || end ? 0. : -0.5;
+            st.motionTo = moves ? 0.5 : 0.;
+            st.hits = [&](int x, int y, const SplatHit* h, int n) {
+                APFXParticles::InfoPixel* p = nullptr;
+                const float* sd = solid.empty() ? nullptr : &solid[( (size_t)y * W + x ) * kSolid];
+                for (int k = n - 1; k >= 0; --k) {
+                    float open = 1.f;
+                    if (sd) {
+                        int c = 0;
+                        for (int q = 0; q < kSolid; ++q) { c += (sd[q] <= 0.f) || (sd[q] > h[k].z); }
+                        open = (float)c / kSolid;
+                    }
+                    if (open <= 0.f) {
+                        continue;
+                    }
+                    if (!p) { p = &aov.particles->get(x, y); }
+                    p->add(*h[k].info, h[k].cover * open * w);
+                    if (values) { p->nearer(*h[k].info, h[k].cover * open); }
+                }
+            };
+            SplatImage o;
+            renderSplats(items, st, nullptr, false, false, &o);
+        }
+        runRows([&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) { for (APFXParticles::InfoPixel& p : aov.particles->rows[y]) { p.finish(); } }
         });
     }
     for (size_t k = 0; k < wsum.size(); ++k) {

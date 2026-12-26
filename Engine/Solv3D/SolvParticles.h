@@ -45,12 +45,18 @@ struct ParticleSettings
     double inherit = 0.;                // part of the speed of the shape that they take along
     bool fromSurface = false;           // they leave along the normal of the surface, 'direction' does not count
 
-    struct Leave { double speed = 0., speedVary = 0., spread = 0.; Vec3 direction = Vec3(0, 1, 0); };
+    struct Leave { double speed = 0., spread = 0.; APFXParticles::Span speedRandom; Vec3 direction = Vec3(0, 1, 0); };
     std::function<Leave(double)> leave; // at a frame
 
     APFXParticles::Emission emission;
     APFXParticles::Air air;
     APFXParticles::Look look;
+    APFXParticles::Ramps ramps;
+    APFXParticles::Span turbulenceRandom;
+    Vec3 offset, offsetRandom;          // of the place where they are born (not around)
+    double pivot[2] = { 0., 0. };       // of the pictures
+    bool align = false;                 // their top points to where they fly
+    unsigned long long node = 0;        // different for every node: the ID mattes keep them apart
     double streak = 0., shutter = 0.;   // frames
 
     bool ground = false;                // hits the plane y = groundHeight

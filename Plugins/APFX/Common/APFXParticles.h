@@ -16,10 +16,13 @@
 #define APFX_PARTICLES_H
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace APFXParticles {
@@ -95,6 +98,115 @@ swirl(const double* q, double t, double* o)
     }
 }
 
+// ---------------------------------------------------------------- random between two numbers, and ramps over the life
+struct Span
+{
+    double lo, hi;
+    Span(double a = 1., double b = 1.) : lo(a), hi(b) {}
+    double at(double r) const { return lo + (hi - lo) * r; }
+    bool flat(double v) const { return (lo == v) && (hi == v); }
+};
+
+enum Ramp { eRampSize = 0, eRampWidth, eRampHeight, eRampOpacity, eRampSpeed, eRampSpin, eRampTurbulence, eRampHue, eRampSaturation, eRampValue, eRamps };
+
+inline const char*
+rampName(int i)
+{
+    static const char* const n[eRamps] = { "size", "width", "height", "opacity", "speed", "spin", "turbulence", "hue", "saturation", "value" };
+
+    return n[i];
+}
+// the height that changes nothing. Hue is added: 1 = once around
+inline double rampRest(int i) { return i == eRampHue ? 0. : 1.; }
+
+typedef std::vector<std::pair<double, double> > Points;     // of a curve, from 0 to 1
+
+static const int kReadyRamps = 6;
+inline const char*
+readyRampName(int i)
+{
+    static const char* const n[kReadyRamps] = { "flat (off)", "grow", "shrink", "grow then shrink", "fade in and out", "flicker" };
+
+    return n[i];
+}
+inline Points
+readyRamp(int i, int ramp)
+{
+    static const double p[kReadyRamps][13][2] = { { { 0, 1 }, { 1, 1 } }, { { 0, 0 }, { 1, 1 } }, { { 0, 1 }, { 1, 0 } }, { { 0, 0 }, { .5, 1 }, { 1, 0 } }, { { 0, 0 }, { .15, 1 }, { .7, 1 }, { 1, 0 } },
+                                                  { { 0, 1 }, { .08, .3 }, { .17, .9 }, { .25, .45 }, { .33, 1 }, { .42, .2 }, { .5, .8 }, { .58, .5 }, { .67, 1 }, { .75, .25 }, { .83, .85 }, { .92, .4 }, { 1, .7 } } };
+    static const int n[kReadyRamps] = { 2, 2, 2, 3, 4, 13 };
+    Points r;
+    for (int k = 0; k < n[i]; ++k) { r.push_back( std::make_pair(p[i][k][0], i == 0 ? rampRest(ramp) : p[i][k][1]) ); }
+
+    return r;
+}
+
+struct Ramps
+{
+    enum { N = 256 };
+    std::vector<float> life[eRamps], age[eRamps];   // empty = changes nothing
+    double ageSpan;                                 // frames from one end of the second kind to the other
+    Ramps() : ageSpan(100.) {}
+
+    // at(x): height of the curve, x from 0 to 1
+    void set(bool overAge, int ramp, const std::function<double (double)>& at)
+    {
+        std::vector<float> t(N + 1);
+        bool flat = true;
+        for (int i = 0; i <= N; ++i) {
+            t[i] = (float)at( (double)i / N );
+            flat = flat && ( std::fabs(t[i] - rampRest(ramp)) < 1e-5 );
+        }
+        if (flat) { t.clear(); }
+        (overAge ? age : life)[ramp].swap(t);
+    }
+
+    bool on(int i) const { return !life[i].empty() || !age[i].empty(); }
+    bool any() const
+    {
+        for (int i = 0; i < eRamps; ++i) { if ( on(i) ) { return true; } }
+
+        return false;
+    }
+
+    // u: 0..1 of the life, frames: since the birth
+    double at(int i, double u, double frames) const
+    {
+        const double a = look(life[i], u, rampRest(i)), b = look(age[i], frames / std::max(1e-6, ageSpan), rampRest(i));
+
+        return i == eRampHue ? a + b : a * b;
+    }
+
+    // how far something with speed 1 and that ramp has come. drag: it also slows down by itself
+    double way(int i, double frames, double lifetime, double drag) const
+    {
+        if ( !on(i) ) {
+            return drag > 1e-6 ? (1. - std::exp(-drag * frames)) / drag : frames;
+        }
+        // same steps for all ages, or the way would tremble: the last one is cut
+        const double step = std::max(0.25, lifetime / 64.);
+        double sum = 0.;
+        for (double a = 0.; a < frames; a += step) {
+            const double w = std::min(step, frames - a), m = a + w * 0.5;
+            sum += w * at(i, m / lifetime, m) * std::exp(-drag * m);
+        }
+
+        return sum;
+    }
+
+private:
+    static double look(const std::vector<float>& t, double x, double rest)
+    {
+        if ( t.empty() ) {
+            return rest;
+        }
+        const double p = std::max( 0., std::min(1., x) ) * N;
+        const int i = std::min( (int)p, (int)N - 1 );
+
+        return t[i] + (t[i + 1] - t[i]) * (p - i);
+    }
+};
+
 // ---------------------------------------------------------------- how they move (units per frame, y up)
 // how far the wind has blown since a frame, when the wind changes over time
 struct Blown
@@ -135,19 +247,20 @@ struct Air
     Air() : gravity(0.), drag(0.), turbulence(0.), turbulenceSize(100.), turbulenceSpeed(0.02) {}
 };
 
-// from place p, velocity v, after 'age' frames. time: the frame now
+// from place p, velocity v, after 'age' frames. time: the frame now. reach: how far speed 1 has come (below 0: by the drag
+// alone), push: times the turbulence, pushed: what the turbulence did
 inline void
-travel(const Air& a, const double* p, const double* v, double age, double time, double* o)
+travel(const Air& a, const double* p, const double* v, double age, double time, double* o, double reach = -1., double push = 1., double* pushed = 0)
 {
     const double k = std::max(0., a.drag);
     const double e = k > 1e-6 ? (1. - std::exp(-k * age)) / k : age, g = k > 1e-6 ? (age - e) / k : 0.5 * age * age;
-    for (int i = 0; i < 3; ++i) { o[i] = p[i] + v[i] * e + a.wind(time, i) - a.wind(time - age, i); }
+    for (int i = 0; i < 3; ++i) { o[i] = p[i] + v[i] * (reach < 0. ? e : reach) + a.wind(time, i) - a.wind(time - age, i); }
     o[1] -= a.gravity * g;
     if ( (a.turbulence != 0.) && (age > 0.) ) {
-        const double s = 1. / std::max(1e-6, a.turbulenceSize), q[3] = { o[0] * s, o[1] * s, o[2] * s }, r = a.turbulence * age / (age + 12.);
+        const double s = 1. / std::max(1e-6, a.turbulenceSize), q[3] = { o[0] * s, o[1] * s, o[2] * s }, r = a.turbulence * push * age / (age + 12.);
         double w[3];
         swirl(q, time * a.turbulenceSpeed, w);
-        for (int i = 0; i < 3; ++i) { o[i] += w[i] * r; }
+        for (int i = 0; i < 3; ++i) { o[i] += w[i] * r; if (pushed) { pushed[i] = w[i] * r; } }
     }
 }
 
@@ -168,20 +281,42 @@ scatter(const double* axis, double spread, Rng& r, double* o)
 // ---------------------------------------------------------------- how they look
 enum Shape { eSoft = 0, eDisc, eBokeh, eFlake, eSmoke, eDebris, eImage };
 
+static const int kSprites = 8;          // image inputs
+
 struct Look
 {
     int shape;
-    double size, sizeVary, sizeEnd;         // radius at birth, 0..1, times the size at the end of the life
-    double colour[3], colourEnd[3], colourVary;
-    double opacity, fadeIn, fadeOut;        // fades: parts of the life
-    double flicker, spin;                   // 0..1, degrees per frame at most
+    double size; Span sizeRandom;           // radius
+    double width, height; Span widthRandom, heightRandom;
+    double opacity; Span opacityRandom;
+    double colour[3], colourEnd[3];
+    double hue, saturation, value;          // degrees, times, times
+    Span hueRandom, saturationRandom, valueRandom;
+    double flicker;
+    double rotation, spin; Span rotationRandom, spinRandom;     // degrees, degrees per frame
+    bool flipH, flipV;                      // half of them
     double glow;                            // 0 = covers what is behind, 1 = only adds light
-    Look() : shape(eSoft), size(4.), sizeVary(0.5), sizeEnd(1.), colourVary(0.), opacity(1.), fadeIn(0.1), fadeOut(0.3), flicker(0.), spin(0.), glow(0.)
-    { for (int i = 0; i < 3; ++i) { colour[i] = colourEnd[i] = 1.; } }
+    // images: how many of each, 0 = not connected
+    double weight[kSprites];
+    int play, first, last;                  // see SpritePlay; frames of the images
+    bool loop;
+    Look() : shape(eSoft), size(4.), sizeRandom(.5, 1.5), width(1.), height(1.), opacity(1.), hue(0.), saturation(1.), value(1.), hueRandom(0., 0.), flicker(0.), rotation(0.), spin(0.),
+             rotationRandom(0., 360.), spinRandom(-1., 1.), flipH(false), flipV(false), glow(0.), play(0), first(1), last(1), loop(true)
+    { for (int i = 0; i < 3; ++i) { colour[i] = colourEnd[i] = 1.; } for (int i = 0; i < kSprites; ++i) { weight[i] = 0.; } }
+
+    bool stretched() const { return (width != 1.) || (height != 1.) || !widthRandom.flat(1.) || !heightRandom.flat(1.); }
 };
 
+enum SpritePlay { ePlayNow = 0, ePlayBirth, ePlayRandom, ePlayStill };
+
 // one particle at a time of its life
-struct Seen { double size, alpha, rgb[3], roll; int variant; };
+struct Seen
+{
+    double size, width, height, alpha, rgb[3], roll, random;    // width, height: below 0 = flipped
+    int variant, sprite, frame;     // sprite: image input or -1, frame: of it
+    bool tinted;                    // the colours of the image go through 'tint'
+    float tint[9];
+};
 
 inline double
 ease(double x)
@@ -191,29 +326,305 @@ ease(double x)
     return x * x * (3. - 2. * x);
 }
 
-// u: 0..1 of the life, or -1: no beginning and no end
+// turns the hue (degrees) and changes the saturation of linear colours, brightness stays
+inline void
+hueSaturation(double hue, double saturation, float* m)
+{
+    const double a = hue * kPi2 / 360., c = std::cos(a), n = (1. - c) / 3., q = std::sin(a) / std::sqrt(3.);
+    const double t[9] = { c + n, n - q, n + q, n + q, c + n, n - q, n - q, n + q, c + n }, l[3] = { 0.2126, 0.7152, 0.0722 };
+    double g[3] = { 0., 0., 0. };
+    for (int j = 0; j < 3; ++j) { for (int k = 0; k < 3; ++k) { g[j] += l[k] * t[k * 3 + j]; } }
+    for (int i = 0; i < 3; ++i) { for (int j = 0; j < 3; ++j) { m[i * 3 + j] = (float)( g[j] + (t[i * 3 + j] - g[j]) * saturation ); } }
+}
+
+inline void
+through(const float* m, float* c)
+{
+    const float a = c[0], b = c[1], d = c[2];
+    for (int i = 0; i < 3; ++i) { c[i] = std::max(0.f, m[i * 3] * a + m[i * 3 + 1] * b + m[i * 3 + 2] * d); }
+}
+
+// u: 0..1 of the life, or -1: no beginning and no end. rested: age when it came to lie still, or below 0. now: the frame
 inline Seen
-lookAt(const Look& l, double u, double age, Rng r)
+lookAt(const Look& l, const Ramps& ramps, double u, double age, double life, double rested, double now, Rng r)
 {
     Seen s;
-    const double a = r.next(), b = r.both(), c = r.next(), d = r.both(), e = r.next(), k = u < 0. ? 0. : u;
+    const double a = r.next(), b = r.next(), c = r.next(), d = r.next(), e = r.next(), k = u < 0. ? 0. : u;
+    const double ra = r.next(), wa = r.next(), ha = r.next(), oa = r.next(), hu = r.next(), sa = r.next(), fh = r.next(), fv = r.next(), pick = r.next(), film = r.next();
+    s.random = ra;
     // more small ones than large ones
-    s.size = std::max( 0., l.size * ( 1. + l.sizeVary * (a * a * 2. - 1.) ) * ( 1. + (l.sizeEnd - 1.) * k ) );
-    s.alpha = l.opacity;
-    if (u >= 0.) {
-        if (l.fadeIn > 0.) { s.alpha *= ease(u / l.fadeIn); }
-        if (l.fadeOut > 0.) { s.alpha *= ease( (1. - u) / l.fadeOut ); }
-    }
+    s.size = std::max( 0., l.size * l.sizeRandom.at(a * a) * ramps.at(eRampSize, k, age) );
+    s.width = std::max( 0., l.width * l.widthRandom.at(wa) * ramps.at(eRampWidth, k, age) );
+    s.height = std::max( 0., l.height * l.heightRandom.at(ha) * ramps.at(eRampHeight, k, age) );
+    if ( l.flipH && (fh < 0.5) ) { s.width = -s.width; }
+    if ( l.flipV && (fv < 0.5) ) { s.height = -s.height; }
+    s.alpha = std::max( 0., l.opacity * l.opacityRandom.at(oa) * ramps.at(eRampOpacity, k, age) );
     if (l.flicker > 0.) {
         const double f = 0.5 + 0.25 * ( std::sin(age * (0.9 + c) + e * 40.) + std::sin(age * (2.1 + e * 1.7) + c * 40.) );
         s.alpha *= 1. - std::min(1., l.flicker) * f;
     }
-    const double v = 1. + l.colourVary * b;
+    const double v = std::max( 0., l.value * l.valueRandom.at(b) * ramps.at(eRampValue, k, age) );
     for (int i = 0; i < 3; ++i) { s.rgb[i] = std::max( 0., (l.colour[i] + (l.colourEnd[i] - l.colour[i]) * k) * v ); }
-    s.roll = e * kPi2 + l.spin * d * age * (kPi2 / 360.);
     s.variant = (int)(c * 8.) & 7;
+    // which image, and which frame of it
+    s.sprite = -1;
+    s.frame = 0;
+    if (l.shape == eImage) {
+        double all = 0.;
+        for (int i = 0; i < kSprites; ++i) { all += std::max(0., l.weight[i]); }
+        double x = pick * all;
+        for (int i = 0; (i < kSprites) && (all > 0.); ++i) {
+            const double w = std::max(0., l.weight[i]);
+            if (w > 0.) { s.sprite = i; }
+            if ( (x -= w) < 0. ) { break; }
+        }
+        const int first = std::min(l.first, l.last), n = std::abs(l.last - l.first) + 1;
+        if (l.play == ePlayNow) {
+            s.frame = (int)std::floor(now);
+        } else {
+            const int start = l.play == ePlayBirth ? 0 : (int)(film * n);
+            const long long f = start + ( l.play == ePlayStill ? 0 : (long long)std::floor( std::max(0., age) + 1e-6 ) );
+            s.frame = first + (int)( l.loop ? f % n : std::min( f, (long long)n - 1 ) );
+        }
+    }
+    // hue and saturation: of the colour, or of the image times the colour
+    const double hue = l.hue + l.hueRandom.at(hu) + ramps.at(eRampHue, k, age) * 360., sat = std::max( 0., l.saturation * l.saturationRandom.at(sa) * ramps.at(eRampSaturation, k, age) );
+    s.tinted = false;
+    if ( (hue != 0.) || (sat != 1.) ) {
+        hueSaturation(hue, sat, s.tint);
+        s.tinted = s.sprite >= 0;
+        if (!s.tinted) {
+            float o[3] = { (float)s.rgb[0], (float)s.rgb[1], (float)s.rgb[2] };
+            through(s.tint, o);
+            for (int i = 0; i < 3; ++i) { s.rgb[i] = o[i]; }
+        }
+    }
+    const double turned = rested >= 0. ? rested : age;
+    s.roll = ( l.rotation + l.rotationRandom.at(e) + l.spin * l.spinRandom.at(d) * ramps.way(eRampSpin, turned, life, 0.) ) * (kPi2 / 360.);
 
     return s;
+}
+
+// ---------------------------------------------------------------- what is known about a particle, for the passes
+inline float
+idFromBits(unsigned h)
+{
+    // a number that every program keeps as it is: no infinity, no denormal ones
+    const unsigned e = std::max( 1u, std::min(254u, (h >> 23) & 255u) ), b = (h & 0x80000000u) | (e << 23) | (h & 0x7fffffu);
+    float f;
+    std::memcpy(&f, &b, 4);
+
+    return f;
+}
+
+// the number for a name in ID mattes (MurmurHash3, public domain)
+inline float
+idOfName(const std::string& s)
+{
+    const size_t n = s.size();
+    unsigned h = 0;
+    const auto turn = [](unsigned x, int r) { return (x << r) | ( x >> (32 - r) ); };
+    for (size_t i = 0; i < n; i += 4) {
+        unsigned k = 0;
+        for (size_t j = i; j < std::min(n, i + 4); ++j) { k |= (unsigned)(unsigned char)s[j] << (8 * (j - i)); }
+        k = turn(k * 0xcc9e2d51u, 15) * 0x1b873593u;
+        h ^= k;
+        if (i + 4 <= n) { h = turn(h, 13) * 5u + 0xe6546b64u; }
+    }
+    h ^= (unsigned)n;
+    h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; h ^= h >> 16;
+
+    return idFromBits(h);
+}
+
+struct Info
+{
+    float id, life, age, speed, push[3], size, rotation, random, motion[2];
+    int sprite;     // 1.., 0 = a shape
+    Info() : id(0.f), life(0.f), age(0.f), speed(0.f), size(0.f), rotation(0.f), random(0.f), sprite(0) { push[0] = push[1] = push[2] = motion[0] = motion[1] = 0.f; }
+};
+
+inline float
+particleId(int seed, U64 node, long long a, long long b)
+{
+    return idFromBits( (unsigned)( mixBits(Rng(seed, a, b).s ^ node) >> 32 ) );
+}
+
+// how one particle looks, for the 3D renderer
+struct PartLook
+{
+    float roll, sx, sy;             // radians; width and height, below 0 = flipped
+    float tint[9];                  // of the colours of an image, when 'tinted'
+    bool tinted;
+    unsigned char variant;
+    int picture;                    // place in the list of images, or -1 = the shape
+    Info info;
+    PartLook() : roll(0.f), sx(1.f), sy(1.f), tinted(false), variant(0), picture(-1) { for (int i = 0; i < 9; ++i) { tint[i] = i % 4 ? 0.f : 1.f; } }
+};
+
+// a pixel of the passes: the front particle, and how much of the pixel each particle covers
+struct InfoPixel
+{
+    enum { N = 8 };
+    float id[N], cover[N];
+    int sprite[N], n;
+    Info front;
+    float frontAlpha;
+    InfoPixel() : n(0), frontAlpha(0.f) {}
+
+    void add(const Info& i, float c)
+    {
+        int least = 0;
+        for (int k = 0; k < n; ++k) {
+            if ( !std::memcmp(&id[k], &i.id, 4) ) {
+                cover[k] += c;
+
+                return;
+            }
+            if (cover[k] < cover[least]) { least = k; }
+        }
+        if (n < N) {
+            least = n++;
+        } else if (cover[least] >= c) {
+            return;
+        }
+        id[least] = i.id;
+        cover[least] = c;
+        sprite[least] = i.sprite;
+    }
+    // something in front of all of it
+    void under(float open) { for (int k = 0; k < n; ++k) { cover[k] *= open; } }
+
+    // the one in front that is really seen. Asked in the order from far to near
+    void nearer(const Info& i, float a)
+    {
+        if ( (a >= 0.25f) || (a > frontAlpha) ) {
+            front = i;
+            frontAlpha = a;
+        }
+    }
+
+    void finish()
+    {
+        float all = 0.f;
+        for (int i = 0; i < n; ++i) {
+            for (int k = i; (k > 0) && (cover[k] > cover[k - 1]); --k) { std::swap(cover[k], cover[k - 1]); std::swap(id[k], id[k - 1]); std::swap(sprite[k], sprite[k - 1]); }
+        }
+        for (int i = 0; i < n; ++i) { all += cover[i]; }
+        // particles that only add light can be more than a whole pixel
+        for (int i = 0; (all > 1.f) && (i < n); ++i) { cover[i] /= all; }
+    }
+};
+
+struct InfoImage
+{
+    int w, h;
+    std::vector<int> slot;                          // in its row, -1 = no particle
+    std::vector<std::vector<InfoPixel> > rows;
+    InfoImage() : w(0), h(0) {}
+    void clear(int W, int H) { w = W; h = H; slot.assign( (size_t)std::max(0, W) * std::max(0, H), -1 ); rows.assign( std::max(0, H), std::vector<InfoPixel>() ); }
+    InfoPixel& get(int x, int y)
+    {
+        int& s = slot[(size_t)y * w + x];
+        if (s < 0) { s = (int)rows[y].size(); rows[y].push_back( InfoPixel() ); }
+
+        return rows[y][s];
+    }
+    const InfoPixel* at(int x, int y) const
+    {
+        const int s = (x < 0) || (y < 0) || (x >= w) || (y >= h) ? -1 : slot[(size_t)y * w + x];
+
+        return s < 0 ? 0 : &rows[y][s];
+    }
+};
+
+enum Pass { ePassLife = 0, ePassAge, ePassSpeed, ePassMotion, ePassTurbulence, ePassSize, ePassRotation, ePassRandom, ePassSprite, ePassColour, ePassId, ePassSpriteId, ePasses };
+
+struct PassKind
+{
+    const char *name, *label, *hint, *plane;
+    int channels, parts;            // parts > 1: planes with a number behind the name
+    const char* channel[4];
+};
+
+inline const PassKind&
+passKind(int i)
+{
+    static const PassKind k[ePasses] = {
+        { "pass_life", "life", "0 at birth, 1 at the end.", "particle_life", 1, 0, { "A", "", "", "" } },
+        { "pass_age", "age", "Frames since the birth.", "particle_age", 1, 0, { "A", "", "", "" } },
+        { "pass_speed", "speed", "Units per frame.", "particle_speed", 1, 0, { "A", "", "", "" } },
+        { "pass_motion", "motion vectors", "Pixels to the next frame.", "motion", 2, 0, { "U", "V", "", "" } },
+        { "pass_turbulence", "turbulence", "How far and where to the air has pushed it.", "particle_turbulence", 3, 0, { "X", "Y", "Z", "" } },
+        { "pass_size", "size", "Radius.", "particle_size", 1, 0, { "A", "", "", "" } },
+        { "pass_rotation", "rotation", "Degrees, 0 to 360.", "particle_rotation", 1, 0, { "A", "", "", "" } },
+        { "pass_random", "random", "Its own number between 0 and 1, the same all its life.", "particle_random", 1, 0, { "A", "", "", "" } },
+        { "pass_sprite", "sprite number", "Which image it shows: 1 to 8, 0 = a shape.", "particle_sprite", 1, 0, { "A", "", "", "" } },
+        { "pass_colour", "id colour", "A flat colour for every particle.", "particle_colour", 3, 0, { "R", "G", "B", "" } },
+        { "pass_id", "id matte", "For the Cryptomatte node: pick single particles in the viewer, with soft edges and motion blur.", "particle_crypto", 4, 3, { "R", "G", "B", "A" } },
+        { "pass_sprite_id", "sprite id matte", "For the Cryptomatte node: pick all the particles that show the same image. Names: sprite1 to sprite8, shape.", "sprite_crypto", 4, 2, { "R", "G", "B", "A" } }
+    };
+
+    return k[i];
+}
+inline int passParts(int i) { return std::max(1, passKind(i).parts); }
+inline std::string
+passPlane(int i, int part)
+{
+    return passKind(i).parts ? std::string(passKind(i).plane) + "0" + (char)('0' + part) : std::string(passKind(i).plane);
+}
+
+// p: null = no particle
+inline void
+passValue(int pass, int part, const InfoPixel* p, float* o)
+{
+    o[0] = o[1] = o[2] = o[3] = 0.f;
+    if (!p) {
+        return;
+    }
+    const Info& f = p->front;
+    switch (pass) {
+    case ePassLife: o[0] = f.life; break;
+    case ePassAge: o[0] = f.age; break;
+    case ePassSpeed: o[0] = f.speed; break;
+    case ePassMotion: o[0] = f.motion[0]; o[1] = f.motion[1]; break;
+    case ePassTurbulence: for (int k = 0; k < 3; ++k) { o[k] = f.push[k]; } break;
+    case ePassSize: o[0] = f.size; break;
+    case ePassRotation: o[0] = f.rotation; break;
+    case ePassRandom: o[0] = f.random; break;
+    case ePassSprite: o[0] = (float)f.sprite; break;
+    case ePassColour: {
+        unsigned b;
+        std::memcpy(&b, &f.id, 4);
+        U64 h = mixBits(b);
+        for (int k = 0; k < 3; ++k, h >>= 16) { o[k] = 0.05f + 0.95f * (float)(h & 0xffff) / 65535.f; }
+        break;
+    }
+    case ePassId:
+        for (int k = 0; k < 2; ++k) {
+            const int i = part * 2 + k;
+            if (i < p->n) { o[k * 2] = p->id[i]; o[k * 2 + 1] = p->cover[i]; }
+        }
+        break;
+    case ePassSpriteId: {
+        float sum[kSprites + 1] = {};
+        for (int i = 0; i < p->n; ++i) { sum[std::max( 0, std::min(kSprites, p->sprite[i]) )] += p->cover[i]; }
+        static const std::array<float, kSprites + 1> ids = []() {
+            std::array<float, kSprites + 1> r;
+            for (int i = 0; i <= kSprites; ++i) { r[i] = idOfName( i ? std::string("sprite") + (char)('0' + i) : std::string("shape") ); }
+
+            return r;
+        }();
+        for (int k = 0; k < part * 2 + 2; ++k) {
+            const int m = (int)(std::max_element(sum, sum + kSprites + 1) - sum);
+            if ( !(sum[m] > 0.f) ) { break; }
+            if (k >= part * 2) { o[(k - part * 2) * 2] = ids[m]; o[(k - part * 2) * 2 + 1] = sum[m]; }
+            sum[m] = 0.f;
+        }
+        break;
+    }
+    default: break;
+    }
 }
 
 // ---------------------------------------------------------------- pictures of the shapes
@@ -386,14 +797,15 @@ spriteOf(int shape)
 
 // from an image: at(x, y, out) reads its pixels (premultiplied rgba). It is fitted, not stretched
 inline SpritePtr
-spriteFrom(int w, int h, const std::function<void (int, int, float*)>& at)
+spriteFrom(int w, int h, const std::function<void (int, int, float*)>& at, int limit = 512)
 {
     if ( (w < 1) || (h < 1) ) {
         return SpritePtr();
     }
     const int most = std::max(w, h);
     std::shared_ptr<Sprite> s = std::make_shared<Sprite>();
-    s->n = most > 256 ? 512 : (most > 128 ? 256 : 128);
+    s->n = 32;
+    while ( (s->n < limit) && (s->n < most) && (s->n < 512) ) { s->n *= 2; }
     const int n = s->n;
     std::vector<float> d( (size_t)n * n * 4, 0.f );
     const double k = (double)most / n;
@@ -441,12 +853,12 @@ struct Birth { long long frame; int index; double time, life; };
 struct Emission
 {
     std::function<double (double)> amount;  // how many are seen at the same time, at a frame
-    double life, lifeVary;                  // frames, 0..1
+    double life; Span lifeRandom;           // frames, times
     double start;                           // first frame
     bool before;                            // it was already going before the first frame
     int burst;                              // that many at once at the first frame
     int seed;
-    Emission() : life(50.), lifeVary(0.3), start(1.), before(false), burst(0), seed(1) {}
+    Emission() : life(50.), lifeRandom(.7, 1.3), start(1.), before(false), burst(0), seed(1) {}
 };
 
 // the particles that live at 'time', in the order of their birth
@@ -454,15 +866,15 @@ inline std::vector<Birth>
 births(const Emission& e, double time)
 {
     std::vector<Birth> r;
-    const double life = std::max(1., e.life), vary = std::max( 0., std::min(1., e.lifeVary) );
+    const double life = std::max(1., e.life), lo = std::max( 0., std::min(e.lifeRandom.lo, e.lifeRandom.hi) ), hi = std::max( 0.01, std::max(e.lifeRandom.lo, e.lifeRandom.hi) );
     const int most = 2000000;
     const long long last = (long long)std::floor(time);
-    for (long long f = (long long)std::floor( time - life * (1. + vary) ); f <= last; ++f) {
+    for (long long f = (long long)std::floor( time - life * hi ); f <= last; ++f) {
         if ( !e.before && ( (double)(f + 1) <= e.start ) ) {
             continue;
         }
         Rng c(e.seed, f, -1);
-        const double rate = std::max( 0., e.amount( (double)f ) ) / life;
+        const double rate = std::max( 0., e.amount( (double)f ) ) / ( life * (lo + hi) * 0.5 );
         const int n = (int)std::min( (double)most, std::floor( rate + c.next() ) );
         for (int i = 0; i < n; ++i) {
             Rng g(e.seed, f, i);
@@ -470,7 +882,7 @@ births(const Emission& e, double time)
             b.frame = f;
             b.index = i;
             b.time = f + (i + g.next()) / n;
-            b.life = life * ( 1. + vary * g.both() );
+            b.life = std::max( 0.01, life * ( lo + (hi - lo) * g.next() ) );
             if ( (b.time <= time) && (time < b.time + b.life) && ( e.before || (b.time >= e.start) ) && ( (int)r.size() < most ) ) { r.push_back(b); }
         }
     }
@@ -481,13 +893,32 @@ births(const Emission& e, double time)
             b.frame = (long long)std::floor(e.start);
             b.index = -1 - i;
             b.time = e.start;
-            b.life = life * ( 1. + vary * g.both() );
+            b.life = std::max( 0.01, life * ( lo + (hi - lo) * g.next() ) );
             if (time < b.time + b.life) { r.push_back(b); }
         }
     }
 
     return r;
 }
+
+// particles that are always there: with ramps they live too, one life after the other, each beginning at another time
+struct Cycle { double age, life, u; long long number; };
+
+inline Cycle
+cycleOf(const Emission& e, int i, double time)
+{
+    Rng g(e.seed, i, 333);
+    Cycle c;
+    c.life = std::max( 1., e.life * e.lifeRandom.at( g.next() ) );
+    const double t = time + g.next() * c.life;
+    c.number = (long long)std::floor(t / c.life);
+    c.age = t - c.number * c.life;
+    c.u = c.age / c.life;
+
+    return c;
+}
+// they come and go softly
+inline double cycleFade(double u) { return ease(u / 0.12) * ease( (1. - u) / 0.12 ); }
 
 // from the middle of a box to its sides: fades before they jump to the other side
 inline double
@@ -504,17 +935,34 @@ struct Dot
     float x, y, r;          // pixels
     float mx, my;           // the way while the shutter is open, centred on x, y
     float rgb[3], alpha, glow, roll, depth;
-    int variant;
+    float sx, sy;           // width and height, below 0 = flipped
+    int variant, sprite;    // sprite: place in the list, or -1 = soft dot
+    int tint, info;         // place in the lists, or -1
+    Dot() : x(0.f), y(0.f), r(1.f), mx(0.f), my(0.f), alpha(1.f), glow(0.f), roll(0.f), depth(0.f), sx(1.f), sy(1.f), variant(0), sprite(-1), tint(-1), info(-1) { rgb[0] = rgb[1] = rgb[2] = 1.f; }
 };
 
-// adds the dots, in their order, to rgba (premultiplied, w x h, its first pixel is at x0, y0)
+struct Drawing
+{
+    std::vector<Dot> dots;                          // far first
+    std::vector<SpritePtr> sprites;
+    std::vector<std::array<float, 9> > tints;
+    std::vector<Info> infos;
+    float pivot[2];                                 // of the pictures, -1..1: this point sits on the particle
+    Drawing() { pivot[0] = pivot[1] = 0.f; }
+};
+
+// adds the dots, in their order, to rgba (premultiplied, w x h, its first pixel is at x0, y0; or null).
+// seen: for the passes, or null
 inline void
-drawDots(const std::vector<Dot>& dots, const Sprite* sprite, float* rgba, int w, int h, int x0, int y0, const ParallelFor& pf)
+drawDots(const Drawing& g, float* rgba, int w, int h, int x0, int y0, const ParallelFor& pf, InfoImage* seen = 0)
 {
     // bands of rows, each with the dots that touch it
     const int B = 32, bands = (h + B - 1) / B;
+    const std::vector<Dot>& dots = g.dots;
     std::vector<std::vector<int> > in(bands);
-    const auto reach = [&](const Dot& d) { return (d.r < 1.f ? 1.f : d.r) * 1.5f + 1.5f; };
+    const float off = 1.f + std::max( std::fabs(g.pivot[0]), std::fabs(g.pivot[1]) );
+    if (seen) { seen->clear(w, h); }
+    const auto reach = [&](const Dot& d) { const float r = d.sprite < 0 ? d.r : d.r * std::max( std::fabs(d.sx), std::fabs(d.sy) ) * off; return (r < 1.f ? 1.f : r) * 1.5f + 1.5f; };
     for (size_t i = 0; i < dots.size(); ++i) {
         const Dot& d = dots[i];
         const float q = reach(d), ry = q + 0.5f * std::fabs(d.my), rx = q + 0.5f * std::fabs(d.mx);
@@ -529,26 +977,41 @@ drawDots(const std::vector<Dot>& dots, const Sprite* sprite, float* rgba, int w,
             const int ya = band * B, yb = std::min(h, ya + B);
             for (size_t q = 0; q < in[band].size(); ++q) {
                 const Dot& d = dots[in[band][q]];
+                const Sprite* const sprite = d.sprite >= 0 ? g.sprites[d.sprite].get() : 0;
+                const float* const tone = d.tint >= 0 ? g.tints[d.tint].data() : 0;
+                const float flat = std::sqrt( std::fabs(d.sx * d.sy) ), radius = d.r * flat;    // the same area
+                if ( !(radius > 0.f) ) {
+                    continue;
+                }
                 const float len = std::sqrt(d.mx * d.mx + d.my * d.my), size = reach(d), cover = 1.f - d.glow;
                 const float rx = size + 0.5f * std::fabs(d.mx), ry = size + 0.5f * std::fabs(d.my);
                 const int xa = std::max( 0, (int)std::floor(d.x - rx - x0) ), xb = std::min( w - 1, (int)std::ceil(d.x + rx - x0) );
                 const int y1 = std::max( ya, (int)std::floor(d.y - ry - y0) ), y2 = std::min( yb - 1, (int)std::ceil(d.y + ry - y0) );
-                const auto put = [&](float* o, const float* c, float a) {
+                const auto put = [&](int x, int y, float* o, float* c, float a) {
                     // c: colour times alpha
                     const float k = 1.f - a * cover;
-                    for (int e = 0; e < 3; ++e) { o[e] = o[e] * k + c[e]; }
-                    o[3] = o[3] * k + a * cover;
+                    if (rgba) {
+                        if (tone) { through(tone, c); }
+                        for (int e = 0; e < 3; ++e) { o[e] = o[e] * k + c[e]; }
+                        o[3] = o[3] * k + a * cover;
+                    }
+                    if ( seen && (d.info >= 0) && (a > 0.004f) ) {
+                        InfoPixel& p = seen->get(x, y);
+                        p.under(k);
+                        p.add(g.infos[d.info], a);
+                        p.nearer(g.infos[d.info], a);
+                    }
                 };
-                if ( !sprite || (d.r < 1.5f) ) {
+                if ( !sprite || (radius < 1.5f) ) {
                     // soft dot along its way: exact. Dots smaller than a pixel lose strength instead of growing
-                    const float s2 = 0.25f * d.r * d.r, g2 = s2 + 0.16f, s = std::sqrt(g2), ux = len > 0.f ? d.mx / len : 1.f, uy = len > 0.f ? d.my / len : 0.f;
+                    const float s2 = 0.25f * radius * radius, g2 = s2 + 0.16f, s = std::sqrt(g2), ux = len > 0.f ? d.mx / len : 1.f, uy = len > 0.f ? d.my / len : 0.f;
                     const float full = d.alpha * s2 / g2, i2 = 0.5f / g2, e1 = 1.f / (s * 1.41421356f);
-                    const float white[4] = { 1.f, 1.f, 1.f, 1.f }, *tint = sprite ? &sprite->mean[(d.variant % sprite->variants) * 4] : white;
+                    const float white[4] = { 1.f, 1.f, 1.f, 1.f }, *mean = sprite ? &sprite->mean[(d.variant % sprite->variants) * 4] : white;
                     const float along = len > 0.05f ? s * 1.2533141f / len : 0.f;   // sqrt(pi / 2)
                     for (int y = y1; y <= y2; ++y) {
-                        float* o = rgba + ( (size_t)y * w + xa ) * 4;
+                        float* o = rgba ? rgba + ( (size_t)y * w + xa ) * 4 : 0;
                         const float dy = y + y0 + 0.5f - d.y;
-                        for (int x = xa; x <= xb; ++x, o += 4) {
+                        for (int x = xa; x <= xb; ++x, o += rgba ? 4 : 0) {
                             const float dx = x + x0 + 0.5f - d.x, across = dx * uy - dy * ux, t = dx * ux + dy * uy;
                             float e = across * across * i2;
                             if (e > 6.f) {
@@ -565,21 +1028,21 @@ drawDots(const std::vector<Dot>& dots, const Sprite* sprite, float* rgba, int w,
                                 continue;
                             }
                             a = std::min(1.f, a);
-                            const float c[3] = { d.rgb[0] * a * tint[0], d.rgb[1] * a * tint[1], d.rgb[2] * a * tint[2] };
-                            put( o, c, std::min(1.f, a * tint[3]) );
+                            float c[3] = { d.rgb[0] * a * mean[0], d.rgb[1] * a * mean[1], d.rgb[2] * a * mean[2] };
+                            put( x, y, o, c, std::min(1.f, a * mean[3]) );
                         }
                     }
                     continue;
                 }
-                const int level = sprite->levelFor(d.r), steps = len < 0.5f ? 1 : std::max( 2, std::min( 32, (int)std::ceil( len / std::max(0.75f, 0.3f * d.r) ) ) );
-                const float cs = std::cos(d.roll) / d.r, sn = std::sin(d.roll) / d.r;
+                const int level = sprite->levelFor(radius), steps = len < 0.5f ? 1 : std::max( 2, std::min( 32, (int)std::ceil( len / std::max(0.75f, 0.3f * radius) ) ) );
+                const float ix = 1.f / (d.r * d.sx), iy = 1.f / (d.r * d.sy), cs = std::cos(d.roll), sn = std::sin(d.roll);
                 for (int y = y1; y <= y2; ++y) {
-                    float* o = rgba + ( (size_t)y * w + xa ) * 4;
-                    for (int x = xa; x <= xb; ++x, o += 4) {
+                    float* o = rgba ? rgba + ( (size_t)y * w + xa ) * 4 : 0;
+                    for (int x = xa; x <= xb; ++x, o += rgba ? 4 : 0) {
                         float sum[4] = { 0.f, 0.f, 0.f, 0.f }, v[4];
                         for (int k = 0; k < steps; ++k) {
                             const float t = (k + 0.5f) / steps - 0.5f, dx = x + x0 + 0.5f - d.x - t * d.mx, dy = y + y0 + 0.5f - d.y - t * d.my;
-                            if ( sprite->get(level, d.variant, dx * cs + dy * sn, dy * cs - dx * sn, v) ) {
+                            if ( sprite->get(level, d.variant, (dx * cs + dy * sn) * ix + g.pivot[0], (dy * cs - dx * sn) * iy + g.pivot[1], v) ) {
                                 for (int e = 0; e < 4; ++e) { sum[e] += v[e]; }
                             }
                         }
@@ -587,10 +1050,14 @@ drawDots(const std::vector<Dot>& dots, const Sprite* sprite, float* rgba, int w,
                         if ( (a < 0.0005f) && (sum[0] + sum[1] + sum[2] <= 0.f) ) {
                             continue;
                         }
-                        const float g = d.alpha / steps, c[3] = { sum[0] * d.rgb[0] * g, sum[1] * d.rgb[1] * g, sum[2] * d.rgb[2] * g };
-                        put(o, c, a);
+                        const float f = d.alpha / steps;
+                        float c[3] = { sum[0] * d.rgb[0] * f, sum[1] * d.rgb[1] * f, sum[2] * d.rgb[2] * f };
+                        put(x, y, o, c, a);
                     }
                 }
+            }
+            if (seen) {
+                for (int y = ya; y < yb; ++y) { for (InfoPixel& p : seen->rows[y]) { p.finish(); } }
             }
         }
     }, bands);
@@ -640,6 +1107,27 @@ preset(bool threeD, int i)
     } };
 
     return p[threeD ? 1 : 0][i];
+}
+
+// what the ramps over the life of a preset look like (empty = flat). Particles that are always there have none
+inline Points
+presetRamp(const Preset& p, int ramp)
+{
+    Points r;
+    if (p.from == 0) {
+        return r;
+    }
+    if (ramp == eRampOpacity) {
+        if (p.fadeIn > 0.) { r.push_back( std::make_pair(0., 0.) ); }
+        r.push_back( std::make_pair(p.fadeIn, 1.) );
+        if (1. - p.fadeOut > p.fadeIn) { r.push_back( std::make_pair(1. - p.fadeOut, 1.) ); }
+        r.push_back( std::make_pair(1., 0.) );
+    } else if ( (ramp == eRampSize) && (p.sizeEnd != 1.) ) {
+        r.push_back( std::make_pair(0., 1.) );
+        r.push_back( std::make_pair(1., p.sizeEnd) );
+    }
+
+    return r;
 }
 } // namespace APFXParticles
 

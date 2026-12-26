@@ -3,6 +3,7 @@
 #include "tools/apfx_test/minihost.h"
 #include <chrono>
 #include <cstdio>
+#include <set>
 using mini::Img;
 using mini::Plugin;
 namespace P = APFXParticles;
@@ -139,31 +140,141 @@ main(int argc, char** argv)
     }
     // ---- motion blur keeps the light
     {
-        std::vector<P::Dot> d(1);
-        P::Dot& q = d[0];
-        q.x = 200.3f; q.y = 150.7f; q.r = 5; q.rgb[0] = q.rgb[1] = q.rgb[2] = 1; q.alpha = .001f; q.alpha = 1; q.glow = 1; q.roll = 0; q.variant = 0; q.depth = 0;
+        P::Drawing g;
+        g.dots.resize(1);
+        g.sprites.push_back( P::spriteOf(3) );
+        P::Dot& q = g.dots[0];
+        q.x = 200.3f; q.y = 150.7f; q.r = 5; q.glow = 1;
         const P::ParallelFor one = [](const std::function<void (int, int)>& f, int n) { f(0, n); };
-        for (int shape : { 0, 3 }) {
+        const auto light = [&]() { std::vector<float> a(400 * 300 * 4, 0.f); P::drawDots(g, a.data(), 400, 300, 0, 0, one); double s = 0; for (size_t i = 0; i < a.size(); i += 4) { s += a[i]; } return s; };
+        for (int shape : { -1, 0 }) {
             double s[3];
+            q.sprite = shape;
             for (int k = 0; k < 3; ++k) {
                 q.mx = k == 0 ? 0 : 60; q.my = k == 2 ? 40 : 0;
-                std::vector<float> a(400 * 300 * 4, 0.f);
-                P::drawDots(d, shape ? P::spriteOf(shape).get() : nullptr, a.data(), 400, 300, 0, 0, one);
-                s[k] = 0;
-                for (size_t i = 0; i < a.size(); i += 4) { s[k] += a[i]; }
+                s[k] = light();
             }
-            check(shape ? "motion blur keeps the light: picture" : "motion blur keeps the light: soft dot", std::fabs(s[1] / s[0] - 1) < .03 && std::fabs(s[2] / s[0] - 1) < .03, s[2] / s[0]);
+            check(shape == 0 ? "motion blur keeps the light: picture" : "motion blur keeps the light: soft dot", std::fabs(s[1] / s[0] - 1) < .03 && std::fabs(s[2] / s[0] - 1) < .03, s[2] / s[0]);
         }
-        q.mx = q.my = 0;
-        double s[2];
-        for (int k = 0; k < 2; ++k) {
-            q.r = k ? .3f : 3.f;
-            std::vector<float> a(400 * 300 * 4, 0.f);
-            P::drawDots(d, nullptr, a.data(), 400, 300, 0, 0, one);
-            s[k] = 0;
-            for (size_t i = 0; i < a.size(); i += 4) { s[k] += a[i]; }
+        q.mx = q.my = 0; q.sprite = -1;
+        q.r = 3; const double a = light();
+        q.r = .3f; const double b = light();
+        check("tiny ones fade instead of growing", std::fabs(b / a * 100 - 1) < .1, b / a * 100);
+        // wide and turned: the same as high
+        q.sprite = 0; q.r = 12; q.sx = 2; const double w = light();
+        q.sx = 1; const double n = light();
+        check("twice as wide = twice the light", std::fabs(w / n - 2) < .02, w / n);
+    }
+    // ---- images: how many of each, colours, frames, flips
+    {
+        Img red(64, 64), blue(64, 64), empty(W, H);
+        for (int i = 0; i < 64 * 64; ++i) { red.d[i * 4] = red.d[i * 4 + 3] = 1; blue.d[i * 4 + 2] = blue.d[i * 4 + 3] = 1; }
+        Plugin p(so, id);
+        make(p, 4, &o);
+        p.image("Image1", &red); p.changed("Image1", kOfxTypeClip);
+        p.image("Image3", &blue); p.changed("Image3", kOfxTypeClip);
+        p.set("output", 1); p.set("glow", 1); p.set("amount", 3000); p.set("point", 960, 540); p.set("area", 400); p.set("size", 4); p.set("sizeRandom", 1, 1); p.set("flicker", 0);
+        p.set("colour", 1, 1, 1); p.set("colourEnd", 1, 1, 1); p.set("valueRandom", 1, 1); p.set("shutter", 0); p.set("streak", 0); p.set("weight1", 3); p.set("speed", 0); p.set("gravity", 0);
+        const double t0 = now();
+        check("images: renders", p.render(60, 0, 0, W, H) == 0, now() - t0);
+        check("images: 3 to 1", std::fabs(total(o, 0) / total(o, 2) - 3) < .5 && total(o, 1) == 0, total(o, 0) / total(o, 2));
+        p.set("weight3", 0); p.set("hue", 120);
+        p.render(60, 0, 0, W, H);
+        check("images: red turned by 120 degrees is green", total(o, 1) > 100 && total(o, 0) < total(o, 1) * .01 && total(o, 2) < total(o, 1) * .01, total(o, 0) / total(o, 1));
+        p.set("hue", 0); p.set("hueRandom", -180, 180);
+        p.render(60, 0, 0, W, H);
+        check("images: every hue", total(o, 0) > 100 && std::fabs(total(o, 1) / total(o, 0) - 1) < 1 && total(o, 2) > 100, total(o, 1) / total(o, 0));
+        p.set("hueRandom", 0, 0); p.set("saturation", 0);
+        p.render(60, 0, 0, W, H);
+        check("images: grey without saturation", std::fabs(total(o, 1) / total(o, 0) - 1) < 1e-4, total(o, 1) / total(o, 0));
+        // sequence: every frame has its own brightness
+        p.set("saturation", 1);
+        std::map<int, Img> film;
+        std::set<int> asked;
+        for (int f = 1; f <= 40; ++f) { Img m(64, 64); for (int i = 0; i < 64 * 64; ++i) { m.d[i * 4] = f; m.d[i * 4 + 3] = 1; } film[f] = m; }
+        p.sequence("Image1", &film[1], 1, 40, [&](double t) { asked.insert( (int)t ); return &film.at( (int)t ); });
+        Img age(W, H, 1), sprite(W, H, 1), idm(W, H, 4), idn(W, H, 4), ido(W, H, 4), life(W, H, 1), size(W, H, 1);
+        p.layer("particle_age", "A", &age); p.layer("particle_life", "A", &life); p.layer("particle_size", "A", &size); p.layer("particle_sprite", "A", &sprite);
+        p.layer("particle_crypto00", "RGBA", &idm); p.layer("particle_crypto01", "RGBA", &idn); p.layer("particle_crypto02", "RGBA", &ido);
+        p.planes.push_back(kFnOfxImagePlaneColour);
+        p.set("play", 1); p.set("firstImage", 1); p.set("lastImage", 40); p.set("glow", 0); p.set("opacity", 1); p.set("amount", 300); p.set("size", 8); p.set("life", 30); p.set("loop", 0);
+        p.set("rotationRandom", 0, 0); p.set("spin", 0);
+        auto& ramp = p.desc.p.at("rampLife")->curves;
+        ramp[P::eRampOpacity] = { { 0, 1 }, { 1, 1 } };
+        ramp[P::eRampSize] = { { 0, .2 }, { 1, 1 } };
+        p.render(60, 0, 0, W, H);
+        double worst = 0, worstSize = 0, cover = 0; int n = 0;
+        for (int i = 0; i < W * H; ++i) {
+            if ( (idm.d[i * 4 + 1] > .999f) && (o.d[i * 4 + 3] > .999f) ) {
+                ++n;
+                worst = std::max( worst, std::fabs( o.d[i * 4] - std::min(40., 1 + std::floor( (double)age.d[i] + 1e-4 )) ) );
+                worstSize = std::max( worstSize, std::fabs( size.d[i] - 8 * (.2 + .8 * life.d[i]) ) );
+            }
+            cover = std::max( cover, std::fabs( (double)idm.d[i * 4 + 1] + idm.d[i * 4 + 3] + idn.d[i * 4 + 1] + idn.d[i * 4 + 3] + ido.d[i * 4 + 1] + ido.d[i * 4 + 3] - o.d[i * 4 + 3] ) );
         }
-        check("tiny ones fade instead of growing", std::fabs(s[1] / s[0] * 100 - 1) < .1, s[1] / s[0] * 100);
+        check("sequence: every particle plays it from its birth", n > 1000 && worst < .01, worst);
+        check("sequence: only frames that are seen are read", asked.size() <= 41 && *asked.begin() == 1, (double)asked.size());
+        check("ramp: size over life", worstSize < .05, worstSize);
+        check("id matte: covers what the alpha covers", cover < .02, cover);
+        // the same particle has the same number later
+        std::set<unsigned> a, b;
+        const auto ids = [&](std::set<unsigned>& r) { for (int i = 0; i < W * H; ++i) { if (idm.d[i * 4 + 1] > .5f) { unsigned u; memcpy(&u, &idm.d[i * 4], 4); r.insert(u); } } };
+        ids(a);
+        p.render(63, 0, 0, W, H);
+        ids(b);
+        int same = 0;
+        for (unsigned u : a) { same += b.count(u); }
+        check("id: stays the same", same > (int)a.size() * .75 && same < (int)a.size(), (double)same / a.size());
+        // age ramp
+        ramp[P::eRampSize] = { { 0, 1 }, { 1, 1 } };
+        p.desc.p.at("rampAge")->curves[P::eRampSize] = { { 0, 0 }, { 1, 1 } };
+        p.set("rampFrames", 40);
+        p.render(60, 0, 0, W, H);
+        worstSize = 0;
+        for (int i = 0; i < W * H; ++i) { if (idm.d[i * 4 + 1] > .9f) { worstSize = std::max( worstSize, std::fabs( size.d[i] - 8. * std::min(1.f, age.d[i] / 40) ) ); } }
+        check("ramp: size over age", worstSize < .05, worstSize);
+    }
+    // ---- the ID mattes in the node that reads them
+    {
+        Plugin p(so, id);
+        make(p, 8, &o);
+        p.set("output", 1); p.set("size", 14);
+        Img a(W, H), b(W, H), c(W, H), out(W, H);
+        std::string n[3] = { p.layer("particle_crypto00", "RGBA", &a), p.layer("particle_crypto01", "RGBA", &b), p.layer("particle_crypto02", "RGBA", &c) };
+        p.planes.push_back(kFnOfxImagePlaneColour);
+        p.render(20, 0, 0, W, H);
+        Plugin q(so, "com.aguapanelafx.APFX.Cryptomatte");
+        q.image("Source", &o); q.image("Output", &out);
+        mini::Clip& src = *q.desc.clips.at("Source");
+        Img* l[3] = { &a, &b, &c };
+        for (int i = 0; i < 3; ++i) { src.layers[n[i]] = l[i]; src.props.S(kFnOfxImageEffectPropComponentsPresent, n[i], i); }
+        q.project(W, H);
+        q.create();
+        // pick the first whole one
+        unsigned bits = 0; double area = 0;
+        for (int i = 0; i < W * H && !bits; ++i) { if (a.d[i * 4 + 1] > .99f) { memcpy(&bits, &a.d[i * 4], 4); } }
+        for (int i = 0; i < W * H; ++i) { for (Img* m : l) { for (int k = 0; k < 4; k += 2) { unsigned u; memcpy(&u, &m->d[i * 4 + k], 4); if (u == bits) { area += m->d[i * 4 + k + 1]; } } } }
+        char t[16];
+        snprintf(t, 16, "<%08x>", bits);
+        q.setText("matteList", t);
+        q.render(20, 0, 0, W, H);
+        check("id matte: the node takes one particle out", bits && area > 50 && std::fabs(total(out, 3) / area - 1) < 1e-3, area);
+    }
+    // ---- whole frame with a ramp: they live, nothing jumps, as many as before
+    {
+        Plugin p(so, id);
+        make(p, 0, &o);
+        p.set("output", 1); p.set("size", 8); p.set("flicker", 0);
+        p.desc.p.at("rampLife")->curves[P::eRampSize] = { { 0, .5 }, { 1, 1.5 } };
+        double lo = 1e30, hi = 0, jump = 0;
+        for (int t = 30; t <= 600; t += 95) {
+            p.render(t, 0, 0, W, H); const double s = total(o, 0); lo = std::min(lo, s); hi = std::max(hi, s);
+            p.image("Output", &o2); p.render(t + 1, 0, 0, W, H); p.image("Output", &o);
+            double e = 0; for (size_t i = 0; i < o.d.size(); i += 4) { e += std::fabs(o.d[i] - o2.d[i]); }
+            jump = std::max(jump, e / s);
+        }
+        check("whole frame with a ramp: equally dense (most / least)", hi / lo < 1.35, hi / lo);
+        check("whole frame with a ramp: no jumps (change from frame to frame)", jump < .5, jump);
     }
     // ---- a lot of them
     {

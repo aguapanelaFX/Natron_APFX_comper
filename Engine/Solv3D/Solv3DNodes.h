@@ -61,6 +61,8 @@ struct Solv3DTexRef
 {
     EffectInstanceWPtr effect;
     std::shared_ptr<Solv3D::TexImage> image; // texture file of the geometry (no node), used when effect is empty
+    bool fixedFrame = false;    // the image at 'frame', whatever the time is (sequences on particles)
+    double frame = 0.;
 };
 
 // transform knobs shared by the 3D nodes: transform order, rotation order, translate / rotate / scale /
@@ -804,7 +806,7 @@ public:
     virtual std::string getPluginID() const OVERRIDE FINAL WARN_UNUSED_RETURN { return PLUGINID_SOLV3D_PARTICLES; }
     virtual std::string getPluginLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN { return "Particles3D"; }
     virtual std::string getPluginDescription() const OVERRIDE FINAL WARN_UNUSED_RETURN;
-    enum Input { eGeo = 0, eCam, eImg, eCollide, eInputs };
+    enum Input { eGeo = 0, eCam, eCollide, eImg, eInputs = eImg + 8 };
     virtual int getNInputs() const OVERRIDE FINAL WARN_UNUSED_RETURN { return eInputs; }
     virtual std::string getInputLabel(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual std::string getInputHint(int i) const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -815,8 +817,9 @@ public:
     virtual void onKnobsLoaded() OVERRIDE FINAL { refresh(); }
 
 private:
-    enum Number { eAmount = 0, eSize, eSizeVary, eOpacity, eWidth, eSpread, eSpeed, eSpeedVary, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eInherit,
-                  eLife, eLifeVary, eStart, eFadeIn, eFadeOut, eSizeEnd, eColourVary, eGlow, eFlicker, eSpin, eShutter, eStreak, eLit, eGround, eBounce, eFriction, eCount };
+    enum Number { eAmount = 0, eSize, eWidth, eHeight, eOpacity, eArea, eSpread, eSpeed, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eInherit, eLife, eStart, eHue, eSaturation, eValue,
+                  eGlow, eFlicker, eRotation, eSpin, eShutter, eStreak, eLit, eGround, eBounce, eFriction, eRampFrames, eCount };
+    enum Spans { eSizeSpan = 0, eWidthSpan, eHeightSpan, eOpacitySpan, eLifeSpan, eSpeedSpan, eTurbulenceSpan, eRotationSpan, eSpinSpan, eHueSpan, eSaturationSpan, eValueSpan, eSpans };
 
     virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE FINAL;
     double at(Number n, double t) const;
@@ -824,10 +827,16 @@ private:
     void refresh();
 
     KnobChoiceWPtr _preset, _from, _shape, _collide, _hit;
-    KnobDoubleWPtr _d[eCount], _direction, _wind;
-    KnobBoolWPtr _normal, _before;
-    KnobIntWPtr _seed, _burst;
+    bool images() const;
+    void setCurve(int which, int ramp, const std::vector<std::pair<double, double> >& points);
+
+    KnobChoiceWPtr _play, _rampOf, _rampShape;
+    KnobDoubleWPtr _d[eCount], _span[eSpans], _weight[8], _direction, _wind, _offset, _offsetRandom, _pivot;
+    KnobBoolWPtr _normal, _before, _align, _flipH, _flipV, _loop;
+    KnobIntWPtr _seed, _burst, _firstImage, _lastImage;
     KnobColorWPtr _colour, _colourEnd;
+    KnobButtonWPtr _rampSet;
+    std::weak_ptr<KnobParametric> _ramps[2];   // over the life, over the age
     Solv3DXformKnobs _xf;
     Solv3DGeoKnobs _geo;
 
@@ -943,6 +952,7 @@ private:
     KnobDoubleWPtr _aoDistance, _dispDetail;
     KnobBoolWPtr _aovDepth, _aovShadow, _aovPosition, _aovNormal, _aovUV, _aovMotion;
     KnobBoolWPtr _aovPass[7]; // base, specular, reflection, coat, emission, albedo, material
+    KnobBoolWPtr _particlePass[16]; // see APFXParticles::Pass
     KnobDoubleWPtr _filterWidth, _ambient, _shutter, _shutterCustom;
     KnobIntWPtr _overscan, _mbSamples;
     KnobBoolWPtr _texFilter, _transparency, _zBuffer, _shutterFromCam, _applyDistortion, _dof;

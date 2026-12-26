@@ -34,6 +34,7 @@ parallel(size_t n, int threads, const std::function<void(size_t, size_t)>& f)
 struct Body
 {
     double p[3], v[3];          // place, way per frame
+    double push[3];             // by the turbulence
     double age, rest;           // rest: age when it came to lie still (< 0: it flies)
     bool gone;
 };
@@ -77,17 +78,24 @@ struct Flight
         return true;
     }
 
-    // born at 'birth' in p with speed v
-    Body fly(const double* p0, const double* v0, double birth, double time) const
+    // born at 'birth' in p with speed v. turb: its own part of the turbulence
+    Body fly(const double* p0, const double* v0, double birth, double time, double life, double turb) const
     {
         Body b;
         b.age = time - birth;
         b.rest = -1.;
         b.gone = false;
+        b.push[0] = b.push[1] = b.push[2] = 0.;
+        // the ramp of the speed is for the speed they leave with: until they hit something
+        const auto go = [&](const double* p, const double* v, double from, double now, double* o, double* pushed) {
+            const double a = now - birth;
+            P::travel(s.air, p, v, now - from, now, o, (from == birth) && s.ramps.on(P::eRampSpeed) ? s.ramps.way(P::eRampSpeed, a, life, s.air.drag) : -1.,
+                      turb * s.ramps.at(P::eRampTurbulence, a / life, a), pushed);
+        };
         const auto simple = [&](const double* p, const double* v, double from) {
             double q[3];
-            P::travel(s.air, p, v, time - from, time, b.p);
-            P::travel(s.air, p, v, time - from + 0.25, time + 0.25, q);
+            go(p, v, from, time, b.p, b.push);
+            go(p, v, from, time + 0.25, q, nullptr);
             for (int k = 0; k < 3; ++k) { b.v[k] = (q[k] - b.p[k]) * 4.; }
         };
         if (!s.ground && !s.walls) {
@@ -100,7 +108,7 @@ struct Flight
         for (double t = birth; t < time; ) {
             const double next = std::min(time, t + 1.);
             double q[3], at[3], n[3], part = 0.;
-            P::travel(s.air, p, v, next - from, next, q);
+            go(p, v, from, next, q, nullptr);
             if ( !meets(a, q, at, n, &part) ) {
                 for (int k = 0; k < 3; ++k) { a[k] = q[k]; }
                 t = next;
@@ -196,7 +204,8 @@ makeParticles(const ParticleSettings& s, double time)
 {
     std::shared_ptr<Splats> o = std::make_shared<Splats>();
     const Flight flight = { s };
-    const auto store = [&](size_t i, const double* p, const double* v, const P::Seen& l) {
+    std::vector<std::pair<int, int> > shown;
+    const auto store = [&](size_t i, const double* p, const double* v, const P::Seen& l, const P::Info& known) {
         const float sd = (float)(l.size * 0.5);
         float* r = &o->rot[i * 4];
         r[0] = 1.f; r[1] = r[2] = r[3] = 0.f;
@@ -207,9 +216,24 @@ makeParticles(const ParticleSettings& s, double time)
             o->color[i * 3 + k] = (float)l.rgb[k];
         }
         o->alpha[i] = (float)std::max( 0., std::min(1., l.alpha) );
-        o->roll[i] = (float)std::fmod(l.roll, P::kPi2);
-        o->variant[i] = (unsigned char)l.variant;
         const double speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        P::PartLook& k = o->looks[i];
+        k.roll = (float)std::fmod(l.roll, P::kPi2);
+        k.variant = l.sprite < 0 ? (unsigned char)l.variant : 0;
+        k.sx = (float)l.width;
+        k.sy = (float)l.height;
+        k.tinted = l.tinted;
+        if (l.tinted) { std::copy(l.tint, l.tint + 9, k.tint); }
+        // the image: first its number and frame, made a place in the list at the end
+        k.picture = -1;
+        shown[i] = std::make_pair(l.sprite, l.frame);
+        k.info = known;
+        k.info.speed = (float)speed;
+        k.info.size = (float)l.size;
+        const double turn = l.roll * 360. / P::kPi2;
+        k.info.rotation = (float)( turn - std::floor(turn / 360.) * 360. );
+        k.info.random = (float)l.random;
+        k.info.sprite = l.sprite + 1;
         if ( (s.streak > 0.) && (speed > 1e-9) ) {
             // longer the way it flies: x of the splat turned to the direction
             const double L = speed * s.streak, x = v[0] / speed, y = v[1] / speed, z = v[2] / speed;
@@ -223,13 +247,13 @@ makeParticles(const ParticleSettings& s, double time)
     const auto room = [&](size_t n) {
         o->resize(n, 0);
         o->vel.assign(n * 3, 0.f);
-        o->roll.assign(n, 0.f);
-        o->variant.assign(n, 0);
+        o->looks.assign( n, P::PartLook() );
+        shown.assign( n, std::make_pair(-1, 0) );
     };
     const auto velocity = [](const ParticleSettings::Leave& l, const Vec3& dir, P::Rng& g, double* v) {
         const double m = std::sqrt( dot(dir, dir) ), a[3] = { m > 1e-9 ? dir.x / m : 0., m > 1e-9 ? dir.y / m : 1., m > 1e-9 ? dir.z / m : 0. };
         P::scatter(a, l.spread, g, v);
-        const double k = l.speed * std::max( 0., 1. + l.speedVary * g.both() );
+        const double k = l.speed * l.speedRandom.at( g.next() );
         for (int i = 0; i < 3; ++i) { v[i] *= k; }
     };
     const int seed = s.emission.seed;
@@ -238,30 +262,42 @@ makeParticles(const ParticleSettings& s, double time)
         const double w = std::max(1e-3, s.width), c[3] = { s.centre.x, s.centre.y, s.centre.z };
         const ParticleSettings::Leave leave = s.leave(s.emission.start);
         const double blown[2][3] = { { s.air.wind(time, 0), s.air.wind(time, 1), s.air.wind(time, 2) }, { s.air.wind(time + 0.25, 0), s.air.wind(time + 0.25, 1), s.air.wind(time + 0.25, 2) } };
+        // with a ramp, or images that play from the birth, they live: one life after the other
+        bool lives = s.ramps.any() || ( (s.look.shape == P::eImage) && (s.look.play == P::ePlayBirth) );
+        for (int k = 0; k < 3; ++k) { lives = lives || (s.look.colour[k] != s.look.colourEnd[k]); }
         room(n);
         parallel(n, s.threads, [&](size_t from, size_t to) {
             for (size_t i = from; i < to; ++i) {
-                P::Rng g(seed, (long long)i, 555);
+                P::Cycle y = { 0., 1., -1., 0 };
+                if (lives) { y = P::cycleOf(s.emission, (int)i, time); } else { y.age = time + P::Rng(seed, (long long)i, 556).next() * 1000.; }
+                P::Rng g(seed, (long long)i, 555 + 1000 * y.number);
                 const double p[3] = { g.next() * w, g.next() * w, g.next() * w };
                 double v[3], q[2][3];
                 velocity(leave, leave.direction, g, v);
-                P::Seen l = P::lookAt( s.look, -1., time + g.next() * 1000., P::Rng(seed, (long long)i, 777) );
+                P::Seen l = P::lookAt( s.look, s.ramps, y.u, y.age, y.life, -1., time, P::Rng(seed, (long long)i, 777 + 1000 * y.number) );
+                if (lives) { l.alpha *= P::cycleFade(y.u); }
+                const double go = lives ? s.ramps.way(P::eRampSpeed, y.age, y.life, 0.) : time, more = lives ? s.ramps.way(P::eRampSpeed, y.age + 0.25, y.life, 0.) - go : 0.25;
+                const double push = s.air.turbulence * s.turbulenceRandom.at( P::Rng(seed, (long long)i, 888 + 1000 * y.number).next() ) * s.ramps.at(P::eRampTurbulence, std::max(0., y.u), y.age);
+                P::Info info;
+                info.id = P::particleId(seed, s.node, (long long)i, y.number);
+                info.life = (float)std::max(0., y.u);
+                info.age = (float)(lives ? y.age : time - s.emission.start);
                 if (!s.emission.before) { l.alpha *= P::ease( (time - s.emission.start - g.next() * s.emission.life) / 6. ); }
                 double side = 1.;
                 for (int k = 0; k < 3; ++k) {
-                    const double x = p[k] + v[k] * time + blown[0][k];
+                    const double x = p[k] + v[k] * go + blown[0][k];
                     q[0][k] = P::wrapInto(x, c[k], w);
-                    q[1][k] = q[0][k] + v[k] * 0.25 + blown[1][k] - blown[0][k];
+                    q[1][k] = q[0][k] + v[k] * more + blown[1][k] - blown[0][k];
                     side = std::min( side, 0.5 - std::fabs(q[0][k] - c[k]) / w );
                 }
                 l.alpha *= P::ease(side / 0.1);
-                if (s.air.turbulence != 0.) {
+                if (push != 0.) {
                     const double z = 1. / std::max(1e-6, s.air.turbulenceSize);
                     for (int e = 0; e < 2; ++e) {
                         const double a[3] = { q[e][0] * z, q[e][1] * z, q[e][2] * z };
                         double t[3];
                         P::swirl(a, (time + e * 0.25) * s.air.turbulenceSpeed, t);
-                        for (int k = 0; k < 3; ++k) { q[e][k] += t[k] * s.air.turbulence; }
+                        for (int k = 0; k < 3; ++k) { q[e][k] += t[k] * push; if (e == 0) { info.push[k] = (float)(t[k] * push); } }
                     }
                 }
                 if (s.hasEye) {
@@ -269,7 +305,7 @@ makeParticles(const ParticleSettings& s, double time)
                     l.alpha *= P::ease( d / (0.03 * w) - 0.5 );
                 }
                 for (int k = 0; k < 3; ++k) { v[k] = (q[1][k] - q[0][k]) * 4.; }
-                store(i, q[0], v, l);
+                store(i, q[0], v, l, info);
             }
         });
     } else {
@@ -279,7 +315,7 @@ makeParticles(const ParticleSettings& s, double time)
         // the shape at quarter frames, straight between them; surfaces at up to 16 frames of the life
         std::map<long long, Mat4> places;
         std::map<long long, ParticleSurfacePtr> surfaces;
-        const double step = std::max( 1., std::ceil(s.emission.life * (1. + s.emission.lifeVary) / 16.) );
+        const double step = std::max( 1., std::ceil(s.emission.life * std::max(s.emission.lifeRandom.lo, s.emission.lifeRandom.hi) / 16.) );
         std::map<long long, ParticleSettings::Leave> leaves;
         for (const P::Birth& b : all) {
             if (s.from == ParticleSettings::eSurface) {
@@ -337,14 +373,22 @@ makeParticles(const ParticleSettings& s, double time)
                 }
                 velocity(leave, dir, g, v);
                 for (int k = 0; k < 3; ++k) { v[k] += carried[k]; }
-                const Body body = flight.fly(p, v, b.time, time);
+                P::Rng more(seed, b.frame, (long long)b.index + 300000000LL);
+                const double turb = s.turbulenceRandom.at( more.next() );
+                p[0] += s.offset.x + s.offsetRandom.x * more.both();
+                p[1] += s.offset.y + s.offsetRandom.y * more.both();
+                p[2] += s.offset.z + s.offsetRandom.z * more.both();
+                const Body body = flight.fly(p, v, b.time, time, b.life, turb);
                 if (body.gone) {
                     continue;
                 }
-                P::Rng look(seed, b.frame, (long long)b.index + 200000000LL);
-                P::Seen l = P::lookAt(s.look, body.age / b.life, body.age, look);
-                if (body.rest >= 0.) { l.roll = P::lookAt(s.look, body.age / b.life, body.rest, look).roll; }
-                store(i, body.p, body.v, l);
+                const P::Seen l = P::lookAt( s.look, s.ramps, body.age / b.life, body.age, b.life, body.rest, time, P::Rng(seed, b.frame, (long long)b.index + 200000000LL) );
+                P::Info info;
+                info.id = P::particleId(seed, s.node, b.frame, b.index);
+                info.life = (float)(body.age / b.life);
+                info.age = (float)body.age;
+                for (int k = 0; k < 3; ++k) { info.push[k] = (float)body.push[k]; }
+                store(i, body.p, body.v, l, info);
             }
         });
     }
@@ -353,7 +397,23 @@ makeParticles(const ParticleSettings& s, double time)
     o->glow = (float)std::max( 0., std::min(1., s.look.glow) );
     o->frame = time;
     o->shutter = std::max(0., s.shutter);
-    if ( (s.look.shape != P::eSoft) && (s.look.shape != P::eImage) ) { o->sprite = P::spriteOf(s.look.shape); }
+    o->pivot[0] = (float)s.pivot[0];
+    o->pivot[1] = (float)s.pivot[1];
+    o->align = s.align;
+    const bool drawn = s.look.stretched() || s.ramps.on(P::eRampWidth) || s.ramps.on(P::eRampHeight) || (s.pivot[0] != 0.) || (s.pivot[1] != 0.);
+    if (s.look.shape == P::eImage) {
+        std::map<std::pair<int, int>, int> places;
+        for (size_t i = 0; i < shown.size(); ++i) {
+            if (shown[i].first < 0) {
+                continue;
+            }
+            const std::map<std::pair<int, int>, int>::iterator k = places.insert( std::make_pair( shown[i], (int)places.size() ) ).first;
+            if ( k->second == (int)o->pictures.size() ) { o->pictures.push_back(shown[i]); }
+            o->looks[i].picture = k->second;
+        }
+    } else if ( (s.look.shape != P::eSoft) || drawn ) {
+        o->sprite = P::spriteOf(s.look.shape);
+    }
     o->finish();
 
     return o;

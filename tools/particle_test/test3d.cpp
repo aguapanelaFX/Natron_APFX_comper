@@ -40,10 +40,10 @@ settings(int i, const Mat4& place = Mat4())
     s.hasEye = true;
     const double a = std::max(.001, p.area * 2);
     s.place = [=](double) { return place * Mat4::scale( Vec3(a, a, a) ); };
-    s.leave = [=](double) { ParticleSettings::Leave l; l.speed = p.speed; l.speedVary = p.speedVary; l.spread = p.spread; l.direction = Vec3(p.direction[0], p.direction[1], p.direction[2]); return l; };
+    s.leave = [=](double) { ParticleSettings::Leave l; l.speed = p.speed; l.speedRandom = P::Span(1 - p.speedVary, 1 + p.speedVary); l.spread = p.spread; l.direction = Vec3(p.direction[0], p.direction[1], p.direction[2]); return l; };
     s.emission.amount = [=](double) { return p.amount; };
     s.emission.life = p.life;
-    s.emission.lifeVary = p.lifeVary;
+    s.emission.lifeRandom = P::Span(1 - p.lifeVary, 1 + p.lifeVary);
     s.emission.before = p.from == 0 || p.gravity <= 0;
     s.air.gravity = p.gravity;
     s.air.drag = p.drag;
@@ -52,9 +52,10 @@ settings(int i, const Mat4& place = Mat4())
     s.air.turbulenceSpeed = p.turbulenceSpeed;
     s.air.wind.make( -300, 400, [](double, double* w) { w[0] = w[1] = w[2] = 0; } );
     P::Look& l = s.look;
-    l.shape = p.shape; l.size = p.size; l.sizeVary = p.sizeVary; l.sizeEnd = p.sizeEnd;
+    l.shape = p.shape; l.size = p.size; l.sizeRandom = P::Span(1 - p.sizeVary, 1 + p.sizeVary);
+    for (int k = 0; k < P::eRamps; ++k) { const P::Points c = P::presetRamp(p, k); if ( !c.empty() ) { s.ramps.set( false, k, [&](double x) { size_t i = 1; while ( (i + 1 < c.size()) && (c[i].first < x) ) { ++i; } const double q = std::max( 0., std::min( 1., (x - c[i - 1].first) / (c[i].first - c[i - 1].first) ) ); return c[i - 1].second + (c[i].second - c[i - 1].second) * q; } ); } }
     for (int k = 0; k < 3; ++k) { l.colour[k] = p.colour[k]; l.colourEnd[k] = p.colourEnd[k]; }
-    l.colourVary = p.colourVary; l.opacity = p.opacity; l.fadeIn = p.fadeIn; l.fadeOut = p.fadeOut; l.flicker = p.flicker; l.spin = p.spin; l.glow = p.glow;
+    l.valueRandom = P::Span(1 - p.colourVary, 1 + p.colourVary); l.opacity = p.opacity; l.flicker = p.flicker; l.spin = p.spin; l.glow = p.glow;
     s.streak = p.streak;
     s.shutter = .5;
 
@@ -134,7 +135,7 @@ main(int argc, char** argv)
     // ---- they fly where their speed says
     for (int i : { 1, 2, 4, 5 }) {
         ParticleSettings q = settings(i);
-        q.look.sizeVary = q.look.flicker = q.look.fadeIn = q.look.fadeOut = 0;
+        q.look.sizeRandom = P::Span(); q.look.flicker = 0; q.ramps = P::Ramps();
         q.emission.before = true;
         const SplatsPtr a = makeParticles(q, 40), b = makeParticles(q, 40.1);
         // the same particles: found by their nearest forecast
@@ -206,8 +207,8 @@ main(int argc, char** argv)
     {
         ParticleSettings q = settings( 4, Mat4::translate( Vec3(0, 100, 100) ) );
         q.streak = 0;
-        q.look.flicker = q.look.fadeOut = 0;
-        q.look.sizeEnd = 1;
+        q.look.flicker = 0;
+        q.ramps = P::Ramps();
         std::vector<Scene> one(1), nine(9), hard(1);
         stage(one[0], false);
         put( one[0], makeParticles(q, 40) );
@@ -252,23 +253,95 @@ main(int argc, char** argv)
         for (const auto& row : fr) { for (const auto& f : row) { r += f.c[0]; } }
         check("deep: glowing particles are in it", std::fabs(r / sum(a, 0) - 1) < .03, r / sum(a, 0));
     }
-    // ---- an image on them
+    // ---- images on them
     {
-        TexImage t;
+        TexImage t, u;
         t.w = 64; t.h = 32;
         t.data.assign(64 * 32 * 4, 0.f);
         for (int y = 0; y < 32; ++y) { for (int x = 0; x < 64; ++x) { float* c = &t.data[(y * 64 + x) * 4]; c[x < 32 ? 0 : 2] = 1; c[3] = 1; } }
+        u = t;
+        for (int i = 0; i < 64 * 32; ++i) { u.data[i * 4] = u.data[i * 4 + 2] = 0; u.data[i * 4 + 1] = 1; }
         ParticleSettings q = settings( 8, Mat4::translate( Vec3(0, 100, 100) ) );
-        q.look.shape = P::eImage; q.look.size = 12; q.look.spin = 0;
+        q.look.shape = P::eImage; q.look.size = 12; q.look.spin = 0; q.look.weight[1] = 1; q.look.weight[4] = 3; q.emission.amount = [](double) { return 2000.; };
         for (int k = 0; k < 3; ++k) { q.look.colour[k] = q.look.colourEnd[k] = 1; }
-        std::vector<Scene> s(1);
-        stage(s[0], false);
-        put( s[0], makeParticles(q, 20) );
-        s[0].find("/particles")->mesh->texture = std::make_shared<int>(1);
-        const Buf o = render(s, W, H, ScanlineAOV(), &t);
-        double g = sum(o, 1) / sum(o, 0), r = sum(o, 2) / sum(o, 0);
-        check("image: red and blue half", g < .001 && std::fabs(r - 1) < .15, r);
-        save(dir, "image", o, W, H);
+        q.look.valueRandom = P::Span(); q.look.glow = 1; q.ramps = P::Ramps(); q.look.sizeRandom = P::Span();
+        const auto picture = [&](const char* name) {
+            std::vector<Scene> s(1);
+            stage(s[0], false);
+            const SplatsPtr set = makeParticles(q, 20);
+            put(s[0], set);
+            Mesh& m = *s[0].find("/particles")->mesh;
+            std::map<void*, const TexImage*> of;
+            for (const auto& p : set->pictures) { m.pictures.push_back( std::make_shared<int>(1) ); of[m.pictures.back().get()] = p.first == 1 ? &t : &u; }
+            ScanlineSettings z;
+            z.width = W; z.height = H; z.formatX2 = W; z.formatY2 = H;
+            Buf o;
+            scanlineRenderSteps( { &s[0] }, "/cam", z, [&](const std::shared_ptr<void>& h) { return of[h.get()]; }, 0, &o, ScanlineAOV() );
+            save(dir, name, o, W, H);
+
+            return o;
+        };
+        Buf o = picture("images");
+        check("images: red and blue half", std::fabs(sum(o, 2) / sum(o, 0) - 1) < .15, sum(o, 2) / sum(o, 0));
+        {
+            const SplatsPtr set = makeParticles(q, 20);
+            double c[2] = { 0, 0 };
+            for (const auto& k : set->looks) { ++c[set->pictures[k.picture].first == 4]; }
+            check("images: 3 to 1", std::fabs(c[1] / c[0] - 3) < .5, c[1] / c[0]);
+        }
+        q.look.weight[1] = 0; q.look.hue = 120;
+        o = picture("images_hue");
+        check("images: green turned by 120 degrees is blue", sum(o, 2) > 10 && sum(o, 1) < sum(o, 2) * .001, sum(o, 1) / sum(o, 2));
+        q.look.hue = 0; q.shutter = 0;
+        const double one = sum(picture("images_one"), 1);
+        q.look.width = 2;
+        check("images: twice as wide = twice the light", std::fabs(sum(picture("images_wide"), 1) / one - 2) < .08, sum(picture("images_wide"), 1) / one);
+        q.look.width = 1; q.look.weight[1] = 1; q.look.weight[4] = 0; q.look.rotationRandom = P::Span(0, 0); q.align = true; q.pivot[1] = 1; q.look.size = 8;
+        picture("images_align");
+    }
+    // ---- passes, also behind surfaces and with motion blur
+    for (int blur = 0; blur < 2; ++blur) {
+        ParticleSettings q = settings( 8, Mat4::translate( Vec3(-60, 60, -20) ) );
+        q.look.shape = P::eDisc; q.look.size = 3; q.shutter = 0; q.ramps = P::Ramps();
+        q.ramps.set( false, P::eRampSize, [](double x) { return .5 + x; } );
+        q.look.sizeRandom = P::Span();
+        std::vector<Scene> s(blur ? 9 : 1);
+        for (int i = 0; i < (int)s.size(); ++i) { stage(s[i], true); put( s[i], makeParticles(q, 20 + (blur ? (i - 4) / 16. : 0.)) ); }
+        P::InfoImage info;
+        ScanlineAOV a;
+        a.particles = &info;
+        const Buf o = render(s, W, H, a);
+        for (Scene& c : s) { c.remove("/cube"); c.remove("/floor"); }
+        const Buf only = render(s, W, H);
+        double worst = 0, cover = 0, all = 0, hidden = 0, high = 0;
+        int n = 0;
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const P::InfoPixel* p = info.at(x, y);
+                double c = 0;
+                for (int k = 0; p && k < p->n; ++k) { c += p->cover[k]; }
+                if (c > .9) { ++n; worst = std::max( worst, std::fabs( (double)p->front.size - 3 * (.5 + p->front.life) ) ); }
+                high = std::max(high, c - only[(y * W + x) * 4 + 3]);
+                all += c; hidden += only[(y * W + x) * 4 + 3];
+            }
+        }
+        (void)cover; (void)o;
+        check(blur ? "passes with blur: size over life" : "passes: size over life", n > W / 10 && worst < .01, n);
+        check("passes: never more than the alpha of the particles", high < .03, high);
+        check("passes: some are behind the cube", all < hidden * .97 && all > hidden * .2, all / hidden);
+    }
+    // ---- around with a ramp: they live, nothing jumps
+    {
+        ParticleSettings q = settings(0);
+        q.ramps.set( false, P::eRampSize, [](double x) { return .5 + x; } );
+        double lo = 1e30, hi = 0;
+        for (int t = 10; t < 500; t += 61) {
+            const SplatsPtr p = makeParticles(q, t);
+            double l = 0;
+            for (size_t i = 0; i < p->count; ++i) { l += p->alpha[i] * p->scale[i * 3] * p->scale[i * 3]; }
+            lo = std::min(lo, l); hi = std::max(hi, l);
+        }
+        check("around with a ramp: equally dense (most / least)", hi / lo < 1.15, hi / lo);
     }
     // ---- out of a surface
     {

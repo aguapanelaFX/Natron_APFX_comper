@@ -12,6 +12,10 @@
 // APFX Particles2D: particles straight on a plate. See APFXParticles.h.
 
 #include <map>
+#include <set>
+
+#include "ofxNatron.h"
+#include "nuke/fnOfxExtensions.h"
 
 #include "APFXFlowOfx.h"
 #include "APFXOfxCommon.h"
@@ -59,15 +63,33 @@ public:
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
         _matte = fetchClip("Matte");
-        _image = fetchClip("Image");
+        for (int i = 0; i < P::kSprites; ++i) { _image[i] = fetchClip(numbered("Image", i)); }
         _preset = fetchChoiceParam("preset");
         _from = fetchChoiceParam("from");
         _point = fetchDouble2DParam("point");
         _area = fetchDoubleParam("area");
         _move = fetchDouble2DParam("move");
-        const char* names[eCount] = { "amount", "life", "lifeVary", "angle", "spread", "speed", "speedVary", "gravity", "drag", "turbulence", "turbulenceSize", "turbulenceSpeed",
-                                      "size", "sizeVary", "sizeEnd", "colourVary", "opacity", "fadeIn", "fadeOut", "flicker", "spin", "glow", "streak", "shutter", "parallax", "defocus", "focus",
-                                      "start" };
+        const char* names[eCount] = { "amount", "life", "angle", "spread", "speed", "gravity", "drag", "turbulence", "turbulenceSize", "turbulenceSpeed", "size", "width", "height", "opacity",
+                                      "hue", "saturation", "value", "flicker", "rotation", "spin", "glow", "streak", "shutter", "parallax", "defocus", "focus", "start", "rampFrames" };
+        const char* spans[eSpans] = { "sizeRandom", "widthRandom", "heightRandom", "opacityRandom", "lifeRandom", "speedRandom", "turbulenceRandom", "rotationRandom", "spinRandom", "hueRandom",
+                                      "saturationRandom", "valueRandom" };
+        for (int i = 0; i < eSpans; ++i) { _span[i] = fetchDouble2DParam(spans[i]); }
+        for (int i = 0; i < P::kSprites; ++i) { _weight[i] = fetchDoubleParam(numbered("weight", i)); }
+        _offset = fetchDouble2DParam("offset");
+        _offsetRandom = fetchDouble2DParam("offsetRandom");
+        _pivot = fetchDouble2DParam("pivot");
+        _align = fetchBooleanParam("align");
+        _flipH = fetchBooleanParam("flipH");
+        _flipV = fetchBooleanParam("flipV");
+        _play = fetchChoiceParam("play");
+        _firstImage = fetchIntParam("firstImage");
+        _lastImage = fetchIntParam("lastImage");
+        _loop = fetchBooleanParam("loop");
+        _rampOf = fetchChoiceParam("rampOf");
+        _rampShape = fetchChoiceParam("rampShape");
+        _rampLife = fetchParametricParam("rampLife");
+        _rampAge = fetchParametricParam("rampAge");
+        for (int i = 0; i < P::ePasses; ++i) { _pass[i] = fetchBooleanParam(P::passKind(i).name); }
         for (int i = 0; i < eCount; ++i) { _d[i] = fetchDoubleParam(names[i]); }
         _wind = fetchDouble2DParam("wind");
         _shape = fetchChoiceParam("shape");
@@ -82,8 +104,31 @@ public:
     }
 
 private:
-    enum Number { eAmount = 0, eLife, eLifeVary, eAngle, eSpread, eSpeed, eSpeedVary, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eSize, eSizeVary, eSizeEnd,
-                  eColourVary, eOpacity, eFadeIn, eFadeOut, eFlicker, eSpin, eGlow, eStreak, eShutter, eParallax, eDefocus, eFocus, eStart, eCount };
+    enum Number { eAmount = 0, eLife, eAngle, eSpread, eSpeed, eGravity, eDrag, eTurbulence, eTurbulenceSize, eTurbulenceSpeed, eSize, eWidth, eHeight, eOpacity, eHue, eSaturation, eValue,
+                  eFlicker, eRotation, eSpin, eGlow, eStreak, eShutter, eParallax, eDefocus, eFocus, eStart, eRampFrames, eCount };
+    enum Spans { eSizeSpan = 0, eWidthSpan, eHeightSpan, eOpacitySpan, eLifeSpan, eSpeedSpan, eTurbulenceSpan, eRotationSpan, eSpinSpan, eHueSpan, eSaturationSpan, eValueSpan, eSpans };
+
+    static std::string numbered(const char* n, int i) { return std::string(n) + (char)('1' + i); }
+    P::Span span(Spans s, double t) const
+    {
+        P::Span r;
+        _span[s]->getValueAtTime(t, r.lo, r.hi);
+
+        return r;
+    }
+    bool images() const
+    {
+        for (int i = 0; i < P::kSprites; ++i) { if ( _image[i]->isConnected() ) { return true; } }
+
+        return false;
+    }
+
+    static void setCurve(ParametricParam* c, int ramp, P::Points p)
+    {
+        if ( p.empty() ) { p = P::readyRamp(0, ramp); }
+        c->deleteControlPoint(ramp);
+        for (size_t i = 0; i < p.size(); ++i) { c->addControlPoint(ramp, 0., p[i].first, p[i].second, false); }
+    }
 
     double at(Number n, double t) const { return _d[n]->getValueAtTime(t); }
 
@@ -93,13 +138,19 @@ private:
         const bool frame = from == eFromFrame;
         _point->setEnabled(from == eFromPoint);
         _area->setEnabled(from == eFromPoint);
-        const Number born[6] = { eLife, eLifeVary, eSizeEnd, eGravity, eFadeIn, eFadeOut };
-        for (int i = 0; i < 6; ++i) { _d[born[i]]->setEnabled(!frame); }
+        _d[eGravity]->setEnabled(!frame);
         _d[eDrag]->setEnabled(!frame);
         _burst->setEnabled(!frame);
-        _colourEnd->setEnabled(!frame);
+        _offset->setEnabled(!frame);
+        _offsetRandom->setEnabled(!frame);
         _d[eParallax]->setEnabled(frame);
         _d[eFocus]->setEnabled(frame);
+        const bool image = _shape->getValue() == P::eImage, film = image && (_play->getValue() != P::ePlayNow);
+        for (int i = 0; i < P::kSprites; ++i) { _weight[i]->setEnabled(image); }
+        _play->setEnabled(image);
+        _firstImage->setEnabled(film);
+        _lastImage->setEnabled(film);
+        _loop->setEnabled(film && (_play->getValue() != P::ePlayStill));
     }
 
     void usePreset(int i)
@@ -112,15 +163,24 @@ private:
         } else if (_from->getValue() == eFromFrame) {
             _from->setValue(_matte->isConnected() ? eFromMatte : eFromPoint);
         }
-        const double v[eCount] = { p.amount, p.life, p.lifeVary, std::atan2(p.direction[1], p.direction[0]) * 360. / P::kPi2, p.spread, p.speed * k, p.speedVary, p.gravity * k, p.drag,
-                                   p.turbulence * k, p.turbulenceSize * k, p.turbulenceSpeed, p.size * k, p.sizeVary, p.sizeEnd, p.colourVary, p.opacity, p.fadeIn, p.fadeOut, p.flicker,
-                                   p.spin, p.glow, p.streak, 0., p.from == 0 ? 0.6 : 0., p.defocus * 20. * k, 0. };
-        for (int q = 0; q < eShutter; ++q) { _d[q]->setValue(v[q]); }
-        _d[eParallax]->setValue(v[eParallax]);
-        _d[eDefocus]->setValue(v[eDefocus]);
+        const std::pair<Number, double> v[] = { { eAmount, p.amount }, { eLife, p.life }, { eAngle, std::atan2(p.direction[1], p.direction[0]) * 360. / P::kPi2 }, { eSpread, p.spread },
+                                                { eSpeed, p.speed * k }, { eGravity, p.gravity * k }, { eDrag, p.drag }, { eTurbulence, p.turbulence * k }, { eTurbulenceSize, p.turbulenceSize * k },
+                                                { eTurbulenceSpeed, p.turbulenceSpeed }, { eSize, p.size * k }, { eWidth, 1. }, { eHeight, 1. }, { eOpacity, p.opacity }, { eHue, 0. }, { eSaturation, 1. },
+                                                { eValue, 1. }, { eFlicker, p.flicker }, { eRotation, 0. }, { eSpin, p.spin }, { eGlow, p.glow }, { eStreak, p.streak },
+                                                { eParallax, p.from == 0 ? 0.6 : 0. }, { eDefocus, p.defocus * 20. * k } };
+        for (size_t q = 0; q < sizeof(v) / sizeof(v[0]); ++q) { _d[v[q].first]->setValue(v[q].second); }
+        const std::pair<Spans, P::Span> r[] = { { eSizeSpan, P::Span(1. - p.sizeVary, 1. + p.sizeVary) }, { eWidthSpan, P::Span() }, { eHeightSpan, P::Span() }, { eOpacitySpan, P::Span() },
+                                                { eLifeSpan, P::Span(1. - p.lifeVary, 1. + p.lifeVary) }, { eSpeedSpan, P::Span(1. - p.speedVary, 1. + p.speedVary) }, { eTurbulenceSpan, P::Span() },
+                                                { eRotationSpan, P::Span(0., 360.) }, { eSpinSpan, P::Span(-1., 1.) }, { eHueSpan, P::Span(0., 0.) }, { eSaturationSpan, P::Span() },
+                                                { eValueSpan, P::Span(1. - p.colourVary, 1. + p.colourVary) } };
+        for (size_t q = 0; q < sizeof(r) / sizeof(r[0]); ++q) { _span[r[q].first]->setValue(r[q].second.lo, r[q].second.hi); }
+        for (int q = 0; q < P::eRamps; ++q) {
+            setCurve( _rampLife, q, P::presetRamp(p, q) );
+            setCurve( _rampAge, q, P::Points() );
+        }
         _wind->setValue(0., 0.);
         _area->setValue(p.area * k);
-        if ( !_image->isConnected() ) {
+        if ( !images() ) {
             _shape->setValue(p.shape);
         }
         _colour->setValue(p.colour[0], p.colour[1], p.colour[2]);
@@ -137,8 +197,16 @@ private:
             if (_preset->getValue() > 0) {
                 usePreset(_preset->getValue() - 1);
             }
-        } else if (n == "from") {
+        } else if ( (n == "from") || (n == "shape") || (n == "play") ) {
+            if ( (n == "from") && (args.reason == eChangeUserEdit) && (_from->getValue() != eFromFrame) ) {
+                // they are born and die now: softly, when nothing else was set
+                bool flat = true;
+                for (int i = 0; i <= 8; ++i) { flat = flat && (_rampLife->getValue(P::eRampOpacity, 0., i / 8.) == 1.); }
+                if (flat) { setCurve( _rampLife, P::eRampOpacity, P::readyRamp(4, P::eRampOpacity) ); }
+            }
             refresh();
+        } else if (n == "rampSet") {
+            setCurve( _rampLife, _rampOf->getValue(), P::readyRamp(_rampShape->getValue(), _rampOf->getValue()) );
         }
     }
 
@@ -150,13 +218,16 @@ private:
         if ( (n == "Matte") && _matte->isConnected() ) {
             _from->setValue(eFromMatte);
             refresh();
-        } else if (n == "Image") {
-            _shape->setValue(_image->isConnected() ? (int)P::eImage : (int)P::eSoft);
+        } else if (n.compare(0, 5, "Image") == 0) {
+            _shape->setValue(images() ? (int)P::eImage : (int)P::eSoft);
+            refresh();
         }
     }
 
+    double longest(double t) const { const P::Span l = span(eLifeSpan, t); return std::max( 0.01, std::max(l.lo, l.hi) ); }
+
     // frames at which the matte is looked at: at most 16 in a life
-    double matteStep(double t) const { return std::max( 1., std::ceil( std::max(1., at(eLife, t)) * ( 1. + at(eLifeVary, t) ) / 16. ) ); }
+    double matteStep(double t) const { return std::max( 1., std::ceil( std::max(1., at(eLife, t)) * longest(t) / 16. ) ); }
     bool usesMatte() const { const int f = _from->getValue(); return ( (f == eFromMatte) || (f == eFromEdges) ) && _matte->isConnected(); }
 
     void getFramesNeeded(const FramesNeededArguments& args, FramesNeededSetter& frames) OVERRIDE FINAL
@@ -164,12 +235,23 @@ private:
         const double t = args.time;
         const OfxRangeD one = { t, t };
         if ( _src->isConnected() ) { frames.setFramesNeeded(*_src, one); }
-        if ( _image->isConnected() ) { frames.setFramesNeeded(*_image, one); }
+        if ( images() && (_shape->getValue() == P::eImage) ) {
+            std::set<std::pair<int, int> > used;
+            if (_play->getValue() == P::ePlayNow) {
+                for (int i = 0; i < P::kSprites; ++i) { if ( _image[i]->isConnected() ) { frames.setFramesNeeded(*_image[i], one); } }
+            } else {
+                imagesUsed(t, &used);
+                for (std::set<std::pair<int, int> >::const_iterator i = used.begin(); i != used.end(); ++i) {
+                    const OfxRangeD r = { (double)i->second, (double)i->second };
+                    frames.setFramesNeeded(*_image[i->first], r);
+                }
+            }
+        }
         if ( _matte->isConnected() ) {
             if ( !usesMatte() ) {
                 frames.setFramesNeeded(*_matte, one);
             } else {
-                const double s = matteStep(t), life = std::max( 1., at(eLife, t) ) * ( 1. + at(eLifeVary, t) );
+                const double s = matteStep(t), life = std::max( 1., at(eLife, t) ) * longest(t);
                 double a = std::floor( std::floor(t - life) / s ) * s;
                 if ( !_before->getValueAtTime(t) ) { a = std::max( a, std::floor( std::floor( at(eStart, t) ) / s ) * s ); }
                 for (double f = std::min( a, std::floor(t / s) * s ); f <= t; f += s) {
@@ -184,7 +266,7 @@ private:
     {
         if ( _src->isConnected() ) { rois.setRegionOfInterest(*_src, args.regionOfInterest); }
         if ( _matte->isConnected() ) { rois.setRegionOfInterest( *_matte, _matte->getRegionOfDefinition(args.time) ); }
-        if ( _image->isConnected() ) { rois.setRegionOfInterest( *_image, _image->getRegionOfDefinition(args.time) ); }
+        for (int i = 0; i < P::kSprites; ++i) { if ( _image[i]->isConnected() ) { rois.setRegionOfInterest( *_image[i], _image[i]->getRegionOfDefinition(args.time) ); } }
         if ( _std.maskClip && _std.maskClip->isConnected() ) { rois.setRegionOfInterest(*_std.maskClip, args.regionOfInterest); }
     }
 
@@ -217,6 +299,131 @@ private:
         cp.setOutputPremultiplication(eImagePreMultiplied);
         cp.setOutputFrameVarying(true);
         cp.setOutputHasContinuousSamples(true);
+    }
+
+#ifdef OFX_EXTENSIONS_NUKE
+    static std::string planeOf(int pass, int part)
+    {
+        const P::PassKind& k = P::passKind(pass);
+        const std::string n = P::passPlane(pass, part);
+        std::string r = std::string(kNatronOfxImageComponentsPlaneName) + n + kNatronOfxImageComponentsPlaneLabel + n;
+        for (int c = 0; c < k.channels; ++c) { r += std::string(kNatronOfxImageComponentsPlaneChannel) + k.channel[c]; }
+
+        return r;
+    }
+
+    OfxStatus getClipComponents(const ClipComponentsArguments& args, ClipComponentsSetter& cs) OVERRIDE FINAL
+    {
+        cs.addClipPlane(*_dst, kFnOfxImagePlaneColour);
+        for (int i = 0; i < P::ePasses; ++i) {
+            for (int k = 0; _pass[i]->getValue() && (k < P::passParts(i)); ++k) { cs.addClipPlane( *_dst, planeOf(i, k) ); }
+        }
+        cs.addClipPlane(*_src, kFnOfxImagePlaneColour);
+        cs.addClipPlane(*_matte, kFnOfxImagePlaneColour);
+        for (int i = 0; i < P::kSprites; ++i) { cs.addClipPlane(*_image[i], kFnOfxImagePlaneColour); }
+        if (_std.maskClip) { cs.addClipPlane(*_std.maskClip, kFnOfxImagePlaneColour); }
+        cs.setPassThroughClip(_src, args.time, args.view);
+
+        return kOfxStatOK;
+    }
+#endif
+
+    // how they look, live and are born
+    struct Rules { P::Look look; P::Ramps ramps; P::Emission born; int from; bool lives; };
+
+    void rules(double t, Rules* r)
+    {
+        P::Look& l = r->look;
+        l.shape = _shape->getValueAtTime(t);
+        if ( (l.shape == P::eImage) && !images() ) { l.shape = P::eSoft; }
+        l.size = at(eSize, t);
+        l.sizeRandom = span(eSizeSpan, t);
+        l.width = at(eWidth, t);
+        l.height = at(eHeight, t);
+        l.widthRandom = span(eWidthSpan, t);
+        l.heightRandom = span(eHeightSpan, t);
+        l.opacity = at(eOpacity, t);
+        l.opacityRandom = span(eOpacitySpan, t);
+        _colour->getValueAtTime(t, l.colour[0], l.colour[1], l.colour[2]);
+        _colourEnd->getValueAtTime(t, l.colourEnd[0], l.colourEnd[1], l.colourEnd[2]);
+        l.hue = at(eHue, t);
+        l.hueRandom = span(eHueSpan, t);
+        l.saturation = at(eSaturation, t);
+        l.saturationRandom = span(eSaturationSpan, t);
+        l.value = at(eValue, t);
+        l.valueRandom = span(eValueSpan, t);
+        l.flicker = at(eFlicker, t);
+        l.rotation = at(eRotation, t);
+        l.rotationRandom = span(eRotationSpan, t);
+        l.spin = at(eSpin, t);
+        l.spinRandom = span(eSpinSpan, t);
+        l.flipH = _flipH->getValueAtTime(t);
+        l.flipV = _flipV->getValueAtTime(t);
+        l.glow = std::max( 0., std::min( 1., at(eGlow, t) ) );
+        for (int i = 0; i < P::kSprites; ++i) { l.weight[i] = _image[i]->isConnected() ? _weight[i]->getValueAtTime(t) : 0.; }
+        l.play = _play->getValueAtTime(t);
+        l.first = _firstImage->getValueAtTime(t);
+        l.last = _lastImage->getValueAtTime(t);
+        l.loop = _loop->getValueAtTime(t);
+        for (int i = 0; i < P::eRamps; ++i) {
+            r->ramps.set( false, i, [&](double x) { return _rampLife->getValue(i, t, x); } );
+            r->ramps.set( true, i, [&](double x) { return _rampAge->getValue(i, t, x); } );
+        }
+        r->ramps.ageSpan = std::max( 1., at(eRampFrames, t) );
+        P::Emission& e = r->born;
+        e.amount = [this](double f) { return at(eAmount, f); };
+        e.life = std::max( 1., at(eLife, t) );
+        e.lifeRandom = span(eLifeSpan, t);
+        e.start = at(eStart, t);
+        e.before = _before->getValueAtTime(t);
+        e.burst = _burst->getValueAtTime(t);
+        e.seed = _seed->getValueAtTime(t);
+        r->from = _from->getValueAtTime(t);
+        double c[3] = { l.colour[0] - l.colourEnd[0], l.colour[1] - l.colourEnd[1], l.colour[2] - l.colourEnd[2] };
+        r->lives = r->ramps.any() || (c[0] != 0.) || (c[1] != 0.) || (c[2] != 0.) || ( (l.shape == P::eImage) && (l.play == P::ePlayBirth) );
+    }
+
+    static P::Seen seen(const Rules& r, const P::Birth& b, double t)
+    {
+        return P::lookAt( r.look, r.ramps, (t - b.time) / b.life, t - b.time, b.life, -1., t, P::Rng(r.born.seed, b.frame, (long long)b.index + 200000000LL) );
+    }
+    // whole frame: number i. born: the lives of a particle look different
+    static P::Seen seen(const Rules& r, int i, double t, P::Cycle* c)
+    {
+        if (r.lives) {
+            *c = P::cycleOf(r.born, i, t);
+
+            return P::lookAt( r.look, r.ramps, c->u, c->age, c->life, -1., t, P::Rng(r.born.seed, i, 777 + 1000 * c->number) );
+        }
+        c->age = t + P::Rng(r.born.seed, i, 556).next() * 1000.;
+        c->life = 1.;
+        c->u = -1.;
+        c->number = 0;
+
+        return P::lookAt( r.look, r.ramps, -1., c->age, 1., -1., t, P::Rng(r.born.seed, i, 777) );
+    }
+
+    int howMany(double t) const { return (int)std::min( 2e6, std::max( 0., at(eAmount, t) ) ); }
+
+    // images and their frames that are seen at a time
+    void imagesUsed(double t, std::set<std::pair<int, int> >* used)
+    {
+        Rules r;
+        rules(t, &r);
+        if (r.from == eFromFrame) {
+            const int n = howMany(t);
+            for (int i = 0; i < n; ++i) {
+                P::Cycle c;
+                const P::Seen s = seen(r, i, t, &c);
+                if (s.sprite >= 0) { used->insert( std::make_pair(s.sprite, s.frame) ); }
+            }
+        } else {
+            const std::vector<P::Birth> all = P::births(r.born, t);
+            for (size_t i = 0; i < all.size(); ++i) {
+                const P::Seen s = seen(r, all[i], t);
+                if (s.sprite >= 0) { used->insert( std::make_pair(s.sprite, s.frame) ); }
+            }
+        }
     }
 
     Where look(double f, double scale, bool edges)
@@ -265,8 +472,18 @@ private:
 
     void render(const RenderArguments& args) OVERRIDE FINAL
     {
-        std::unique_ptr<Image> dst( _dst->fetchImage(args.time) );
-        if (!dst) {
+        // which pictures are asked for
+        bool colour = true;
+        std::vector<std::pair<int, int> > passes;
+#ifdef OFX_EXTENSIONS_NUKE
+        colour = args.planes.empty();
+        for (std::list<std::string>::const_iterator p = args.planes.begin(); p != args.planes.end(); ++p) {
+            colour = colour || (*p == kFnOfxImagePlaneColour);
+            for (int i = 0; i < P::ePasses; ++i) { for (int k = 0; k < P::passParts(i); ++k) { if ( *p == planeOf(i, k) ) { passes.push_back( std::make_pair(i, k) ); } } }
+        }
+#endif
+        std::unique_ptr<Image> dst( colour ? _dst->fetchImage(args.time) : NULL );
+        if (colour && !dst) {
             throwSuiteStatusException(kOfxStatFailed);
 
             return;
@@ -277,7 +494,7 @@ private:
         const APFXOps::ParallelFor pf = APFXOfx::hostParallelFor();
         const bool over = (_output->getValueAtTime(t) == eOutOver) && _src->isConnected();
         Plane src(W, H, 4, 0.f), res(W, H, 4, 0.f);
-        if ( _src->isConnected() ) {
+        if ( colour && _src->isConnected() ) {
             APFXFlowOfx::fetchPlane(_src, t, win, 4, src);
         }
         if (over) {
@@ -290,43 +507,46 @@ private:
         air.turbulence = at(eTurbulence, t);
         air.turbulenceSize = at(eTurbulenceSize, t);
         air.turbulenceSpeed = at(eTurbulenceSpeed, t);
-        P::Look look_;
-        look_.shape = _shape->getValueAtTime(t);
-        look_.size = at(eSize, t);
-        look_.sizeVary = at(eSizeVary, t);
-        look_.sizeEnd = at(eSizeEnd, t);
-        _colour->getValueAtTime(t, look_.colour[0], look_.colour[1], look_.colour[2]);
-        _colourEnd->getValueAtTime(t, look_.colourEnd[0], look_.colourEnd[1], look_.colourEnd[2]);
-        look_.colourVary = at(eColourVary, t);
-        look_.opacity = at(eOpacity, t);
-        look_.fadeIn = at(eFadeIn, t);
-        look_.fadeOut = at(eFadeOut, t);
-        look_.flicker = at(eFlicker, t);
-        look_.spin = at(eSpin, t);
-        look_.glow = std::max( 0., std::min( 1., at(eGlow, t) ) );
-        const int from = _from->getValueAtTime(t), seed = _seed->getValueAtTime(t);
+        Rules rule;
+        rules(t, &rule);
+        const P::Look& look_ = rule.look;
+        const P::Ramps& ramps = rule.ramps;
+        const P::Span turbulent = span(eTurbulenceSpan, t);
+        const int from = rule.from, seed = rule.born.seed;
         const double shut = std::max( 0., at(eShutter, t) ), streak = std::max( 0., at(eStreak, t) ), open = shut + streak, blur = std::max( 0., at(eDefocus, t) ), focus = at(eFocus, t);
         const double start = at(eStart, t);
-        const bool before = _before->getValueAtTime(t);
+        const bool before = rule.born.before, align = _align->getValueAtTime(t), stretched = look_.stretched() || ramps.on(P::eRampWidth) || ramps.on(P::eRampHeight);
         const OfxRectD full = frame();
         const double fw = full.x2 - full.x1, fh = full.y2 - full.y1;
         double mx, my;
         _move->getValueAtTime(t, mx, my);
         {
-            const double life = 2. * std::max( 1., at(eLife, t) ) + 2.;
+            const double life = 2. * std::max( 1., at(eLife, t) ) * longest(t) + 2.;
             air.wind.make( from == eFromFrame ? start : t - life, t, [this](double f, double* w) { _wind->getValueAtTime(f, w[0], w[1]); w[2] = 0.; } );
         }
         // when they leave
         const auto velocity = [&](P::Rng& r, double f, double* v) {
-            const double angle = at(eAngle, f) * P::kPi2 / 360., spread = at(eSpread, f) * P::kPi2 / 360., speed = at(eSpeed, f), vary = at(eSpeedVary, f);
-            const double a = angle + r.both() * spread, s = speed * std::max( 0., 1. + vary * r.both() );
+            const double angle = at(eAngle, f) * P::kPi2 / 360., spread = at(eSpread, f) * P::kPi2 / 360.;
+            const double a = angle + r.both() * spread, s = at(eSpeed, f) * span(eSpeedSpan, f).at( r.next() );
             v[0] = std::cos(a) * s;
             v[1] = std::sin(a) * s;
             v[2] = 0.;
         };
-        std::vector<P::Dot> dots;
+        P::Drawing drawing;
+        std::vector<P::Dot>& dots = drawing.dots;
+        {
+            double px, py;
+            _pivot->getValueAtTime(t, px, py);
+            drawing.pivot[0] = (float)px;
+            drawing.pivot[1] = (float)py;
+        }
+        // pictures: image and its frame -> place in the list. A soft dot that is stretched is a picture too
+        std::map<std::pair<int, int>, int> places;
+        double largest = 0.;
+        const bool shaped = (look_.shape != P::eImage) && ( (look_.shape != P::eSoft) || stretched || (drawing.pivot[0] != 0.f) || (drawing.pivot[1] != 0.f) );
+        if (shaped) { drawing.sprites.push_back( P::spriteOf(look_.shape) ); }
         // a: where it is, b: half a frame later
-        const auto add = [&](const double* a, const double* b, const P::Seen& s, double small_, double depth) {
+        const auto add = [&](const double* a, const double* b, const P::Seen& s, double small_, double depth, P::Info& info) {
             const double out = blur * (from == eFromFrame ? std::fabs(depth - focus) : 1.);
             const double r = s.size * small_, r2 = std::sqrt(r * r + out * out);
             P::Dot d;
@@ -340,19 +560,55 @@ private:
             d.alpha = (float)( s.alpha * (r2 > 0. ? r * r / (r2 * r2) : 0.) * P::streakGain(r2, way * shut, way * streak) );
             d.glow = (float)look_.glow;
             d.roll = (float)s.roll;
+            if ( align && (way > 1e-9) ) { d.roll += (float)( std::atan2(b[1] - a[1], b[0] - a[0]) - P::kPi2 * 0.25 ); }
             d.variant = s.variant;
             d.depth = (float)depth;
+            d.sx = (float)s.width;
+            d.sy = (float)s.height;
+            if ( !(d.alpha > 0.f) || !(d.r > 0.f) || (d.sx == 0.f) || (d.sy == 0.f) ) {
+                return;
+            }
+            if (s.sprite >= 0) {
+                const std::pair<int, int> key(s.sprite, s.frame);
+                std::map<std::pair<int, int>, int>::iterator i = places.find(key);
+                if ( i == places.end() ) { i = places.insert( std::make_pair( key, (int)places.size() ) ).first; }
+                d.sprite = i->second;
+                d.variant = 0;
+                largest = std::max( largest, (double)d.r * std::max( std::fabs(d.sx), std::fabs(d.sy) ) );
+                if (s.tinted) {
+                    std::array<float, 9> m;
+                    std::copy( s.tint, s.tint + 9, m.begin() );
+                    d.tint = (int)drawing.tints.size();
+                    drawing.tints.push_back(m);
+                }
+            } else if (shaped) {
+                d.sprite = 0;
+            }
+            if ( !passes.empty() ) {
+                info.speed = (float)way;
+                info.motion[0] = (float)( (b[0] - a[0]) * 2. * scale );
+                info.motion[1] = (float)( (b[1] - a[1]) * 2. * scale );
+                info.size = (float)r;
+                const double turn = d.roll * 360. / P::kPi2;
+                info.rotation = (float)( turn - std::floor(turn / 360.) * 360. );
+                info.random = (float)s.random;
+                info.sprite = s.sprite + 1;
+                d.info = (int)drawing.infos.size();
+                drawing.infos.push_back(info);
+            }
             dots.push_back(d);
         };
         if (from == eFromFrame) {
             // always there: what leaves the frame on one side comes back on the other
-            const int n = (int)std::min( 2e6, std::max( 0., at(eAmount, t) ) );
+            const int n = howMany(t);
             const double parallax = std::max( 0., at(eParallax, t) ), life = std::max( 1., at(eLife, t) );
-            const double edge = 0.04 * fh + 1.6 * std::fabs(air.turbulence) + 3. * std::fabs(look_.size) + 2. * blur;
+            const double edge = 0.04 * fh + 1.6 * std::fabs(air.turbulence) + 3. * std::fabs(look_.size * look_.sizeRandom.hi * std::max(look_.width, look_.height)) + 2. * blur;
             const double w = fw + 2. * edge, h = fh + 2. * edge, cx = (full.x1 + full.x2) * 0.5, cy = (full.y1 + full.y2) * 0.5;
             dots.reserve(n);
             for (int i = 0; i < n; ++i) {
-                P::Rng g(seed, i, 555);
+                P::Cycle c;
+                P::Seen s = seen(rule, i, t, &c);
+                P::Rng g(seed, i, 555 + 1000 * c.number);
                 const double p[3] = { g.next() * w, g.next() * h, g.next() * 1000. }, depth = g.next(), k = 1. / (1. + parallax * 3. * depth);
                 double v[3];
                 velocity(g, start, v);
@@ -360,8 +616,9 @@ private:
                 if (!before) {
                     appear = P::ease( (t - start - g.next() * life) / 6. );
                 }
-                P::Seen s = P::lookAt( look_, -1., t + g.next() * 1000., P::Rng(seed, i, 777) );
-                s.alpha *= appear;
+                s.alpha *= appear * (rule.lives ? P::cycleFade(c.u) : 1.);
+                const double push = air.turbulence * turbulent.at( P::Rng(seed, i, 888 + 1000 * c.number).next() ) * ramps.at(P::eRampTurbulence, std::max(0., c.u), c.age);
+                P::Info info;
                 if (s.alpha <= 0.) {
                     continue;
                 }
@@ -369,7 +626,8 @@ private:
                 double jump[2] = { 0., 0. };
                 for (int e = 0; e < 2; ++e) {
                     const double T = t + e * 0.5;
-                    const double x = p[0] + (v[0] * T + air.wind(T, 0) + mx) * k, y = p[1] + (v[1] * T + air.wind(T, 1) + my) * k;
+                    const double go = rule.lives ? ramps.way(P::eRampSpeed, c.age + e * 0.5, c.life, 0.) : T;
+                    const double x = p[0] + (v[0] * go + air.wind(T, 0) + mx) * k, y = p[1] + (v[1] * go + air.wind(T, 1) + my) * k;
                     if (e == 0) {
                         q[0][0] = P::wrapInto(x, cx, w);
                         q[0][1] = P::wrapInto(y, cy, h);
@@ -379,28 +637,24 @@ private:
                         q[1][0] = x + jump[0];
                         q[1][1] = y + jump[1];
                     }
-                    if (air.turbulence != 0.) {
+                    if (push != 0.) {
                         const double z = 1. / std::max(1e-6, air.turbulenceSize), a[3] = { q[e][0] * z, q[e][1] * z, p[2] * 0.01 };
                         double o[3];
                         P::swirl(a, T * air.turbulenceSpeed, o);
-                        q[e][0] += o[0] * air.turbulence * k;
-                        q[e][1] += o[1] * air.turbulence * k;
+                        q[e][0] += o[0] * push * k;
+                        q[e][1] += o[1] * push * k;
+                        if (e == 0) { info.push[0] = (float)(o[0] * push * k); info.push[1] = (float)(o[1] * push * k); }
                     }
                 }
-                add(q[0], q[1], s, k, depth);
+                info.id = P::particleId(seed, 0, i, c.number);
+                info.life = (float)std::max(0., c.u);
+                info.age = (float)(rule.lives ? c.age : t - start);
+                add(q[0], q[1], s, k, depth, info);
             }
             // far first
             std::sort( dots.begin(), dots.end(), [](const P::Dot& a, const P::Dot& b) { return a.depth > b.depth; } );
         } else {
-            P::Emission e;
-            e.amount = [this](double f) { return at(eAmount, f); };
-            e.life = at(eLife, t);
-            e.lifeVary = at(eLifeVary, t);
-            e.start = start;
-            e.before = before;
-            e.burst = _burst->getValueAtTime(t);
-            e.seed = seed;
-            const std::vector<P::Birth> all = P::births(e, t);
+            const std::vector<P::Birth> all = P::births(rule.born, t);
             std::map<double, Where> mattes;
             const double step = matteStep(t);
             const bool matte = usesMatte();
@@ -412,6 +666,9 @@ private:
             }
             clearPersistentMessage();
             const double area = std::max( 0., _area->getValueAtTime(t) );
+            double shift[2], shake[2];
+            _offset->getValueAtTime(t, shift[0], shift[1]);
+            _offsetRandom->getValueAtTime(t, shake[0], shake[1]);
             dots.reserve( all.size() );
             for (size_t i = 0; i < all.size(); ++i) {
                 const P::Birth& b = all[i];
@@ -439,42 +696,82 @@ private:
                 double m0, m1;
                 _move->getValueAtTime(b.time, m0, m1);
                 const double age = t - b.time;
-                double q[2][3];
+                P::Rng more(seed, b.frame, (long long)b.index + 300000000LL);
+                const double turb = turbulent.at( more.next() );
+                p[0] += shift[0] + shake[0] * more.both();
+                p[1] += shift[1] + shake[1] * more.both();
+                double q[2][3], pushed[3] = { 0., 0., 0. };
                 for (int k = 0; k < 2; ++k) {
-                    P::travel(air, p, v, age + k * 0.5, t + k * 0.5, q[k]);
+                    const double a = age + k * 0.5;
+                    P::travel(air, p, v, a, t + k * 0.5, q[k], ramps.on(P::eRampSpeed) ? ramps.way(P::eRampSpeed, a, b.life, air.drag) : -1., turb * ramps.at(P::eRampTurbulence, a / b.life, a), k ? 0 : pushed);
                     q[k][0] += mx - m0;
                     q[k][1] += my - m1;
                 }
-                add(q[0], q[1], P::lookAt( look_, age / b.life, age, P::Rng(seed, b.frame, (long long)b.index + 200000000LL) ), 1., 0.);
+                P::Info info;
+                info.id = P::particleId(seed, 0, b.frame, b.index);
+                info.life = (float)(age / b.life);
+                info.age = (float)age;
+                for (int k = 0; k < 3; ++k) { info.push[k] = (float)pushed[k]; }
+                add(q[0], q[1], seen(rule, b, t), 1., 0., info);
             }
         }
         if ( abort() ) {
             return;
         }
-        // ---- picture of the particles
-        P::SpritePtr sprite;
-        if ( (look_.shape == P::eImage) && _image->isConnected() ) {
-            std::unique_ptr<Image> img( _image->fetchImage(t) );
-            if ( img && (img->getPixelDepth() == eBitDepthFloat) ) {
+        // ---- pictures of the particles, not larger than they are seen
+        if ( !places.empty() ) {
+            drawing.sprites.assign( places.size(), P::SpritePtr() );
+            const int limit = std::max( 32, (int)std::min(512., largest * 2.) );
+            for (std::map<std::pair<int, int>, int>::const_iterator p = places.begin(); p != places.end(); ++p) {
+                if ( abort() ) {
+                    return;
+                }
+                std::unique_ptr<Image> img( _image[p->first.first]->fetchImage(p->first.second) );
+                if ( !img || (img->getPixelDepth() != eBitDepthFloat) ) {
+                    continue;
+                }
                 const OfxRectI b = img->getBounds();
                 const int nc = img->getPixelComponentCount();
                 const Image* im = img.get();
-                sprite = P::spriteFrom(b.x2 - b.x1, b.y2 - b.y1, [im, b, nc](int x, int y, float* o) {
-                    const float* p = (const float*)im->getPixelAddress(b.x1 + x, b.y1 + y);
-                    if (!p) {
+                drawing.sprites[p->second] = P::spriteFrom(b.x2 - b.x1, b.y2 - b.y1, [im, b, nc](int x, int y, float* o) {
+                    const float* c = (const float*)im->getPixelAddress(b.x1 + x, b.y1 + y);
+                    if (!c) {
                         o[0] = o[1] = o[2] = o[3] = 0.f;
                     } else if (nc == 1) {
-                        o[0] = o[1] = o[2] = o[3] = p[0];
+                        o[0] = o[1] = o[2] = o[3] = c[0];
                     } else {
-                        for (int c = 0; c < 3; ++c) { o[c] = p[c]; }
-                        o[3] = nc == 4 ? p[3] : 1.f;
+                        for (int k = 0; k < 3; ++k) { o[k] = c[k]; }
+                        o[3] = nc == 4 ? c[3] : 1.f;
                     }
-                });
+                }, limit);
             }
-        } else if ( (look_.shape != P::eSoft) && (look_.shape != P::eImage) ) {
-            sprite = P::spriteOf(look_.shape);
+            for (size_t i = 0; i < dots.size(); ++i) {
+                // a missing frame shows nothing
+                if ( (dots[i].sprite >= 0) && !drawing.sprites[dots[i].sprite] ) { dots[i].alpha = 0.f; }
+            }
         }
-        P::drawDots(dots, sprite.get(), res.d.data(), W, H, win.x1, win.y1, pf);
+        P::InfoImage infos;
+        P::drawDots(drawing, colour ? res.d.data() : 0, W, H, win.x1, win.y1, pf, passes.empty() ? 0 : &infos);
+#ifdef OFX_EXTENSIONS_NUKE
+        for (size_t i = 0; i < passes.size(); ++i) {
+            std::unique_ptr<Image> img( _dst->fetchImagePlane( t, planeOf(passes[i].first, passes[i].second).c_str() ) );
+            if (!img) {
+                continue;
+            }
+            const int nc = P::passKind(passes[i].first).channels;
+            for (int y = win.y1; y < win.y2; ++y) {
+                float* d = (float*)img->getPixelAddress(win.x1, y);
+                for (int x = win.x1; d && (x < win.x2); ++x, d += nc) {
+                    float v[4];
+                    P::passValue(passes[i].first, passes[i].second, infos.at(x - win.x1, y - win.y1), v);
+                    std::copy(v, v + nc, d);
+                }
+            }
+        }
+#endif
+        if (!colour) {
+            return;
+        }
         APFXOfx::OutputArgs o;
         std::unique_ptr<Image> mask( _std.get(t, o) );
         const Plane none(W, H, 4, 0.f);
@@ -484,13 +781,20 @@ private:
     Clip* _dst;
     Clip* _src;
     Clip* _matte;
-    Clip* _image;
+    Clip* _image[P::kSprites];
     ChoiceParam* _preset;
     ChoiceParam* _from;
     Double2DParam* _point;
     DoubleParam* _area;
     Double2DParam* _move;
     DoubleParam* _d[eCount];
+    Double2DParam* _span[eSpans];
+    DoubleParam* _weight[P::kSprites];
+    Double2DParam *_offset, *_offsetRandom, *_pivot;
+    BooleanParam *_align, *_flipH, *_flipV, *_loop, *_pass[P::ePasses];
+    ChoiceParam *_play, *_rampOf, *_rampShape;
+    IntParam *_firstImage, *_lastImage;
+    ParametricParam *_rampLife, *_rampAge;
     Double2DParam* _wind;
     ChoiceParam* _shape;
     RGBParam* _colour;
@@ -511,10 +815,15 @@ APFXParticles2DFactory::describe(ImageEffectDescriptor& desc)
                             "APFX Particles2D: dust, snow, rain, sparks, embers, ash, smoke puffs and debris straight on a plate. Choose a preset, then change it. "
                             "They fill the whole frame, or come out of a point, a matte or the edges of a matte. Nothing has to be calculated beforehand: every frame is made on its own.\n"
                             "To stick them to a shot link 'move' to a tracker: near ones move more than far ones.\n"
-                            "matte: where they are born (alpha). image: your own picture for the particles. "
+                            "matte: where they are born (alpha). img1 to img8: your own pictures, every particle takes one of them.\n"
+                            "Values are: the value, times something random between two numbers, times a ramp over the life. "
                             "For particles between 3D objects or with a tracked 3D camera use Particles3D.");
     desc.setPluginGrouping("Draw");
     desc.setTemporalClipAccess(true);
+#ifdef OFX_EXTENSIONS_NUKE
+    desc.setIsMultiPlanar(true);
+    desc.setPassThroughForNotProcessedPlanes(ePassThroughLevelPassThroughNonRenderedPlanes);
+#endif
 }
 
 static ChoiceParamDescriptor*
@@ -560,10 +869,10 @@ void
 APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, true);
-    const char* clips[2][2] = { { "Matte", "matte" }, { "Image", "image" } };
-    for (int i = 0; i < 2; ++i) {
-        ClipDescriptor* c = desc.defineClip(clips[i][0]);
-        c->setLabel(clips[i][1]);
+    for (int i = 0; i <= P::kSprites; ++i) {
+        const std::string number(1, (char)('0' + i));
+        ClipDescriptor* c = desc.defineClip(i == 0 ? std::string("Matte") : "Image" + number);
+        c->setLabel(i == 0 ? std::string("matte") : "img" + number);
         if (i == 0) { c->addSupportedComponent(ePixelComponentAlpha); }
         c->addSupportedComponent(ePixelComponentRGBA);
         c->setTemporalClipAccess(true);
@@ -598,9 +907,25 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
     pair(desc, page, "move", "move", "Moves all of them with the shot: link it to the translate of a tracker. With parallax the near ones move more. Particles that come out of a matte "
          "or a point keep the place on the plate where they were born.", 500.);
     APFXOfx::defineDouble(desc, page, "amount", "amount", "How many are seen at the same time (about).", d.amount, 0., 3000., 0., 2e6);
+    // a value and its random part
+    const auto random = [&](GroupParamDescriptor* g, const char* n, const char* label, const char* hint, double a, double b, double lo, double hi) {
+        Double2DParamDescriptor* p = desc.defineDouble2DParam(n);
+        p->setLabel(label);
+        p->setHint(std::string(hint) + " Every particle keeps its own.");
+        p->setDefault(a, b);
+        p->setRange(-1e6, -1e6, 1e6, 1e6);
+        p->setDisplayRange(lo, lo, hi, hi);
+        p->setDimensionLabels("min", "max");
+        if (g) { p->setParent(*g); }
+        page->addChild(*p);
+
+        return p;
+    };
+    const char* times = "Times something between these two.";
     APFXOfx::defineDouble(desc, page, "size", "size", "Radius in pixels.", d.size, 0., 60., 0., 1e5);
-    APFXOfx::defineDouble(desc, page, "sizeVary", "size variation", "0 = all the same.", d.sizeVary, 0., 1., 0., 1.);
-    APFXOfx::divider( APFXOfx::defineDouble(desc, page, "opacity", "opacity", "", d.opacity, 0., 1., 0., 100.) );
+    random(0, "sizeRandom", "size random", times, 1. - d.sizeVary, 1. + d.sizeVary, 0., 3.);
+    APFXOfx::defineDouble(desc, page, "opacity", "opacity", "", d.opacity, 0., 1., 0., 100.);
+    random(0, "opacityRandom", "opacity random", times, 1., 1., 0., 1.);
     APFXOfx::divider( choice(desc, page, "output", "output", "particles only: on black with alpha, to merge or grade them.", { "over the source", "particles only" }) );
 
     GroupParamDescriptor* g = group(desc, page, "motionGroup", "motion", true);
@@ -608,7 +933,7 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
         DoubleParamDescriptor* p = APFXOfx::defineDouble(desc, page, n, label, hint, def, lo, hi, rlo, rhi);
         p->setParent(*g);
         // these hold for the whole life of a particle
-        for (const char* k : { "gravity", "drag", "turbulenceSize", "turbulenceSpeed", "life", "lifeVary", "start", "parallax" }) {
+        for (const char* k : { "gravity", "drag", "turbulenceSize", "turbulenceSpeed", "life", "start", "parallax" }) {
             if (std::string(n) == k) { p->setAnimates(false); }
         }
 
@@ -617,18 +942,19 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
     num("angle", "direction", "Degrees: 0 right, 90 up, -90 down.", 0., -180., 180., -1e6, 1e6);
     num("spread", "spread", "Degrees to both sides of the direction.", d.spread, 0., 180., 0., 180.);
     num("speed", "speed", "Pixels per frame, when they come out. Whole frame: animate the wind instead.", d.speed, 0., 60., 0., 1e6);
-    num("speedVary", "speed variation", "0 = all the same.", d.speedVary, 0., 1., 0., 1.);
+    random(g, "speedRandom", "speed random", times, 1. - d.speedVary, 1. + d.speedVary, 0., 3.);
     num("gravity", "gravity", "Pulls them down (pixels per frame, more every frame). Below 0: they rise.", d.gravity, -1., 2., -1e6, 1e6);
     num("drag", "air drag", "Slows them down. 0.03 = light, 0.2 = they stop soon.", d.drag, 0., 0.3, 0., 10.);
     pair(desc, page, "wind", "wind", "Pixels per frame. Can be animated: gusts.", 20.)->setParent(*g);
     num("turbulence", "turbulence", "How far the air pushes them around (pixels).", d.turbulence, 0., 200., 0., 1e6);
+    random(g, "turbulenceRandom", "turbulence random", times, 1., 1., 0., 3.);
     num("turbulenceSize", "turbulence size", "Size of the swirls (pixels).", d.turbulenceSize, 10., 1000., 0.01, 1e6);
     num("turbulenceSpeed", "turbulence speed", "How fast the swirls change.", d.turbulenceSpeed, 0., 0.1, 0., 10.);
     num("parallax", "parallax", "Whole frame: far ones are smaller and slower. 0 = all at the same distance.", 0.6, 0., 2., 0., 100.);
 
     g = group(desc, page, "lifeGroup", "life", false);
     num("life", "life", "Frames that a particle lives.", d.life, 1., 200., 1., 1e5);
-    num("lifeVary", "life variation", "0 = all the same.", d.lifeVary, 0., 1., 0., 1.);
+    random(g, "lifeRandom", "life random", times, 1. - d.lifeVary, 1. + d.lifeVary, 0., 3.)->setAnimates(false);
     num("start", "first frame", "Frame of the first particle.", 1., 1., 200., -1e6, 1e6);
     APFXOfx::defineBool(desc, page, "before", "already going", "They were there before the first frame.", true)->setParent(*g);
     {
@@ -641,13 +967,9 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
         p->setParent(*g);
         page->addChild(*p);
     }
-    num("fadeIn", "fade in", "Part of the life.", d.fadeIn, 0., 1., 0., 1.);
-    num("fadeOut", "fade out", "Part of the life.", d.fadeOut, 0., 1., 0., 1.);
-    num("sizeEnd", "size at the end", "Times the size at birth. Smoke grows, sparks shrink.", d.sizeEnd, 0., 5., 0., 1000.);
-
     g = group(desc, page, "lookGroup", "look", true);
-    choice(desc, page, "shape", "shape", "image: the image input.", { "soft dot", "disc", "bokeh", "flake", "smoke", "debris", "image" })->setParent(*g);
-    const char* cn[2][3] = { { "colour", "colour", "Linear. Above 1 = bright enough to glow." }, { "colourEnd", "colour at the end", "It changes to this one along the life." } };
+    choice(desc, page, "shape", "shape", "image: the img inputs.", { "soft dot", "disc", "bokeh", "flake", "smoke", "debris", "image" })->setParent(*g);
+    const char* cn[2][3] = { { "colour", "colour", "Linear. Above 1 = bright enough to glow." }, { "colourEnd", "colour at the end", "It changes to this one along the life. The same as the colour: no change." } };
     for (int i = 0; i < 2; ++i) {
         RGBParamDescriptor* p = desc.defineRGBParam(cn[i][0]);
         p->setLabel(cn[i][1]);
@@ -656,14 +978,106 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
         p->setParent(*g);
         page->addChild(*p);
     }
-    num("colourVary", "brightness variation", "0 = all the same.", d.colourVary, 0., 1., 0., 1.);
+    num("hue", "hue", "Turns the colours, of images too (degrees).", 0., -180., 180., -1e6, 1e6);
+    random(g, "hueRandom", "hue random", "Adds something between these two (degrees).", 0., 0., -180., 180.);
+    num("saturation", "saturation", "0 = grey.", 1., 0., 2., 0., 100.);
+    random(g, "saturationRandom", "saturation random", times, 1., 1., 0., 2.);
+    num("value", "value", "Brightness.", 1., 0., 2., 0., 1e6);
+    random(g, "valueRandom", "value random", times, 1. - d.colourVary, 1. + d.colourVary, 0., 2.);
     num("glow", "glow", "0 = they cover what is behind them (ash, snow). 1 = they only add light (sparks).", d.glow, 0., 1., 0., 1.);
     num("flicker", "flicker", "", d.flicker, 0., 1., 0., 1.);
-    num("spin", "spin", "Degrees per frame, at most.", d.spin, 0., 45., 0., 1e5);
     num("defocus", "defocus", "Out of focus blur (pixels). Whole frame: grows with the distance from the focus.", d.defocus * 20., 0., 60., 0., 1e5);
     num("focus", "focus", "Whole frame: what is sharp. 0 = near, 1 = far.", 0., 0., 1., 0., 1.);
     num("shutter", "motion blur", "How long the shutter is open, in frames. 0.5 = 180 degrees.", 0.5, 0., 2., 0., 100.);
     num("streak", "streak", "Makes them longer the way they fly (frames), without getting weaker: rain, sparks.", d.streak, 0., 2., 0., 100.);
+
+    g = group(desc, page, "spriteGroup", "sprites", false);
+    const auto flag = [&](const char* n, const char* label, const char* hint, bool def) { APFXOfx::defineBool(desc, page, n, label, hint, def)->setParent(*g); };
+    const auto whole = [&](const char* n, const char* label, const char* hint, int def) {
+        IntParamDescriptor* p = desc.defineIntParam(n);
+        p->setLabel(label);
+        p->setHint(hint);
+        p->setDefault(def);
+        p->setRange(-1000000, 1000000);
+        p->setDisplayRange(0, 200);
+        p->setAnimates(false);
+        p->setParent(*g);
+        page->addChild(*p);
+    };
+    for (int i = 0; i < P::kSprites; ++i) {
+        const std::string n(1, (char)('1' + i));
+        num( ("weight" + n).c_str(), ("img" + n + " amount").c_str(), "How many particles show this image, compared with the others. 0 = none.", 1., 0., 5., 0., 1e6 );
+    }
+    choice(desc, page, "play", "play", "For image sequences. timeline: all show the frame of the timeline. from birth: every particle plays it from its first frame. "
+           "from a random frame: every one begins somewhere else. one random frame: a still, another one for every particle.",
+           { "timeline", "from birth", "from a random frame", "one random frame" })->setParent(*g);
+    whole("firstImage", "first image frame", "Frames of the sequences.", 1);
+    whole("lastImage", "last image frame", "Frames of the sequences.", 50);
+    flag("loop", "loop", "Begins again after the last frame. Off: it stays on it.", true);
+    num("width", "width", "Times the size.", 1., 0., 3., 0., 1e4);
+    random(g, "widthRandom", "width random", times, 1., 1., 0., 3.);
+    num("height", "height", "Times the size.", 1., 0., 3., 0., 1e4);
+    random(g, "heightRandom", "height random", times, 1., 1., 0., 3.);
+    flag("flipH", "random flip", "Mirrors half of them.", false);
+    flag("flipV", "random flop", "Turns half of them upside down.", false);
+    num("rotation", "rotation", "Degrees.", 0., -180., 180., -1e6, 1e6);
+    random(g, "rotationRandom", "rotation random", "Adds something between these two (degrees).", 0., 360., -360., 360.);
+    num("spin", "spin", "Degrees per frame.", d.spin, 0., 45., -1e5, 1e5);
+    random(g, "spinRandom", "spin random", times, -1., 1., -1., 1.);
+    flag("align", "align with the motion", "The top of the picture points to where it flies. The rotation is added.", false);
+    pair(desc, page, "pivot", "pivot", "Point of the picture that sits on the particle and that it turns around: 0, 0 = the middle, 0, -1 = the middle of its lower side.", 1.)->setParent(*g);
+    pair(desc, page, "offset", "position", "Moves the place where they are born (pixels).", 200.)->setParent(*g);
+    pair(desc, page, "offsetRandom", "position random", "Up to this far away from there, to both sides (pixels).", 200.)->setParent(*g);
+
+    g = group(desc, page, "rampGroup", "ramps", false);
+    {
+        std::vector<std::string> values, shapes;
+        for (int i = 0; i < P::eRamps; ++i) { values.push_back( P::rampName(i) ); }
+        for (int i = 0; i < P::kReadyRamps; ++i) { shapes.push_back( P::readyRampName(i) ); }
+        ChoiceParamDescriptor* of = choice(desc, page, "rampOf", "ready ramp for", "Which value gets it.", values);
+        of->setParent(*g);
+        of->setEvaluateOnChange(false);
+        of->setLayoutHint(eLayoutHintNoNewLine, 1);
+        ChoiceParamDescriptor* sh = choice(desc, page, "rampShape", "", "The ramp.", shapes, 1);
+        sh->setParent(*g);
+        sh->setEvaluateOnChange(false);
+        sh->setLayoutHint(eLayoutHintNoNewLine, 1);
+        PushButtonParamDescriptor* b = desc.definePushButtonParam("rampSet");
+        b->setLabel("set");
+        b->setHint("Puts the ready ramp on the curve 'over life' of that value.");
+        b->setParent(*g);
+        page->addChild(*b);
+    }
+    const OfxRGBColourD tones[P::eRamps] = { { .9, .9, .9 }, { .9, .6, .3 }, { .9, .8, .3 }, { .6, .6, .6 }, { .3, .8, .9 }, { .5, .6, 1. }, { .4, .85, .5 }, { 1., .4, .8 }, { .8, .4, 1. }, { 1., 1., .6 } };
+    for (int k = 0; k < 2; ++k) {
+        if (k == 1) { num("rampFrames", "age ramp length", "Frames from the left to the right side of the curve 'over age'.", 100., 1., 200., 1., 1e6); }
+        ParametricParamDescriptor* p = desc.defineParametricParam(k ? "rampAge" : "rampLife");
+        p->setLabel(k ? "over age" : "over life");
+        p->setHint( std::string(k ? "The same, but over the frames since the birth: all particles change at the same age, however long they live."
+                                  : "Left = birth, right = end of the life. Every value is multiplied by its curve; hue is added (1 = once around the colour wheel).")
+                    + " Flat curves change nothing. Whole frame: with a ramp the particles live, fade out and come back somewhere else." );
+        p->setDimension(P::eRamps);
+        p->setRange(0., 1.);
+        for (int i = 0; i < P::eRamps; ++i) {
+            p->setDimensionLabel(P::rampName(i), i);
+            p->setUIColour(i, tones[i]);
+            p->setDimensionRange(i == P::eRampHue ? -1e6 : 0., 1e6, i);
+            p->setDimensionDisplayRange(i == P::eRampHue ? -1. : 0., 2., i);
+            p->addControlPoint(i, 0., 0., P::rampRest(i), false);
+            p->addControlPoint(i, 0., 1., P::rampRest(i), false);
+        }
+        p->setParent(*g);
+        page->addChild(*p);
+    }
+
+    g = group(desc, page, "passGroup", "passes", false);
+    for (int i = 0; i < P::ePasses; ++i) {
+        const P::PassKind& k = P::passKind(i);
+        const std::string hint = std::string(k.hint) + " Layer: " + k.plane + (k.parts ? "00 ..." : "") + ". Where particles overlap: the front one that is really seen.";
+        BooleanParamDescriptor* b = APFXOfx::defineBool(desc, page, k.name, k.label, hint.c_str(), false);
+        b->setParent(*g);
+        b->setAnimates(false);
+    }
     {
         IntParamDescriptor* p = desc.defineIntParam("seed");
         p->setLabel("seed");

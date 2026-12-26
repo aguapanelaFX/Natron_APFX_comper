@@ -16,9 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "Plugins/APFX/Common/APFXParticles.h"
 #include "SolvScene.h"
-
-namespace APFXParticles { struct Sprite; }
 
 namespace Solv3D {
 
@@ -38,9 +37,11 @@ struct Splats
     bool yDown = false;             // the usual .ply / .splat world: x right, y down, z forward
     // particles (SolvParticles.h) only: another set at every time. Empty / 0 for everything else
     std::vector<float> vel;         // xyz, units per frame
-    std::vector<float> roll;        // turn of the picture around the direction of view (radians)
-    std::vector<unsigned char> variant; // which picture of the sprite
-    std::shared_ptr<const APFXParticles::Sprite> sprite; // null = soft balls, or the texture of the mesh
+    std::vector<APFXParticles::PartLook> looks;     // pictures, stretching, values for the passes
+    std::shared_ptr<const APFXParticles::Sprite> sprite;    // the shape, null = soft balls
+    std::vector<std::pair<int, int> > pictures;     // image input and its frame; the mesh has the images
+    float pivot[2] = { 0.f, 0.f };  // point of the pictures that sits on the particle, -1..1
+    bool align = false;             // the top of the picture points to where it flies
     float glow = 0.f;               // 0 = they cover what is behind them, 1 = they only add light
     double frame = 0.;              // the time the set was made for
     double shutter = 0.;            // motion blur (frames) when the renderer has none

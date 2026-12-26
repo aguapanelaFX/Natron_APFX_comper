@@ -75,7 +75,7 @@ pathOf(const std::string& f)
 size_t
 Splats::bytes() const
 {
-    return (pos.size() + rot.size() + scale.size() + alpha.size() + color.size() + vel.size() + roll.size()) * sizeof(float) + variant.size() + sh.size() * sizeof(std::int16_t);
+    return (pos.size() + rot.size() + scale.size() + alpha.size() + color.size() + vel.size()) * sizeof(float) + looks.size() * sizeof(APFXParticles::PartLook) + sh.size() * sizeof(std::int16_t);
 }
 
 void
@@ -118,8 +118,8 @@ Splats::finish()
     static std::atomic<std::uint64_t> next(1);
     const int T = terms() * 3;
     size_t o = 0;
-    const bool particles = (vel.size() == count * 3) && (roll.size() == count) && (variant.size() == count) && count;
-    if (!particles) { vel.clear(); roll.clear(); variant.clear(); }
+    const bool particles = (vel.size() == count * 3) && (looks.size() == count) && count;
+    if (!particles) { vel.clear(); looks.clear(); }
     for (size_t i = 0; i < count; ++i) {
         bool ok = std::isfinite(alpha[i]) && (alpha[i] > 0.001f);
         for (int k = 0; k < 3; ++k) { ok = ok && std::isfinite(pos[i * 3 + k]) && std::isfinite(scale[i * 3 + k]) && std::isfinite(color[i * 3 + k]); }
@@ -136,8 +136,7 @@ Splats::finish()
             for (int k = 0; k < T; ++k) { sh[o * T + k] = sh[i * T + k]; }
             if (particles) {
                 for (int k = 0; k < 3; ++k) { vel[o * 3 + k] = vel[i * 3 + k]; }
-                roll[o] = roll[i];
-                variant[o] = variant[i];
+                looks[o] = looks[i];
             }
         }
         ++o;
@@ -145,7 +144,7 @@ Splats::finish()
     if (o != count) {
         count = o;
         pos.resize(o * 3); rot.resize(o * 4); scale.resize(o * 3); alpha.resize(o); color.resize(o * 3); sh.resize(o * T);
-        if (particles) { vel.resize(o * 3); roll.resize(o); variant.resize(o); }
+        if (particles) { vel.resize(o * 3); looks.resize(o); }
     }
     // bounds: the middle half and a few times its size around it. Skies far away do not count
     lo = hi = Vec3();

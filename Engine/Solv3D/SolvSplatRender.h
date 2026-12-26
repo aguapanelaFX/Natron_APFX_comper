@@ -40,12 +40,18 @@ struct SplatItem
     // particles: frames from this set to the one at 'nextPixel', the picture they show (null = soft balls)
     double nextFrames = 0.;
     std::shared_ptr<const APFXParticles::Sprite> sprite;
+    std::vector<std::shared_ptr<const APFXParticles::Sprite> > pictures;   // see Splats::pictures
     const Mesh* mesh = nullptr;     // of the scene (not used here)
     bool receiveShadow = true, castShadow = true; // (not used here)
 };
 
+// a particle in a pixel: how much of the pixel it covers behind the particles before it
+struct SplatHit { const APFXParticles::Info* info; float z, cover; };
+
 struct SplatSettings
 {
+    // for the passes of the particles: the ones of a pixel, near first. Comes from several threads, a pixel from one
+    std::function<void(int x, int y, const SplatHit* h, int n)> hits;
     int width = 0, height = 0;
     double nearClip = 0.01, farClip = 1e30;
     bool sortPixels = false;        // every pixel has its own order: splats cut through each other (hard edges)

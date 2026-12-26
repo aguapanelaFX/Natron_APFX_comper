@@ -17,6 +17,7 @@
 #include <memory>
 #include <vector>
 
+#include "Plugins/APFX/Common/APFXParticles.h"
 #include "SolvScene.h"
 #include "Engine/Solv3D/Deep/SolvDeepOps.h"
 
@@ -113,6 +114,7 @@ struct ScanlineAOV
     const Scene* motionNext = nullptr;      // the scene one frame later (motion vectors)
     // shading passes (rgb, premultiplied, filtered like rgba): base + specular + reflection + coat + emission = rgba
     std::vector<float>* pass[6] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
+    APFXParticles::InfoImage* particles = nullptr;  // values and ID mattes of the particles (see Pass)
     std::vector<float>* material = nullptr; // closest surface: roughness, metalness, specular weight (data)
     // deep samples: rows of the picture (row 0 = originY), what every surface adds to its pixels. x from originX,
     // id = number of the mesh in the scene, from 1. When set, nothing else is rendered.
