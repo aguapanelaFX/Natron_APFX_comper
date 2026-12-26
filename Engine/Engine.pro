@@ -91,6 +91,7 @@ SOURCES += \
     Solv3D/SolvSplatRender.cpp \
     Solv3D/SolvSplatOps.cpp \
     Solv3D/SolvSplatTrace.cpp \
+    Solv3D/SolvSplatGltf.cpp \
     Solv3D/zstd/zstddeclib.c \
     Solv3D/SolvGpuRaster.cpp \
     Solv3D/SolvEditGeo.cpp \

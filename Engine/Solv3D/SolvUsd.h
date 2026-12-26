@@ -19,6 +19,8 @@
 namespace Solv3D {
 
 bool usdAvailable(std::string* why = 0);
+// the installed bridge reads and writes Gaussian splats (ParticleField3DGaussianSplat prims)
+bool usdHasSplats();
 // reads the stage at a time code (frames); prims go under 'root' ("" = at the top)
 // keepUnits: leave the file scale / up axis as is (no cm / Y up conversion)
 // edits: lines "u <path>" (payload not loaded), "d <path>" (deactivated), "h <path>" (invisible)

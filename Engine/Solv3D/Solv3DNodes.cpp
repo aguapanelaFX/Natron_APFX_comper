@@ -2714,10 +2714,51 @@ frameFile(const std::string& file, double t)
     return sequenceFile(pat, b);
 }
 
+// glTF: the last files, read once for the picture, the status and the tree
+bool
+gltfScene(const std::string& file, const std::string& root, Scene* scene, std::string* error)
+{
+    struct Entry { std::string file; long long stamp; Scene scene; };
+    static std::mutex m;
+    static std::list<Entry> kept;
+    const long long stamp = fileStamp(file);
+    std::lock_guard<std::mutex> l(m);
+    for (std::list<Entry>::iterator it = kept.begin(); it != kept.end(); ++it) {
+        if ( (it->file == file) && (it->stamp == stamp) ) {
+            kept.splice(kept.begin(), kept, it);
+            break;
+        }
+    }
+    if ( kept.empty() || (kept.front().file != file) || (kept.front().stamp != stamp) ) {
+        Entry e;
+        e.file = file;
+        e.stamp = stamp;
+        if ( !readGltfSplats(file, "", &e.scene, error) ) {
+            return false;
+        }
+        kept.push_front(e);
+        if (kept.size() > 2) {
+            kept.pop_back();
+        }
+    }
+    for (const auto& kv : kept.front().scene.prims()) {
+        if (kv.second.mesh) {
+            Prim& p = scene->define(root + kv.first, PrimType::Mesh);
+            p.mesh = kv.second.mesh;
+            p.local = kv.second.local;
+        }
+    }
+
+    return true;
+}
+
 // .ply, .splat, .spz: one prim. upright: turns the usual y-down world of these files around
 bool
 readSplatScene(const std::string& file, const std::string& root, bool upright, Scene* scene, std::string* error)
 {
+    if ( isGltfName(file) ) {
+        return gltfScene(file, root, scene, error);
+    }
     std::shared_ptr<Mesh> m;
     Mat4 turn;
     if ( isSplatFile(file) ) {
@@ -2761,9 +2802,9 @@ Solv3DReadGeo::Solv3DReadGeo(NodePtr n)
 std::string
 Solv3DReadGeo::getPluginDescription() const
 {
-    return std::string("Reads geometry: OBJ (meshes with uv / normals), Gaussian splats (.ply, .splat, .spz, also numbered files), ") +
+    return std::string("Reads geometry: OBJ (meshes with uv / normals), Gaussian splats (.ply, .splat, .spz, .gltf, .glb, also numbered files), ") +
            ( alembicAvailable() ? "Alembic (.abc: animated meshes, xforms and cameras, read at the current frame)" : "Alembic (not in this build)" ) +
-           ( usdAvailable() ? " and USD (.usd .usda .usdc .usdz: meshes, cameras, lights, animation, UsdPreviewSurface values; "
+           ( usdAvailable() ? " and USD (.usd .usda .usdc .usdz: meshes, cameras, lights, animation, UsdPreviewSurface values, Gaussian splats; "
                               "converted to 1 unit = 1 cm, Y up)." : " and USD (bridge not installed)." ) +
            " The img input is used as the texture of all its meshes.";
 }
@@ -2774,7 +2815,7 @@ Solv3DReadGeo::initializeKnobs()
     KnobPagePtr page = makePage(this, "ReadGeo");
     KnobFilePtr f = AppManager::createKnob<KnobFile>( this, std::string("file") );
     f->setName("file");
-    f->setHintToolTip( std::string(".obj, .abc, .usd, .usda, .usdc, .usdz, or splats: .ply, .splat, .spz") );
+    f->setHintToolTip( std::string(".obj, .abc, .usd, .usda, .usdc, .usdz, or splats: .ply, .splat, .spz, .gltf, .glb") );
     f->setAnimationEnabled(false);
     page->addKnob(f);
     _file = f;
@@ -2838,7 +2879,7 @@ Solv3DReadGeo::initializeKnobs()
         c.push_back("as in the file");
         _splatColor = makeChoice(this, sp, "splat_colorspace", "colour", c, 0,
                                  "Splats are nearly always trained on sRGB pictures: the render is made linear. "
-                                 "as in the file: for sets trained on linear pictures.");
+                                 "as in the file: for sets trained on linear pictures. Files that say they are linear are never changed.");
     }
     {
         std::vector<std::string> c;
@@ -2903,7 +2944,8 @@ Solv3DReadGeo::refreshSplatKnobs()
 {
     KnobGroupPtr g = _splatGroup.lock();
     if (g) {
-        g->setSecret( !isSplatName( _file.lock()->getValue() ) );
+        const std::string f = _file.lock()->getValue();
+        g->setSecret( !isSplatName(f) && (f.find(".usd") == std::string::npos) );
     }
 }
 
@@ -3204,7 +3246,7 @@ Solv3DReadGeo::buildScene(double t, Scene* scene)
             std::shared_ptr<Mesh> m = std::make_shared<Mesh>(*kv.second.mesh); // keep the cache intact
             m->material.emission = lit ? 0. : 1.;
             if (m->splats) {
-                m->splatSpace = _splatColor.lock()->getValueAtTime(t);
+                m->splatSpace = m->splats->linear ? 2 : _splatColor.lock()->getValueAtTime(t);
                 m->splatDegree = _splatDegree.lock()->getValueAtTime(t);
                 m->splatSize = std::max( 0., _splatSize.lock()->getValueAtTime(t) );
                 m->material.opacity = std::max( 0., std::min( 1., _splatOpacity.lock()->getValueAtTime(t) ) );
@@ -3243,7 +3285,7 @@ Solv3DWriteGeo::getPluginDescription() const
     return "Writes the 3D input to a file: .usd / .usdc (binary USD), .usda (text USD), .usdz (packed USD) or .abc (Alembic, "
            "current frame). USD files can hold the animation of a frame range (meshes, cameras, lights, transforms, "
            "UsdPreviewSurface values), 1 unit = 1 cm, Y up. Gaussian splats: .ply, .splat or .spz, all the sets of the scene "
-           "moved, scaled and put together in one file (numbered files for a frame range). Press 'write'.";
+           "moved, scaled and put together in one file (numbered files for a frame range); USD keeps them as separate prims. Press 'write'.";
 }
 
 void
@@ -3323,7 +3365,10 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
         first = _first.lock()->getValue();
         last = std::max(first, (double)_last.lock()->getValue() );
     }
-    if ( isSplatName(lower) ) {
+    if ( isGltfName(lower) ) {
+        ok = false;
+        err = "glTF files are only read. Use .ply, .splat, .spz or USD for splats.";
+    } else if ( canWriteSplats(lower) ) {
         std::string pat = sequencePattern(file);
         if ( pat.empty() && (last > first) ) {
             const size_t dot = file.find_last_of('.');
@@ -3381,7 +3426,9 @@ Solv3DWriteGeo::knobChanged(KnobI* k, ValueChangedReasonEnum, ViewSpec, double t
         for (double f = first; f <= last + 1e-9; f += 1.) {
             scenes.push_back( Scene() );
             buildScene(f, &scenes.back() );
-            noSplats( &scenes.back() );
+            if ( !usdHasSplats() ) {
+                noSplats( &scenes.back() );
+            }
         }
         std::vector<std::pair<double, const Scene*> > frames;
         double f = first;

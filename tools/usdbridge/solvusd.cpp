@@ -20,9 +20,13 @@
 #include <vector>
 
 #include <pxr/pxr.h>
+#include <pxr/base/gf/half.h>
 #include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/quatf.h>
+#include <pxr/base/gf/quath.h>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
+#include <pxr/base/gf/vec3h.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/array.h>
 #include <pxr/usd/sdf/assetPath.h>
@@ -144,11 +148,95 @@ getOr(const UsdAttribute& a, UsdTimeCode t, T def)
     return v;
 }
 
+const TfToken kSplatType("ParticleField3DGaussianSplat");
+
+// values of the splats: as float, or else as half
+template <class F, class H, int N>
+void
+splatValues(const UsdPrim& prim, const std::string& name, UsdTimeCode t, std::vector<float>* out)
+{
+    out->clear();
+    const auto take = [&](const auto& a) {
+        out->reserve(a.size() * N);
+        for (const auto& v : a) { for (int k = 0; k < N; ++k) { out->push_back( (float)v[k] ); } }
+    };
+    VtArray<F> f;
+    VtArray<H> h;
+    const UsdAttribute af = prim.GetAttribute( TfToken(name) ), ah = prim.GetAttribute( TfToken(name + "h") );
+    if ( af && af.Get(&f, t) && !f.empty() ) {
+        take(f.AsConst());
+    } else if ( ah && ah.Get(&h, t) ) {
+        take(h.AsConst());
+    }
+}
+
+void
+splatNumbers(const UsdPrim& prim, const std::string& name, UsdTimeCode t, std::vector<float>* out)
+{
+    out->clear();
+    VtFloatArray f;
+    VtHalfArray h;
+    const UsdAttribute af = prim.GetAttribute( TfToken(name) ), ah = prim.GetAttribute( TfToken(name + "h") );
+    if ( af && af.Get(&f, t) && !f.empty() ) {
+        out->assign( f.cdata(), f.cdata() + f.size() );
+    } else if ( ah && ah.Get(&h, t) ) {
+        for (const GfHalf& v : h.AsConst()) { out->push_back( (float)v ); }
+    }
+}
+
+void
+splatTurns(const UsdPrim& prim, UsdTimeCode t, std::vector<float>* out)
+{
+    out->clear();
+    const auto take = [&](const auto& a) {
+        out->reserve(a.size() * 4);
+        for (const auto& q : a) {
+            out->push_back( (float)q.GetReal() );
+            for (int k = 0; k < 3; ++k) { out->push_back( (float)q.GetImaginary()[k] ); }
+        }
+    };
+    VtQuatfArray f;
+    VtQuathArray h;
+    const UsdAttribute af = prim.GetAttribute( TfToken("orientations") ), ah = prim.GetAttribute( TfToken("orientationsh") );
+    if ( af && af.Get(&f, t) && !f.empty() ) {
+        take(f.AsConst());
+    } else if ( ah && ah.Get(&h, t) ) {
+        take(h.AsConst());
+    }
+}
+
+// transform of a prim whose type this USD does not know
+GfMatrix4d
+plainTransform(const UsdPrim& prim, UsdTimeCode t)
+{
+    GfMatrix4d m(1.);
+    VtTokenArray order;
+    const UsdAttribute oa = prim.GetAttribute(UsdGeomTokens->xformOpOrder);
+    if ( !oa || !oa.Get(&order, t) ) {
+        return m;
+    }
+    for (const TfToken& n : order.AsConst()) {
+        std::string name = n.GetString();
+        const bool inverse = name.compare(0, 8, "!invert!") == 0;
+        if (inverse) { name = name.substr(8); }
+        const UsdAttribute a = prim.GetAttribute( TfToken(name) );
+        const UsdGeomXformOp op(a, inverse);
+        if (op) {
+            m = op.GetOpTransform(t) * m;
+        }
+    }
+
+    return m;
+}
+
 struct Stage
 {
     UsdStageRefPtr stage;
     std::string diag;           // composition errors / warnings found at open
     std::vector<SolvUsdPrim> prims;
+    std::map<int, UsdPrim> splats;      // Gaussian splats among the prims
+    UsdTimeCode time;
+    std::vector<float> sBuf[5];         // of the last set that was asked for
     std::deque<std::string> strings;
     std::deque<std::vector<float> > fbufs;
     std::deque<std::vector<int> > ibufs;
@@ -163,6 +251,7 @@ struct Stage
     void clear()
     {
         prims.clear();
+        splats.clear();
         strings.clear();
         fbufs.clear();
         ibufs.clear();
@@ -504,36 +593,46 @@ solvusd_eval(void* h, double timeCode)
     }
     s->clear();
     const UsdTimeCode t(timeCode);
+    s->time = t;
     for ( UsdPrim prim : UsdPrimRange::Stage( s->stage, UsdTraverseInstanceProxies() ) ) {
         if ( prim.GetPath() == SdfPath::AbsoluteRootPath() ) {
             continue;
         }
+        // by name: the USD in this library can be older than the schema of the splats
+        const bool splats = prim.GetTypeName() == kSplatType;
         const bool imageable = prim.IsA<UsdGeomImageable>();
-        if (!imageable) {
+        if (!imageable && !splats) {
             continue; // materials, shaders, subsets ...
         }
         SolvUsdPrim p;
         std::memset( &p, 0, sizeof(p) );
         p.path = s->keep( prim.GetPath().GetString() );
         p.type = SOLVUSD_XFORM;
-        p.visible = UsdGeomImageable(prim).ComputeVisibility(t) != UsdGeomTokens->invisible;
+        p.visible = (imageable ? UsdGeomImageable(prim).ComputeVisibility(t) : getOr<TfToken>(prim.GetAttribute(UsdGeomTokens->visibility), t, UsdGeomTokens->inherited)) != UsdGeomTokens->invisible;
         GfMatrix4d m(1.);
         UsdGeomXformable xf(prim);
         if (xf) {
             bool reset = false;
             xf.GetLocalTransformation(&m, &reset, t);
+        } else if (splats) {
+            m = plainTransform(prim, t);
         }
         toLocal(m, p.local);
         p.diffuseTexture = "";
         {
             TfToken kind, pu;
             UsdModelAPI(prim).GetKind(&kind);
-            UsdGeomImageable(prim).GetPurposeAttr().Get(&pu, t);
+            pu = getOr<TfToken>(prim.GetAttribute(UsdGeomTokens->purpose), t, TfToken());
             p.kind = s->keep( kind.GetString() );
             p.purpose = s->keep( pu.GetString() );
             p.typeName = s->keep( prim.GetTypeName().GetString() );
         }
 
+        if (splats) {
+            s->splats[ (int)s->prims.size() ] = prim;
+            s->prims.push_back(p);
+            continue;
+        }
         if ( prim.IsA<UsdGeomMesh>() ) {
             UsdGeomMesh mesh(prim);
             VtVec3fArray pts;
@@ -779,6 +878,77 @@ solvusd_prim(void* h, int i)
     return &s->prims[i];
 }
 
+SOLVUSD_API int
+solvusd_splats(void* h, int i, int fill, SolvUsdSplats* out)
+{
+    Stage* s = static_cast<Stage*>(h);
+    const std::map<int, UsdPrim>::const_iterator it = s ? s->splats.find(i) : std::map<int, UsdPrim>::const_iterator();
+    if ( !s || ( it == s->splats.end() ) ) {
+        return 0;
+    }
+    try {
+        const UsdPrim& prim = it->second;
+        std::memset( out, 0, sizeof(*out) );
+        const char* names[5] = { "positions", "orientations", "scales", "opacities", "radiance:sphericalHarmonicsCoefficients" };
+        for (int k = 0; k < 5; ++k) {
+            for (const char* end : { "", "h" }) {
+                const UsdAttribute a = prim.GetAttribute( TfToken(std::string(names[k]) + end) );
+                out->varies |= a && a.ValueMightBeTimeVarying() ? 1 : 0;
+            }
+        }
+        std::vector<float> P;
+        if (!fill) {
+            VtValue v;
+            for (const char* n : { "positions", "positionsh" }) {
+                const UsdAttribute a = prim.GetAttribute( TfToken(n) );
+                if ( a && a.Get(&v, s->time) && v.IsArrayValued() && (v.GetArraySize() > 0) ) {
+                    out->count = (int)v.GetArraySize();
+                    break;
+                }
+            }
+
+            return out->count > 0 ? 1 : 0;
+        }
+        splatValues<GfVec3f, GfVec3h, 3>(prim, names[0], s->time, &s->sBuf[0]);
+        const size_t n = s->sBuf[0].size() / 3;
+        splatTurns(prim, s->time, &s->sBuf[1]);
+        splatValues<GfVec3f, GfVec3h, 3>(prim, names[2], s->time, &s->sBuf[2]);
+        splatNumbers(prim, names[3], s->time, &s->sBuf[3]);
+        splatValues<GfVec3f, GfVec3h, 3>(prim, names[4], s->time, &s->sBuf[4]);
+        int degree = getOr<int>(prim.GetAttribute( TfToken("radiance:sphericalHarmonicsDegree") ), s->time, 3);
+        degree = std::max( 0, std::min(8, degree) );
+        if ( s->sBuf[4].size() < n * (degree + 1) * (degree + 1) * 3 ) {
+            // grey, as the schema says
+            degree = 0;
+            s->sBuf[4].assign(n * 3, 0.f);
+        }
+        // what is missing or does not fit: the values that the schema gives
+        if (s->sBuf[1].size() < n * 4) {
+            s->sBuf[1].assign(n * 4, 0.f);
+            for (size_t q = 0; q < n; ++q) { s->sBuf[1][q * 4] = 1.f; }
+        }
+        if (s->sBuf[2].size() < n * 3) { s->sBuf[2].assign(n * 3, 1.f); }
+        if (s->sBuf[3].size() < n) { s->sBuf[3].assign(n, 1.f); }
+        TfToken space;
+        for (const char* end : { "", "h" }) {
+            const UsdAttribute a = prim.GetAttribute( TfToken(std::string(names[4]) + end) );
+            if ( space.IsEmpty() && a ) { space = a.GetColorSpace(); }
+        }
+        out->linear = space.GetString().compare(0, 4, "lin_") == 0 ? 1 : 0;
+        out->count = (int)n;
+        out->degree = degree;
+        out->positions = s->sBuf[0].data();
+        out->orientations = s->sBuf[1].data();
+        out->scales = s->sBuf[2].data();
+        out->opacities = s->sBuf[3].data();
+        out->coefficients = s->sBuf[4].data();
+
+        return n > 0 ? 1 : 0;
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
+
 SOLVUSD_API void
 solvusd_close(void* h)
 {
@@ -989,6 +1159,65 @@ solvusd_write_frame(void* h, double timeCode, const SolvUsdPrim* prims, int n)
     }
 
     return 1;
+}
+
+SOLVUSD_API int
+solvusd_write_splats(void* h, double timeCode, const char* path, const SolvUsdSplats* u)
+{
+    Writer* w = static_cast<Writer*>(h);
+    const UsdPrim prim = w ? w->stage->GetPrimAtPath( SdfPath(path) ) : UsdPrim();
+    if (!prim) {
+        return 0;
+    }
+    try {
+        const UsdTimeCode t = w->animated ? UsdTimeCode(timeCode) : UsdTimeCode::Default();
+        prim.SetTypeName(kSplatType);
+        if (u->count < 0) {
+            return 1;
+        }
+        const size_t n = (size_t)u->count;
+        const int per = (u->degree + 1) * (u->degree + 1);
+        const auto at = [&](const char* name, const SdfValueTypeName& type, SdfVariability v = SdfVariabilityVarying) { return prim.CreateAttribute(TfToken(name), type, false, v); };
+        const auto three = [](const float* v, size_t c) {
+            VtVec3fArray a(c);
+            GfVec3f* o = a.data();
+            for (size_t i = 0; i < c; ++i) { o[i] = GfVec3f(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]); }
+
+            return a;
+        };
+        at("positions", SdfValueTypeNames->Point3fArray).Set(three(u->positions, n), t);
+        VtQuatfArray q(n);
+        GfQuatf* qo = q.data();
+        for (size_t i = 0; i < n; ++i) { const float* v = u->orientations + i * 4; qo[i] = GfQuatf(v[0], v[1], v[2], v[3]); }
+        at("orientations", SdfValueTypeNames->QuatfArray).Set(q, t);
+        at("scales", SdfValueTypeNames->Float3Array).Set(three(u->scales, n), t);
+        at("opacities", SdfValueTypeNames->FloatArray).Set(VtFloatArray(u->opacities, u->opacities + n), t);
+        at("radiance:sphericalHarmonicsDegree", SdfValueTypeNames->Int, SdfVariabilityUniform).Set(u->degree);
+        const UsdAttribute c = at("radiance:sphericalHarmonicsCoefficients", SdfValueTypeNames->Float3Array);
+        c.Set(three(u->coefficients, n * per), t);
+        c.SetMetadata(TfToken("elementSize"), per);
+        c.SetColorSpace( TfToken(u->linear ? "lin_rec709_scene" : "srgb_rec709_scene") );
+        // the order that the splats were trained with
+        at("sortingModeHint", SdfValueTypeNames->Token, SdfVariabilityUniform).Set( TfToken("cameraDistance") );
+        GfVec3f lo(1e30f), hi(-1e30f);
+        for (size_t i = 0; i < n; ++i) {
+            const float r = 3.f * std::max( u->scales[i * 3], std::max(u->scales[i * 3 + 1], u->scales[i * 3 + 2]) );
+            for (int k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], u->positions[i * 3 + k] - r);
+                hi[k] = std::max(hi[k], u->positions[i * 3 + k] + r);
+            }
+        }
+        if (n > 0) {
+            VtVec3fArray e(2);
+            e[0] = lo;
+            e[1] = hi;
+            at("extent", SdfValueTypeNames->Float3Array).Set(e, t);
+        }
+
+        return 1;
+    } catch (const std::exception&) {
+        return 0;
+    }
 }
 
 SOLVUSD_API int

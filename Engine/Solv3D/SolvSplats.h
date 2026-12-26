@@ -5,7 +5,7 @@
 
 // SOLVFX 3D: Gaussian splats. A splat is a soft ellipsoid with a colour that may change with the direction it is seen
 // from (spherical harmonics). Pure standard C++17.
-//  - readers: .ply (plain and compressed), .splat, .spz (all versions)
+//  - readers: .ply (plain and compressed), .splat, .spz (all versions), .gltf / .glb. USD: SolvUsd.h
 //  - renderer: SolvSplatRender.h
 
 #ifndef SOLVFX_SOLVSPLATS_H
@@ -32,6 +32,7 @@ struct Splats
     std::vector<std::int16_t> sh;   // direction part: count * terms() * rgb, times shScale
     float shScale = 0.f;
     bool antialiased = false;       // trained with a filter for small splats
+    bool linear = false;            // the file says that its colours are linear
     bool yDown = false;             // the usual .ply / .splat world: x right, y down, z forward
     Vec3 lo, hi;                    // where nearly all of them are (stray ones far away are left out)
     std::uint64_t id = 0;           // different for every set that is made
@@ -49,11 +50,16 @@ typedef std::shared_ptr<const Splats> SplatsPtr;
 
 // true when the file is a .splat / .spz or a .ply that holds splats
 bool isSplatFile(const std::string& filename);
-bool isSplatName(const std::string& filename);      // by its ending only (.ply too)
+bool isSplatName(const std::string& filename);      // by its ending only (.ply, .gltf and .glb too)
+bool isGltfName(const std::string& filename);
+bool canWriteSplats(const std::string& filename);   // .ply, .splat, .spz
 
 // one file. progress: may be null
 std::shared_ptr<Splats> readSplats(const std::string& filename, std::string* error);
 std::shared_ptr<Splats> readSplatData(const unsigned char* d, size_t n, const std::string& name, std::string* error);
+
+// all the splats of a glTF file: prims root/splats, root/splats_1 ...
+bool readGltfSplats(const std::string& filename, const std::string& root, Scene* scene, std::string* error);
 
 // a .ply without splats: points (with colours) or a surface
 std::shared_ptr<Mesh> readPlyMesh(const std::string& filename, std::string* error);

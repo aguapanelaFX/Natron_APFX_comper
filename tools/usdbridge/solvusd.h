@@ -71,6 +71,21 @@ typedef struct SolvUsdPrim
     const char* typeName;     /* Xform prims: "Xform" or "Scope" (writing) */
 } SolvUsdPrim;
 
+/* Gaussian splats (ParticleField3DGaussianSplat prims). The prim itself comes as SOLVUSD_XFORM. Values as in USD:
+ * sizes not logarithmic, opacity 0..1, coefficients = (degree + 1)^2 colours per splat */
+typedef struct SolvUsdSplats
+{
+    int count;
+    int degree;
+    int varies;                 /* changes with time */
+    int linear;                 /* the colours are linear (else: display colours) */
+    const float* positions;     /* count * 3 */
+    const float* orientations;  /* count * 4: w x y z */
+    const float* scales;        /* count * 3 */
+    const float* opacities;     /* count */
+    const float* coefficients;  /* count * (degree + 1)^2 * 3 */
+} SolvUsdSplats;
+
 SOLVUSD_API int solvusd_version(void);
 
 /* reading */
@@ -87,11 +102,16 @@ SOLVUSD_API void solvusd_info(void* stage, double* start, double* end, double* f
 /* evaluates the stage at a time code; returns the number of prims (valid until the next eval / close) */
 SOLVUSD_API int solvusd_eval(void* stage, double timeCode);
 SOLVUSD_API const SolvUsdPrim* solvusd_prim(void* stage, int index);
+/* splats of prim 'index' of the last eval, 0 = it has none. fill 0: only count and varies; 1: all (valid until the next
+   call with 1 / eval / close) */
+SOLVUSD_API int solvusd_splats(void* stage, int index, int fill, SolvUsdSplats* out);
 SOLVUSD_API void solvusd_close(void* stage);
 
 /* writing: begin, one or more frames (all prims each time), end. .usda / .usdc / .usd / .usdz */
 SOLVUSD_API void* solvusd_write_begin(const char* file, double start, double end, double fps, double metersPerUnit, char* err, int errLen);
 SOLVUSD_API int solvusd_write_frame(void* writer, double timeCode, const SolvUsdPrim* prims, int n);
+/* after write_frame: makes a prim of that frame (SOLVUSD_XFORM) one of splats. count -1: the same as the frame before */
+SOLVUSD_API int solvusd_write_splats(void* writer, double timeCode, const char* path, const SolvUsdSplats* splats);
 SOLVUSD_API int solvusd_write_end(void* writer, char* err, int errLen);
 
 #ifdef __cplusplus

@@ -4,9 +4,12 @@
  * ***** END LICENSE BLOCK ***** */
 
 #include "SolvUsd.h"
+#include "SolvSplatOps.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 #include <QCoreApplication>
@@ -42,6 +45,8 @@ typedef const SolvUsdPrim* (*FnPrim)(void*, int);
 typedef void (*FnClose)(void*);
 typedef void* (*FnWriteBegin)(const char*, double, double, double, double, char*, int);
 typedef int (*FnWriteFrame)(void*, double, const SolvUsdPrim*, int);
+typedef int (*FnSplats)(void*, int, int, SolvUsdSplats*);
+typedef int (*FnWriteSplats)(void*, double, const char*, const SolvUsdSplats*);
 typedef int (*FnWriteEnd)(void*, char*, int);
 
 struct Bridge
@@ -62,6 +67,8 @@ struct Bridge
     FnClose close = 0;
     FnWriteBegin wBegin = 0;
     FnWriteFrame wFrame = 0;
+    FnSplats splats = 0;
+    FnWriteSplats wSplats = 0;
     FnWriteEnd wEnd = 0;
     // last opened stage
     std::string stageFile;
@@ -119,6 +126,9 @@ struct Bridge
         wBegin = (FnWriteBegin)lib.resolve("solvusd_write_begin");
         wFrame = (FnWriteFrame)lib.resolve("solvusd_write_frame");
         wEnd = (FnWriteEnd)lib.resolve("solvusd_write_end");
+        // newer than the first bridges of this version: can be missing
+        splats = (FnSplats)lib.resolve("solvusd_splats");
+        wSplats = (FnWriteSplats)lib.resolve("solvusd_write_splats");
         if ( !version || !open || !open2 || !tree || !info || !eval || !prim || !close || !wBegin || !wFrame || !wEnd || (version() != SOLVUSD_VERSION) ) {
             why = "USD bridge version mismatch (app expects " + std::to_string(SOLVUSD_VERSION) + ")";
 
@@ -131,6 +141,7 @@ struct Bridge
     }
 
     std::string stageEdits;
+    std::map<std::string, SplatsPtr> still;     // splats of the open stage that do not change
 
     // edits null: any open stage of that file will do (time range, units, diagnostics)
     void* stageFor(const std::string& file, std::string* err, const std::string* editsPtr = nullptr)
@@ -142,6 +153,7 @@ struct Bridge
         if (stage) {
             close(stage);
             stage = 0;
+            still.clear();
         }
         char e[1024] = { 0 };
         stage = open2(file.c_str(), edits.c_str(), e, (int)sizeof(e) );
@@ -201,6 +213,15 @@ usdAvailable(std::string* why)
     }
 
     return ok;
+}
+
+bool
+usdHasSplats()
+{
+    Bridge& b = bridge();
+    std::lock_guard<std::mutex> l(b.m);
+
+    return b.load() && b.splats && b.wSplats;
 }
 
 bool
@@ -344,6 +365,42 @@ readUsd(const std::string& file, double timeCode, const std::string& root, Scene
         if (top && convert) {
             pr.local = unit * pr.local;
         }
+        SolvUsdSplats sp;
+        std::memset( &sp, 0, sizeof(sp) );
+        if ( b.splats && (p->type == SOLVUSD_XFORM) && b.splats(st, i, 0, &sp) && (sp.count > 0) ) {
+            SplatsPtr& known = b.still[p->path];
+            SplatsPtr set = sp.varies ? SplatsPtr() : known;
+            if ( !set && b.splats(st, i, 1, &sp) ) {
+                std::shared_ptr<Splats> s = std::make_shared<Splats>();
+                const size_t c = (size_t)sp.count;
+                const int d = std::max( 0, std::min(3, sp.degree) ), T = Splats::termsOf(d), step = (sp.degree + 1) * (sp.degree + 1);
+                s->resize(c, d);
+                s->pos.assign(sp.positions, sp.positions + c * 3);
+                s->rot.assign(sp.orientations, sp.orientations + c * 4);
+                s->scale.assign(sp.scales, sp.scales + c * 3);
+                s->alpha.assign(sp.opacities, sp.opacities + c);
+                std::vector<float> sh(c * T * 3);
+                for (size_t q = 0; q < c; ++q) {
+                    const float* v = sp.coefficients + q * step * 3;
+                    for (int e = 0; e < 3; ++e) { s->color[q * 3 + e] = 0.5f + 0.28209479f * v[e]; }
+                    for (int e = 0; e < T * 3; ++e) { sh[q * T * 3 + e] = v[3 + e]; }
+                }
+                if (d > 0) {
+                    s->setSh(sh);
+                }
+                s->linear = sp.linear != 0;
+                s->finish();
+                set = s;
+            }
+            if (!sp.varies) {
+                known = set;
+            }
+            if (set) {
+                pr.type = PrimType::Mesh;
+                pr.mesh = makeSplatMesh(set);
+                pr.attributes.erase("typeName");
+            }
+        }
         if ( (p->type == SOLVUSD_MESH) && (p->nPoints > 0) ) {
             std::shared_ptr<Mesh> m = std::make_shared<Mesh>();
             m->points.resize(p->nPoints);
@@ -441,8 +498,11 @@ writeUsd(const std::string& file, const std::vector<std::pair<double, const Scen
 
         return false;
     }
+    std::map<std::string, const void*> written;     // splats: only again when they change
+    std::map<std::string, std::string> looks;
     for (const std::pair<double, const Scene*>& fr : frames) {
         std::vector<SolvUsdPrim> prims;
+        std::vector<const std::pair<const std::string, Prim>*> splatPrims;
         std::vector<std::vector<float> > fb;
         std::vector<std::vector<int> > ib;
         fb.reserve(fr.second->prims().size() * 3);
@@ -464,7 +524,10 @@ writeUsd(const std::string& file, const std::vector<std::pair<double, const Scen
             u.kind = attr("kind");
             u.purpose = attr("purpose");
             u.typeName = attr("typeName");
-            if ( (p.type == PrimType::Mesh) && p.mesh ) {
+            if ( (p.type == PrimType::Mesh) && p.mesh && p.mesh->splats ) {
+                // an Xform here, the splats go on it afterwards
+                splatPrims.push_back(&kv);
+            } else if ( (p.type == PrimType::Mesh) && p.mesh ) {
                 const Mesh& m = *p.mesh;
                 u.type = SOLVUSD_MESH;
                 fb.push_back( std::vector<float>() );
@@ -539,6 +602,48 @@ writeUsd(const std::string& file, const std::vector<std::pair<double, const Scen
             prims.push_back(u);
         }
         b.wFrame(w, fr.first, prims.data(), (int)prims.size() );
+        for (const std::pair<const std::string, Prim>* kv : splatPrims) {
+            if (!b.wSplats) {
+                continue;
+            }
+            const Mesh& m = *kv->second.mesh;
+            char how[128];
+            std::snprintf(how, sizeof(how), "%.9g %.9g %d %d", m.splatSize, m.material.opacity, m.splatDegree, m.splatSpace);
+            SolvUsdSplats u;
+            std::memset( &u, 0, sizeof(u) );
+            const std::map<std::string, const void*>::iterator was = written.find(kv->first);
+            if ( (was != written.end()) && (was->second == m.splats.get()) && (looks[kv->first] == how) ) {
+                u.count = -1;   // as before
+                b.wSplats(w, fr.first, kv->first.c_str(), &u);
+                continue;
+            }
+            written[kv->first] = m.splats.get();
+            looks[kv->first] = how;
+            // size, opacity and shine of the node are part of the splats in the file
+            SplatPart part;
+            part.splats = m.splats;
+            part.size = m.splatSize;
+            part.opacity = m.material.opacity;
+            part.degree = m.splatDegree;
+            const std::shared_ptr<Splats> s = joinSplats( std::vector<SplatPart>(1, part) );
+            const size_t c = s->count;
+            const int T = s->terms();
+            std::vector<float> co(c * (T + 1) * 3);
+            for (size_t q = 0; q < c; ++q) {
+                float* v = &co[q * (T + 1) * 3];
+                for (int e = 0; e < 3; ++e) { v[e] = (s->color[q * 3 + e] - 0.5f) / 0.28209479f; }
+                for (int e = 0; e < T * 3; ++e) { v[3 + e] = s->sh[q * T * 3 + e] * s->shScale; }
+            }
+            u.count = (int)c;
+            u.degree = s->degree;
+            u.linear = m.splatSpace == 2 ? 1 : 0;
+            u.positions = s->pos.data();
+            u.orientations = s->rot.data();
+            u.scales = s->scale.data();
+            u.opacities = s->alpha.data();
+            u.coefficients = co.data();
+            b.wSplats(w, fr.first, kv->first.c_str(), &u);
+        }
     }
     if ( !b.wEnd(w, e, (int)sizeof(e) ) ) {
         *error = e;

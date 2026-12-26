@@ -660,7 +660,21 @@ isSplatName(const std::string& f)
 {
     const std::string l = lowerOf(f);
 
-    return endsWith(l, ".ply") || endsWith(l, ".splat") || endsWith(l, ".spz");
+    return endsWith(l, ".ply") || endsWith(l, ".splat") || endsWith(l, ".spz") || endsWith(l, ".gltf") || endsWith(l, ".glb");
+}
+
+bool
+isGltfName(const std::string& f)
+{
+    const std::string l = lowerOf(f);
+
+    return endsWith(l, ".gltf") || endsWith(l, ".glb");
+}
+
+bool
+canWriteSplats(const std::string& f)
+{
+    return isSplatName(f) && !isGltfName(f);
 }
 
 bool
