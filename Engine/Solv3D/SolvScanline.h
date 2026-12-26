@@ -117,6 +117,8 @@ struct ScanlineAOV
     // deep samples: rows of the picture (row 0 = originY), what every surface adds to its pixels. x from originX,
     // id = number of the mesh in the scene, from 1. When set, nothing else is rendered.
     std::vector<std::vector<SolvDeep::Fragment> >* deep = nullptr;
+    // light on the splats (see splatLighting). When set, nothing is rendered
+    std::vector<struct SplatLighting>* splatLight = nullptr;
 };
 
 enum ScanlinePass
@@ -149,6 +151,16 @@ void scanlineRender(const Scene& scene,
                     const TextureResolver& textures,
                     const TexImage* environment,
                     std::vector<float>* out);
+
+// what the lights and shadows of the scene do to the splats: factors for the linear colour of every splat, as the
+// renderer uses them. For the 3D viewer: smaller shadow maps. Splats without light on them are not in the list
+struct SplatLighting
+{
+    const Splats* splats;                       // of the scene, only to compare
+    Mat4 world;
+    std::shared_ptr<std::vector<float> > rgb;   // 3 per splat
+};
+void splatLighting(const Scene& scene, const Vec3& eye, const TextureResolver& textures, int threads, std::vector<SplatLighting>* out);
 } // namespace Solv3D
 
 #endif // SOLVFX_SOLVSCANLINE_H

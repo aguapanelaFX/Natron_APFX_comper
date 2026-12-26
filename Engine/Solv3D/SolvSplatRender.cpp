@@ -15,6 +15,27 @@
 
 namespace Solv3D {
 namespace {
+float srgbToLinear(float v)
+{
+    const float a = std::fabs(v), l = a <= 0.04045f ? a / 12.92f : std::pow( (a + 0.055f) / 1.055f, 2.4f );
+
+    return v < 0.f ? -l : l;
+}
+
+float linearToSrgb(float v)
+{
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+}
+
+} // namespace
+
+void
+splatLit(int space, const float* light, float* c)
+{
+    for (int k = 0; k < 3; ++k) { c[k] = space == 2 ? c[k] * light[k] : linearToSrgb(srgbToLinear(c[k]) * light[k]); }
+}
+
+namespace {
 
 const int kTile = 16;
 const double kSmear = 0.15;
@@ -66,18 +87,6 @@ struct Dot
     float mx, my;                   // motion
     int item;
 };
-
-float srgbToLinear(float v)
-{
-    const float a = std::fabs(v), l = a <= 0.04045f ? a / 12.92f : std::pow( (a + 0.055f) / 1.055f, 2.4f );
-
-    return v < 0.f ? -l : l;
-}
-
-float linearToSrgb(float v)
-{
-    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
-}
 
 // colours of the files -> linear
 void
@@ -275,7 +284,7 @@ makeDots(const SplatItem& it, int item, const SplatSettings& s, bool wantMotion,
                     const double at[3] = { w.x, w.y, w.z };
                     float f[3] = { 1.f, 1.f, 1.f };
                     it.light(i, at, f);
-                    for (int k = 0; k < 3; ++k) { c[k] = it.space == 2 ? c[k] * f[k] : linearToSrgb(srgbToLinear(c[k]) * f[k]); }
+                    splatLit(it.space, f, c);
                 }
                 if (linearFirst) {
                     toLinear(it.space, c);
@@ -328,6 +337,25 @@ struct Pixel
     Frag wait[kWindow];             // nearest first
 };
 } // namespace
+
+void
+splatToLinear(int space, float* rgba)
+{
+    toLinearMul(space, rgba);
+}
+
+void
+splatLight(const SplatItem& it, int threads, float* rgb)
+{
+    const Splats& s = *it.splats;
+    parallel( (int)( (s.count + 8191) / 8192 ), threadCount(threads), 1, [&](int a, int b, int) {
+        for (size_t i = (size_t)a * 8192; i < std::min(s.count, (size_t)b * 8192); ++i) {
+            const Vec3 w = it.world.point( Vec3(s.pos[i * 3], s.pos[i * 3 + 1], s.pos[i * 3 + 2]) );
+            const double at[3] = { w.x, w.y, w.z };
+            it.light(i, at, rgb + i * 3);
+        }
+    });
+}
 
 void
 splatDirectionTerms(int n, const double* d, double* w)

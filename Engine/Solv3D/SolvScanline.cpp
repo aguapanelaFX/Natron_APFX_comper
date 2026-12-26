@@ -6,6 +6,7 @@
 #include "SolvScanline.h"
 #include "SolvSplatRender.h"
 #include "SolvSplatOps.h"
+#include "SolvSplatTrace.h"
 
 #include <algorithm>
 #include <array>
@@ -1040,7 +1041,17 @@ struct Step
         return *_rays;
     }
 
+    // the splats, for the rays
+    const SplatRays& splatRays(int threads) const
+    {
+        std::call_once(*_splatOnce, [&]() { _splatRays = std::make_shared<SplatRays>(splats, threads); });
+
+        return *_splatRays;
+    }
+
 private:
+    std::shared_ptr<std::once_flag> _splatOnce = std::make_shared<std::once_flag>();
+    mutable std::shared_ptr<SplatRays> _splatRays;
     std::shared_ptr<std::once_flag> _raysOnce = std::make_shared<std::once_flag>();
     std::shared_ptr<RayScene> _rays = std::make_shared<RayScene>();
 };
@@ -1052,6 +1063,10 @@ struct Shader
     const ScanlineSettings& s;
     const TextureResolver& textures;
     const EnvMips& env;
+    // splats in reflections: soft, so the samples of a pixel share a few rays. One entry per pixel (rows: one thread each)
+    struct Seen { float c[4]; unsigned int key; };
+    std::vector<Seen>* seenSplats = nullptr;    // surface, coat
+    int seenWidth = 0;
 
     // the env image + every dome light (rotated, tinted)
     void environmentAt(const Step& stp, const Vec3& R, double rough, float* e) const
@@ -1075,7 +1090,7 @@ struct Shader
 
     // what a surface reflects: the scene where the rays meet it, the environment elsewhere
     void reflected(const Step& stp, const Tri& t, const Vec3& P, const Vec3& N, const Vec3& V, const Vec3& R, double rough, bool rays,
-                   double travelled, int x, int y, int si, int nS, int bounce, float* e) const
+                   double travelled, int x, int y, int si, int nS, int bounce, int coat, float* e) const
     {
         environmentAt(stp, R, rough, e);
         if (!rays) {
@@ -1111,7 +1126,8 @@ struct Shader
             }
             float c[4];
             double pv[eScanlinePassCount][3];
-            trace(stp, P + G * rayGap(P), d, travelled, x, y, si * 16 + i, nS, bounce + 1, rough, c, pv);
+            trace(stp, P + G * rayGap(P), d, travelled, x, y, si * 16 + i, nS, bounce + 1, rough, c, pv, nullptr,
+                   stp.splats.empty() ? 0 : (bounce > 0 || n > 1 || !seenSplats ? 1 : 2 + coat), si, t.mesh);
             for (int ch = 0; ch < 3; ++ch) {
                 sum[ch] += c[ch] + (1. - c[3]) * e[ch];
             }
@@ -1129,19 +1145,57 @@ struct Shader
 
     // colour (premultiplied) and passes seen along a ray, through the transparent surfaces
     void trace(const Step& stp, const Vec3& from, const Vec3& d, double travelled, int x, int y, int si, int nS, int bounce, double rough,
-               float* c, double pv[][3], const std::function<void(const Mesh*, const Vec3&, const float*, double)>* seen = nullptr) const
+               float* c, double pv[][3], const std::function<void(const Mesh*, const Vec3&, const float*, double)>* seen = nullptr,
+               int splats = 0, int sample = 0, const Mesh* on = nullptr) const
     {
+        // splats: 0 = not seen (they are in the picture already), 1 = seen, 2 / 3 = shared with the other samples of the pixel
+        const bool coarse = rough > 0.1;
+        const auto splatsTo = [&](double t0, double t1, const Mesh* behind, bool first) {
+            float v[4];
+            const SplatRays& sr = stp.splatRays(s.threads);
+            if ( sr.empty() ) {
+                return;
+            }
+            if ( (splats > 1) && first ) {
+                Seen& q = seenSplats[splats - 2][(size_t)y * seenWidth + x];
+                // a mirror needs few, the filter mixes the pixels around too
+                const int few = std::min( nS, coarse ? std::max(8, s.reflectionSamples) : std::max(2, s.reflectionSamples / 2) );
+                const std::uint64_t h = ( (std::uint64_t)(uintptr_t)on * 31u + (std::uint64_t)(uintptr_t)behind ) * 0x9E3779B97F4A7C15ull;
+                const unsigned int key = (unsigned int)(h >> 32) * 257u + (unsigned int)( (long long)sample * few / nS ) + 1u;
+                if (q.key != key) {
+                    q.key = key;
+                    sr.along(from, d, t0, t1, q.c, coarse);
+                }
+                std::memcpy(v, q.c, sizeof(v));
+            } else {
+                sr.along(from, d, t0, t1, v, coarse);
+            }
+            const float under = 1.f - c[3];
+            for (int ch = 0; ch < 4; ++ch) { c[ch] += v[ch] * under; }
+            for (int ch = 0; ch < 3; ++ch) { pv[eScanlinePassBase][ch] += v[ch] * under; }
+        };
         c[0] = c[1] = c[2] = c[3] = 0.f;
         std::memset( pv, 0, sizeof(double) * 3 * eScanlinePassCount );
         const RayScene& rs = stp.rayScene(s.threads);
         if ( rs.bvh->empty() ) {
+            if (splats) { splatsTo(rayGap(from), 1e30, nullptr, true); }
+
             return;
         }
         const float o[3] = { (float)from.x, (float)from.y, (float)from.z }, dir[3] = { (float)d.x, (float)d.y, (float)d.z };
         float start = (float)rayGap(from);
+        double past = start;
         for (int layer = 0; layer < 24 && c[3] < 0.999f; ++layer) {
             Bvh::Hit hit;
-            if ( !rs.bvh->closest(o, dir, start, &hit) ) {
+            const bool any = rs.bvh->closest(o, dir, start, &hit);
+            if (splats) {
+                splatsTo(past, any ? hit.t : 1e30, any ? stp.geos[rs.tris[hit.tri].first].mesh : nullptr, layer == 0);
+                past = hit.t;
+                if (c[3] >= 0.999f) {
+                    break;
+                }
+            }
+            if (!any) {
                 break;
             }
             start = hit.t + (float)std::max( rayGap(from), hit.t * 1e-6 );
@@ -1474,7 +1528,7 @@ struct Shader
             const double sch = std::pow(1. - cosT, 5.);
             if (reflW > 0.) {
                 float e[3];
-                reflected(stp, t, P, N, V, R, mt.roughness, rays, travelled, x, y, si, nS, bounce, e);
+                reflected(stp, t, P, N, V, R, mt.roughness, rays, travelled, x, y, si, nS, bounce, 0, e);
                 const double f0d = std::pow( (mt.ior - 1.) / (mt.ior + 1.), 2. );
                 const double gloss = (1. - mt.roughness) * (1. - mt.roughness);
                 for (int ch = 0; ch < 3; ++ch) {
@@ -1491,7 +1545,7 @@ struct Shader
             }
             if (mt.coat > 0.) {
                 float e[3];
-                reflected(stp, t, P, N, V, R, mt.coatRoughness, rays, travelled, x, y, si, nS, bounce, e);
+                reflected(stp, t, P, N, V, R, mt.coatRoughness, rays, travelled, x, y, si, nS, bounce, 1, e);
                 const double g = (1. - mt.coatRoughness) * (1. - mt.coatRoughness);
                 const double F = 0.04 + (std::max(0.04, g) - 0.04) * sch;
                 for (int ch = 0; ch < 3; ++ch) {
@@ -2219,6 +2273,20 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             buildStep(*scenes[i], stepsData[i]);
         }
     }
+    if (aov.splatLight) {
+        for (const SplatItem& it : stepsData[0].splats) {
+            if (it.light) {
+                SplatLighting l;
+                l.splats = it.splats;
+                l.world = it.world;
+                l.rgb = std::make_shared<std::vector<float> >(it.splats->count * 3, 1.f);
+                splatLight( it, s.threads, l.rgb->data() );
+                aov.splatLight->push_back(l);
+            }
+        }
+
+        return;
+    }
     const int nSteps = (int)scenes.size();
     // motion vectors: the scene one frame later, same triangles
     Step nextStep;
@@ -2278,7 +2346,18 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         aoAcc.assign( (size_t)W * H, 0.f );
         aoSample.assign( (size_t)W * H, 0.f );
     }
-    const Shader shader = { s, textures, env };
+    std::vector<Shader::Seen> seenSplats[2];
+    Shader shader = { s, textures, env };
+    if (s.sceneReflections && anyTris) {
+        bool any = false, coat = false;
+        for (const Step& st : stepsData) {
+            any = any || !st.splats.empty();
+            for (const Geo& g : st.geos) { coat = coat || (g.look->material.coat > 0.) || g.look->material.maps[Material::eMapCoat]; }
+        }
+        for (int k = 0; any && k < (coat ? 2 : 1); ++k) { seenSplats[k].resize( npx, Shader::Seen() ); }
+        shader.seenSplats = any ? seenSplats : nullptr;
+        shader.seenWidth = W;
+    }
     const int nThreads = s.threads > 0 ? s.threads : std::max(1u, std::thread::hardware_concurrency() );
 
     const double fr = std::max( 0.5, s.filterWidth * 0.5 );   // filter radius (pixels)
@@ -3159,5 +3238,31 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             }
         });
     }
+}
+
+void
+splatLighting(const Scene& scene, const Vec3& eye, const TextureResolver& textures, int threads, std::vector<SplatLighting>* out)
+{
+    out->clear();
+    Scene sc(scene);
+    Prim& cp = sc.define("/__eye", PrimType::Camera);
+    cp.camera = std::make_shared<Camera>();
+    cp.local = Mat4::translate(eye);
+    for (auto& kv : sc.prims()) {
+        if (kv.second.light && kv.second.light->castShadows) {
+            std::shared_ptr<Light> l = std::make_shared<Light>(*kv.second.light);
+            l->shadowResolution = std::min(1024, l->shadowResolution);
+            l->shadowSamples = std::min(8, l->shadowSamples);
+            kv.second.light = l;
+        }
+    }
+    ScanlineSettings s;
+    s.width = s.height = 16;
+    s.formatX2 = s.formatY2 = 16;
+    s.threads = threads;
+    std::vector<float> none;
+    ScanlineAOV a;
+    a.splatLight = out;
+    scanlineRenderSteps(std::vector<const Scene*>(1, &sc), "/__eye", s, textures, nullptr, &none, a);
 }
 } // namespace Solv3D

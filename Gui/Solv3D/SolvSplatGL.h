@@ -29,6 +29,7 @@ public:
         bool linear = false;            // colours of the file are linear: shown as sRGB
         bool selected = false;
         bool light = false;             // the camera moves: large sets are drawn with fewer splats
+        std::shared_ptr<const std::vector<float> > lit; // factors for the linear colour of every splat (null = as it is)
         bool wait = false;              // sort here instead of in the background (tests)
     };
 
@@ -58,7 +59,8 @@ private:
     struct Set
     {
         SplatsPtr splats;
-        unsigned int vbo = 0, ibo = 0, cbo = 0;
+        unsigned int vbo = 0, ibo = 0, cbo = 0, lbo = 0;
+        std::shared_ptr<const std::vector<float> > lit;     // what lbo holds
         size_t inOrder = 0;
         std::vector<unsigned int> order, few;   // large sets: the order, and the part drawn while the camera moves
         double key[4] = { 0, 0, 0, 0 }; // what it is sorted for

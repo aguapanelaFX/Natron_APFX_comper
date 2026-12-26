@@ -74,6 +74,13 @@ void renderSplats(const std::vector<SplatItem>& items, const SplatSettings& s, c
 // values of the terms of the direction part (3, 8 or 15 for degree 1, 2, 3)
 void splatDirectionTerms(int degree, const double* d, double* w);
 
+// colour of a splat times light (factors for linear light), in the space of the file
+void splatLit(int space, const float* light, float* rgb);
+// premultiplied colour of the file -> linear
+void splatToLinear(int space, float* rgba);
+// the light of every splat of an item that has one: 3 per splat
+void splatLight(const SplatItem& it, int threads, float* rgb);
+
 // adds the direction part to rgb. d: unit vector from the camera to the splat, in the space of the splats
 void splatDirectionColor(const Splats& s, size_t i, int degree, const double* d, float* rgb);
 

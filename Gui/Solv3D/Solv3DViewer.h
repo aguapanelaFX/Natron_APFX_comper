@@ -28,6 +28,7 @@
 
 #include "Engine/EngineFwd.h"
 #include "Gui/Solv3D/SolvSplatGL.h"
+#include "Engine/Solv3D/SolvScanline.h"
 #include "Engine/Solv3D/SolvBvh.h"
 #include "Engine/Solv3D/SolvScene.h"
 #include "Engine/Solv3D/SolvSurveyGeo.h"
@@ -57,7 +58,8 @@ public:
     void setDisplayOverride(int mode) { _displayOverride = mode; update(); } // -1 = as set on the nodes
     void setGrid(bool g) { _grid = g; update(); }
     // 0 perspective, 1 top, 2 bottom, 3 front, 4 back, 5 right, 6 left
-    bool splatsReady() { return _splatGl.ready(); }     // sorted again: paint
+    // sorted again, or new light on them: paint
+    bool splatsReady() { return _splatGl.ready() || splatLightReady(); }
     void setPreset(int p);
     int preset() const { return _preset; }
     void frameAll();
@@ -249,6 +251,8 @@ private:
         U64 hash = 0;
         double time = -1e30;
         bool pending = false;
+        bool keep = false;                              // environment of a light: the picture stays here too
+        std::shared_ptr<Solv3D::TexImage> image;
     };
     std::map<const void*, Tex> _tex;
 
@@ -273,6 +277,13 @@ private:
     struct SplatDraw { std::shared_ptr<Solv3D::Mesh> mesh; Solv3D::Mat4 world; int mode; bool selected, templ; double z; };
     std::vector<SplatDraw> _splatDraw;
     void drawSplats(const Solv3D::Mat4& P, const Solv3D::Mat4& V);
+    // the lights and shadows of the scene on them, worked out in the background when something changes
+    struct SplatLightJob;
+    void lightSplats();
+    bool splatLightReady() const;
+    std::shared_ptr<SplatLightJob> _lightJob;
+    std::vector<Solv3D::SplatLighting> _splatLight;
+    U64 _lightKey = 0;
 };
 
 class Solv3DView

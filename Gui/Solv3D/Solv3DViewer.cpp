@@ -384,6 +384,22 @@ Solv3DGLWidget::pollTextures()
     for (int y = 0; y < j->h; ++y) {
         std::copy( j->buf.begin() + (size_t)(j->h - 1 - y) * j->w, j->buf.begin() + (size_t)(j->h - y) * j->w, flipped.begin() + (size_t)y * j->w );
     }
+    if (t.keep) {
+        std::shared_ptr<TexImage> im = std::make_shared<TexImage>();
+        im->w = j->w;
+        im->h = j->h;
+        im->data.resize(flipped.size() * 4);
+        im->fx2 = j->w;
+        im->fy2 = j->h;
+        for (size_t i = 0; i < flipped.size(); ++i) {
+            for (int k = 0; k < 3; ++k) {
+                const float v = ( (flipped[i] >> (16 - 8 * k)) & 255u ) / 255.f;
+                im->data[i * 4 + k] = v <= 0.04045f ? v / 12.92f : std::pow( (v + 0.055f) / 1.055f, 2.4f );
+            }
+            im->data[i * 4 + 3] = 1.f;
+        }
+        t.image = im;
+    }
     if (!t.id) {
         GLuint id = 0;
         glGenTextures(1, &id);
@@ -840,6 +856,123 @@ Solv3DGLWidget::drawLightIcon(bool sel, const Light& L)
     }
 }
 
+struct Solv3DGLWidget::SplatLightJob
+{
+    Scene scene;
+    Vec3 eye;
+    std::map<const void*, std::shared_ptr<TexImage> > images;   // environments of the lights
+    std::vector<SplatLighting> out;
+    std::atomic<bool> done { false };
+};
+
+bool
+Solv3DGLWidget::splatLightReady() const
+{
+    return _lightJob && _lightJob->done;
+}
+
+void
+Solv3DGLWidget::lightSplats()
+{
+    if ( splatLightReady() ) {
+        _splatLight.swap(_lightJob->out);
+        _lightJob.reset();
+    }
+    // everything the light depends on
+    bool splats = false, turns = false, lights = false;
+    U64 key = 1469598103934665603ULL;
+    const auto mix = [&key](const void* d, size_t n) {
+        const unsigned char* p = (const unsigned char*)d;
+        for (size_t i = 0; i < n; ++i) { key = (key ^ p[i]) * 1099511628211ULL; }
+    };
+    const auto num = [&mix](double v) { mix( &v, sizeof(v) ); };
+    std::shared_ptr<SplatLightJob> j = std::make_shared<SplatLightJob>();
+    for (const auto& kv : _scene.prims()) {
+        const Prim& p = kv.second;
+        const bool mesh = (p.type == PrimType::Mesh) && p.mesh && !p.region, light = (p.type == PrimType::Light) && p.light;
+        if ( ( !mesh && !light ) || primHidden(_scene, kv.first) ) {
+            continue;
+        }
+        const Mat4 w = _scene.worldMatrix(kv.first);
+        for (int i = 0; i < 16; ++i) { num(w.m[i / 4][i % 4]); }
+        if (light) {
+            lights = true;
+            const Light& L = *p.light;
+            mix( L.kind.data(), L.kind.size() );
+            const double v[] = { L.color.x, L.color.y, L.color.z, L.intensity, (double)L.falloff, L.coneAngle, L.conePenumbra, (double)L.castShadows,
+                                 (double)L.shadowResolution, L.shadowSoftness, L.shadowBias, L.saturation, L.diffuse };
+            mix( v, sizeof(v) );
+            if (L.texture) {
+                Solv3DTexRef* ref = static_cast<Solv3DTexRef*>( L.texture.get() );
+                EffectInstancePtr e = ref->effect.lock();
+                std::shared_ptr<TexImage> im = e ? std::shared_ptr<TexImage>() : ref->image;
+                if (e) {
+                    Tex& t = _tex[e.get()];
+                    if (!t.keep) {
+                        t.keep = true;
+                        t.hash = 0;
+                        t.time = -1e30;
+                    }
+                    textureFor(L.texture);
+                    im = _tex[e.get()].image;
+                }
+                j->images[L.texture.get()] = im;
+                const void* q = im.get();
+                mix( &q, sizeof(q) );
+            }
+            continue;
+        }
+        num(p.castShadow);
+        num(p.receiveShadow);
+        num(p.render);
+        if (p.mesh->splats) {
+            const Mesh& m = *p.mesh;
+            splats = splats || (m.splatRelight > 0.) || (m.splatShadow > 0.);
+            turns = turns || ( (m.splatRelight > 0.) && (m.splatShape > 0.) );
+            const void* q = m.splats.get();
+            mix( &q, sizeof(q) );
+            const double v[] = { m.splatRelight, m.splatShape, m.splatShadow, (double)m.splatCast, m.splatSize, m.material.opacity };
+            mix( v, sizeof(v) );
+        } else {
+            const U64 k = meshKey( p.mesh.get() );
+            mix( &k, sizeof(k) );
+            num(p.mesh->material.opacity);
+        }
+    }
+    if (!splats || !lights) {
+        _splatLight.clear();
+        _lightKey = 0;
+
+        return;
+    }
+    j->eye = eyePos();
+    if (turns) {
+        // the sides turned to the camera: again when it has stopped
+        if (_dragMode != 0) {
+            return;
+        }
+        mix( &j->eye, sizeof(j->eye) );
+    }
+    if ( _lightJob || (key == _lightKey) ) {
+        return;
+    }
+    _lightKey = key;
+    j->scene = _scene;
+    _lightJob = j;
+    std::thread( [j]() {
+        try {
+            splatLighting(j->scene, j->eye, [&j](const std::shared_ptr<void>& h) {
+                const std::map<const void*, std::shared_ptr<TexImage> >::const_iterator it = j->images.find( h.get() );
+
+                return it == j->images.end() ? (const TexImage*)0 : it->second.get();
+            }, 0, &j->out);
+        } catch (...) {
+            j->out.clear();
+        }
+        j->done = true;
+    } ).detach();
+}
+
 // after the surfaces: splats are soft, they need what is behind them
 void
 Solv3DGLWidget::drawSplats(const Mat4& P, const Mat4& V)
@@ -858,6 +991,19 @@ Solv3DGLWidget::drawSplats(const Mat4& P, const Mat4& V)
             look.degree = d.mesh->splatDegree;
             look.linear = d.mesh->splatSpace == 2;
             look.light = _dragMode != 0;
+            // while something is dragged the last light stays: the same set where it was before, or changed
+            int best = 0;
+            for (const SplatLighting& l : _splatLight) {
+                if ( d.templ || !l.rgb || (l.rgb->size() != s.count * 3) ) {
+                    continue;
+                }
+                const bool set = l.splats == d.mesh->splats.get();
+                const int fit = set ? ( std::equal(&l.world.m[0][0], &l.world.m[0][0] + 16, &d.world.m[0][0]) ? 3 : 2 ) : 1;
+                if (fit > best) {
+                    best = fit;
+                    look.lit = l.rgb;
+                }
+            }
             drawn = _splatGl.draw( d.mesh->splats, V * d.world, P, (int)(width() * devicePixelRatio()), (int)(height() * devicePixelRatio()), look );
         }
         loadMat(GL_MODELVIEW, V * d.world);
@@ -957,6 +1103,7 @@ Solv3DGLWidget::paintGL()
     _splatDraw.clear();
     drawScene(_scene, V, false);
     drawScene(_templ, V, true);
+    lightSplats();
     drawSplats(P, V);
     if (_component != eCompObject) {
         drawComponents(V);

@@ -16,12 +16,14 @@
 
 namespace Solv3D {
 
-// attributes: 0 position, 1 + 2 the six values of the shape (covariance), 3 colour + strength
+// attributes: 0 position, 1 + 2 the six values of the shape (covariance), 3 colour + strength, 4 light
 static const char* kVertex =
     "#version 120\n"
-    "attribute vec3 aPos; attribute vec3 aDiag; attribute vec3 aSide; attribute vec4 aColor;\n"
+    "attribute vec3 aPos; attribute vec3 aDiag; attribute vec3 aSide; attribute vec4 aColor; attribute vec3 aLight;\n"
     "uniform mat4 uMv; uniform mat4 uProj; uniform vec2 uScreen; uniform vec4 uLook; uniform vec3 uTint; uniform float uMost;\n"
     "varying vec4 vColor; varying vec3 vInv; varying float vSize;\n"
+    "vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }\n"
+    "vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0001)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }\n"
     "void main() {\n"
     "  vec4 c = uMv * vec4(aPos, 1.0);\n"
     "  vec4 p = uProj * c;\n"
@@ -48,7 +50,9 @@ static const char* kVertex =
     "  gl_PointSize = vSize;\n"
     "  gl_Position = p;\n"
     "  vec3 col = aColor.rgb * uTint;\n"
-    "  if (uLook.z > 0.5) col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));\n"
+    "  bool lit = aLight != vec3(1.0);\n"
+    "  if (lit) col = (uLook.z > 0.5 ? max(col, vec3(0.0)) : toLinear(col)) * aLight;\n"
+    "  if (lit) col = toScreen(col); else if (uLook.z > 0.5) col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));\n"
     "  if (uLook.w > 0.5) col = mix(col, vec3(1.0, 0.82, 0.34), 0.35);\n"
     "  vColor = vec4(col, aColor.a * uLook.y);\n"
     "}\n";
@@ -84,6 +88,7 @@ SplatGL::program()
     glBindAttribLocation(p, 1, "aDiag");
     glBindAttribLocation(p, 2, "aSide");
     glBindAttribLocation(p, 3, "aColor");
+    glBindAttribLocation(p, 4, "aLight");
     glLinkProgram(p);
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
@@ -212,11 +217,12 @@ SplatGL::draw(const SplatsPtr& s, const Mat4& view, const Mat4& proj, int w, int
             }
             o.o[0] = S[0][1]; o.o[1] = S[0][2]; o.o[2] = S[1][2];
         }
-        GLuint b[3];
-        glGenBuffers(3, b);
+        GLuint b[4];
+        glGenBuffers(4, b);
         q.vbo = b[0];
         q.ibo = b[1];
         q.cbo = b[2];
+        q.lbo = b[3];
         glBindBuffer(GL_ARRAY_BUFFER, q.vbo);
         glBufferData( GL_ARRAY_BUFFER, v.size() * sizeof(Vertex), v.data(), GL_STATIC_DRAW );
         glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -282,6 +288,18 @@ SplatGL::draw(const SplatsPtr& s, const Mat4& view, const Mat4& proj, int w, int
     glBindBuffer(GL_ARRAY_BUFFER, q.cbo);
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4, (void*)0);
     for (int k = 0; k < 4; ++k) { glEnableVertexAttribArray(k); }
+    const bool lit = look.lit && (look.lit->size() == s->count * 3);
+    if (lit) {
+        glBindBuffer(GL_ARRAY_BUFFER, q.lbo);
+        if (q.lit != look.lit) {
+            glBufferData( GL_ARRAY_BUFFER, look.lit->size() * sizeof(float), look.lit->data(), GL_STREAM_DRAW );
+            q.lit = look.lit;
+        }
+        glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, 0, (void*)0);
+        glEnableVertexAttribArray(4);
+    } else {
+        glVertexAttrib3f(4, 1.f, 1.f, 1.f);
+    }
     if (step > 1) {
         // always the same ones, still in order
         if ( q.few.empty() ) {
@@ -293,7 +311,7 @@ SplatGL::draw(const SplatsPtr& s, const Mat4& view, const Mat4& proj, int w, int
     } else {
         glDrawElements(GL_POINTS, (GLsizei)q.inOrder, GL_UNSIGNED_INT, (void*)0);
     }
-    for (int k = 0; k < 4; ++k) { glDisableVertexAttribArray(k); }
+    for (int k = 0; k < (lit ? 5 : 4); ++k) { glDisableVertexAttribArray(k); }
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glDepthMask(GL_TRUE);
@@ -311,8 +329,8 @@ SplatGL::endFrame()
     ++_frame;
     for (std::map<const Splats*, Set>::iterator it = _sets.begin(); it != _sets.end(); ) {
         if (_frame - it->second.lastUse > 30) {
-            GLuint b[3] = { it->second.vbo, it->second.ibo, it->second.cbo };
-            glDeleteBuffers(3, b);
+            GLuint b[4] = { it->second.vbo, it->second.ibo, it->second.cbo, it->second.lbo };
+            glDeleteBuffers(4, b);
             it = _sets.erase(it);
         } else {
             ++it;
@@ -324,8 +342,8 @@ void
 SplatGL::release()
 {
     for (std::map<const Splats*, Set>::iterator it = _sets.begin(); it != _sets.end(); ++it) {
-        GLuint b[3] = { it->second.vbo, it->second.ibo, it->second.cbo };
-        glDeleteBuffers(3, b);
+        GLuint b[4] = { it->second.vbo, it->second.ibo, it->second.cbo, it->second.lbo };
+        glDeleteBuffers(4, b);
     }
     _sets.clear();
     if (_prog) {
