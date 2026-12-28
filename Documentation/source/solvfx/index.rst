@@ -19,4 +19,5 @@ Python) still applies.
     viewer-timeline.rst
     roto.rst
     apfx-nodes.rst
+    alltracker.rst
     keying.rst

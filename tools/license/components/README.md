@@ -23,6 +23,8 @@ Natron binaries include components from the following libraries:
 * openMVG (MPL 2.0) http://imagine.enpc.fr/~moulonp/openMVG/
 * qhttpserver (BSD) https://github.com/nikhilm/qhttpserver
 * hoedown (BSD) https://github.com/hoedown/hoedown
+* AllTracker, optional AI pack (MIT) https://github.com/aharley/alltracker
+* ONNX Runtime, optional AI pack (MIT) https://github.com/microsoft/onnxruntime
 * libtess (SGI Free Software License B, X11-like) ftp://ftp.freedesktop.org/pub/mesa/glu/
 
 # Additional dependencies

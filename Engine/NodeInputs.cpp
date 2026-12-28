@@ -28,6 +28,7 @@
 #include <QDebug>
 #include <QThread>
 
+#include "Engine/Dot.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/GroupInput.h"
@@ -1661,6 +1662,40 @@ Node::onInputChanged(int inputNb,
                     const KnobIPtr amount = getKnobByName( (flat ? "weight" : "image_amount") + label.substr(3) );
                     if (amount) {
                         amount->setSecret( !getInput(i) );
+                    }
+                }
+            }
+        }
+    }
+
+    // SOLVFX: the APFX_AllTracker tools follow the track file of the APFX_AllTracker connected to "track" (through Dots).
+    // Not while a project loads: the link is saved with it
+    if ( _imp->effect && !getApp()->isCreatingNodeTree() && !getApp()->getProject()->isLoadingProject() ) {
+        const std::string id = _imp->effect->getPluginID();
+        if ( (id == "com.aguapanelafx.APFX.AllTrackerWarp") || (id == "com.aguapanelafx.APFX.AllTrackerTransform") || (id == "com.aguapanelafx.APFX.AllTrackerCornerPin") ) {
+            NodePtr tracker;
+            for (int i = 0; i < getNInputs(); ++i) {
+                if ( getInputLabel(i) == "track" ) {
+                    tracker = getInput(i);
+                }
+            }
+            for (int guard = 0; tracker && (guard < 128) && dynamic_cast<Dot*>( tracker->getEffectInstance().get() ); ++guard) {
+                tracker = tracker->getInput(0);
+            }
+            const KnobIPtr mine = getKnobByName("trackFile");
+            KnobIPtr theirs;
+            if ( tracker && tracker->getEffectInstance() && (tracker->getEffectInstance()->getPluginID() == "com.aguapanelafx.APFX.AllTracker") ) {
+                theirs = tracker->getKnobByName("trackFile");
+            }
+            if (mine) {
+                const KnobIPtr now = mine->getMaster(0).second;
+                if (now != theirs) {
+                    if (now) {
+                        // keeps the track it had
+                        mine->unSlave(0, true);
+                    }
+                    if (theirs) {
+                        mine->slaveTo(0, theirs, 0);
                     }
                 }
             }
