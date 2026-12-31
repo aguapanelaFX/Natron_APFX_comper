@@ -51,6 +51,29 @@ MutablePtr fromFlat(const Flat& rgba, const Flat* depth, int depthChannel, int m
 MutablePtr fog(int x1, int y1, int x2, int y2, double front, double back, double opacity, const float rgb[3], double ramp,
                const Flat* mask, int maskChannel, const ParallelRows& rows);
 
+// ---- noise in 3D space
+struct Noise
+{
+    enum Look { eClouds = 0, eBillows, eWisps };
+    int look = eClouds, detail = 4;             // detail: layers, each half the size of the one before
+    double size[3] = { 100, 100, 100 };         // of the largest shapes, in scene units
+    double roughness = 0.5;                     // how strong the small layers are
+    double coverage = 0.5, softness = 0.6;      // how much is filled, how soft the borders are
+    double offset[3] = { 0, 0, 0 }, evolution = 0;
+    double amount = 1;                          // 0 = 1 everywhere
+};
+double noiseAt(const Noise& n, const double p[3]);  // 0 (empty) .. 1 (full)
+
+// makes the samples thinner with the noise, as if the element had less substance there: volumes are cut into pieces so that
+// it goes through them. A solid surface fades. matte: only as far as the extra channel says ("" = everywhere)
+MutablePtr thin(const Image& in, const Noise& n, const RayFn& ray, const std::string& matte, const ParallelRows& rows);
+// fog() with noise. slices: samples per pixel. solid: another deep image, no haze is made behind what is opaque in it (or null)
+MutablePtr noisyFog(int x1, int y1, int x2, int y2, double front, double back, double opacity, const float rgb[3], double ramp,
+                    const Flat* mask, int maskChannel, const Noise& n, const RayFn& ray, int slices, const Image* solid, const ParallelRows& rows);
+
+// from b (mix 0) to a (mix 1). The flat result is exactly the mix of the two flat pictures. mask: flat, or null. Either may be null
+MutablePtr keymix(const Image* a, const Image* b, const Flat* mask, int maskChannel, bool invert, double mix, const ParallelRows& rows);
+
 // what a renderer adds to its pixels: sub-pixel samples divided by their number
 struct Fragment { int x; int id; float z; float c[4]; };
 // fragments[row], row 0 = y1. ids go to the extra channel "id". Close fragments of the same id become one sample

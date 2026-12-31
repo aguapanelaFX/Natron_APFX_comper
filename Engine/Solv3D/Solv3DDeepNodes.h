@@ -34,6 +34,8 @@
 #define PLUGINID_SOLVDEEP_FOG       "com.aguapanelafx.deep.DeepFog"
 #define PLUGINID_SOLVDEEP_DEFOCUS   "com.aguapanelafx.deep.DeepDefocus"
 #define PLUGINID_SOLVDEEP_SAMPLE    "com.aguapanelafx.deep.DeepSample"
+#define PLUGINID_SOLVDEEP_NOISE     "com.aguapanelafx.deep.DeepNoise"
+#define PLUGINID_SOLVDEEP_KEYMIX    "com.aguapanelafx.deep.DeepKeymix"
 #define PLUGINID_SOLVDEEP_TOPOINTS  "com.aguapanelafx.deep.DeepToPoints"
 
 NATRON_NAMESPACE_ENTER
@@ -302,6 +304,18 @@ private:
     Solv3DXformKnobs _xf;
 };
 
+// the noise in 3D space of DeepFog and DeepNoise
+struct SolvDeepNoiseKnobs
+{
+    KnobChoiceWPtr look;
+    KnobDoubleWPtr amount, size, roughness, coverage, softness, offset, wind, evolution, evolve;
+    KnobIntWPtr detail;
+
+    void create(EffectInstance* fx, const KnobPagePtr& page, double startAmount);
+    SolvDeep::Noise at(double time) const;
+    bool moves() const; // by itself, without keys
+};
+
 class SolvDeepFog
     : public SolvDeepNode
 {
@@ -309,12 +323,47 @@ public:
     explicit SolvDeepFog(NodePtr n);
     static EffectInstance* BuildEffect(NodePtr n) { return new SolvDeepFog(n); }
     virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual bool isContentTimeVarying() const OVERRIDE FINAL WARN_UNUSED_RETURN { return _noise.moves(); }
     virtual SolvDeep::ImagePtr buildDeep(double time, ViewIdx view, std::string* error) OVERRIDE FINAL;
 
 private:
+    SolvDeepNoiseKnobs _noise;
+    KnobIntWPtr _slices;
     KnobColorWPtr _color;
     KnobDoubleWPtr _near, _far, _opacity, _ramp;
     KnobChoiceWPtr _maskChannel;
+};
+
+class SolvDeepNoise
+    : public SolvDeepNode
+{
+public:
+    explicit SolvDeepNoise(NodePtr n);
+    static EffectInstance* BuildEffect(NodePtr n) { return new SolvDeepNoise(n); }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual bool isContentTimeVarying() const OVERRIDE FINAL WARN_UNUSED_RETURN { return _noise.moves(); }
+    virtual SolvDeep::ImagePtr buildDeep(double time, ViewIdx view, std::string* error) OVERRIDE FINAL;
+
+private:
+    SolvDeepNoiseKnobs _noise;
+    KnobChoiceWPtr _mode, _with;
+    KnobStringWPtr _name, _matte;
+    KnobBoolWPtr _useMatte;
+};
+
+class SolvDeepKeymix
+    : public SolvDeepNode
+{
+public:
+    explicit SolvDeepKeymix(NodePtr n);
+    static EffectInstance* BuildEffect(NodePtr n) { return new SolvDeepKeymix(n); }
+    virtual void initializeKnobs() OVERRIDE FINAL;
+    virtual SolvDeep::ImagePtr buildDeep(double time, ViewIdx view, std::string* error) OVERRIDE FINAL;
+
+private:
+    KnobChoiceWPtr _maskChannel;
+    KnobBoolWPtr _invert;
+    KnobDoubleWPtr _mix;
 };
 
 class SolvDeepDefocus

@@ -644,4 +644,347 @@ toPoints(const Image& in, const RayFn& ray, int step, double minAlpha, bool firs
     return r;
 }
 
+// ============================================================================ noise in 3D space
+// gradient noise in four dimensions (the fourth one is the evolution), about -1 .. 1. This runs hundreds of millions of times
+// for one frame: the hash of a corner is put together from parts that are made once for each axis
+static inline float
+corner(std::uint32_t h, float x, float y, float z, float w)
+{
+    h ^= h >> 15;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    // one of 32 directions: three of the four axes, each up or down
+    const float v[4][3] = { { y, z, w }, { x, z, w }, { x, y, w }, { x, y, z } };
+    const float* p = v[h & 3];
+
+    return ( (h & 4) ? p[0] : -p[0] ) + ( (h & 8) ? p[1] : -p[1] ) + ( (h & 16) ? p[2] : -p[2] );
+}
+
+static double
+gradientNoise(const double p[4])
+{
+    static const std::uint32_t prime[4] = { 0x9E3779B1u, 0x7F4A7C15u, 0x94D049BBu, 0xD6E8FEB9u };
+    std::uint32_t h[4][2];
+    float f[4], w[4];
+    for (int i = 0; i < 4; ++i) {
+        const double q = std::max( -2e9, std::min(2e9, p[i]) );
+        int c = (int)q;
+        c -= q < c;
+        f[i] = (float)(q - c);
+        w[i] = f[i] * f[i] * f[i] * (f[i] * (f[i] * 6.f - 15.f) + 10.f);
+        h[i][0] = (std::uint32_t)c * prime[i];
+        h[i][1] = h[i][0] + prime[i];
+    }
+    const auto cell = [&](int k) {
+        const float dw = f[3] - k;
+        float zv[2];
+        for (int z = 0; z < 2; ++z) {
+            const std::uint32_t hz = h[3][k] ^ h[2][z];
+            const float dz = f[2] - z;
+            const std::uint32_t h0 = hz ^ h[1][0], h1 = hz ^ h[1][1];
+            const float a = corner(h0 ^ h[0][0], f[0], f[1], dz, dw), b = corner(h0 ^ h[0][1], f[0] - 1.f, f[1], dz, dw);
+            const float c = corner(h1 ^ h[0][0], f[0], f[1] - 1.f, dz, dw), d = corner(h1 ^ h[0][1], f[0] - 1.f, f[1] - 1.f, dz, dw);
+            const float e = a + (b - a) * w[0], g = c + (d - c) * w[0];
+            zv[z] = e + (g - e) * w[1];
+        }
+
+        return zv[0] + (zv[1] - zv[0]) * w[2];
+    };
+    const float a = cell(0);
+
+    // standing still: only half of the work
+    return f[3] > 0.f ? a + (cell(1) - a) * w[3] : a;
+}
+
+double
+noiseAt(const Noise& n, const double p[3])
+{
+    if (n.amount <= 0.) {
+        return 1.;
+    }
+    double q[4], sum = 0., all = 0., strength = 1.;
+    for (int i = 0; i < 3; ++i) {
+        q[i] = (p[i] - n.offset[i]) / std::max(1e-6, n.size[i]);
+    }
+    q[3] = n.evolution;
+    const int layers = std::max( 1, std::min(10, n.detail) );
+    for (int l = 0; l < layers; ++l) {
+        const double v = gradientNoise(q);
+        // each about 0 .. 1 with its middle at 0.5
+        sum += strength * ( n.look == Noise::eClouds ? 0.5 + 0.75 * v : (n.look == Noise::eBillows ? 1.7 * std::fabs(v) : 1. - 1.7 * std::fabs(v)) );
+        all += strength;
+        strength *= unit(n.roughness);
+        for (int i = 0; i < 3; ++i) {
+            q[i] = q[i] * 2. + 17.13 * (i + 1); // away from the origin, where all the layers would meet
+        }
+        q[3] = q[3] * 2. + 7.;                  // whole numbers: a noise that stands still stays fast
+    }
+    const double v = sum / all, soft = std::max( 1e-3, 0.8 * unit(n.softness) ), low = 0.5 + ( 0.5 - unit(n.coverage) ) * (0.9 + soft) - 0.5 * soft;
+
+    return 1. - unit(n.amount) * ( 1. - smooth( (v - low) / soft ) );
+}
+
+static double
+density(double alpha)
+{
+    return -std::log1p( -std::min(alpha, 0.9999999) );
+}
+
+MutablePtr
+thin(const Image& in, const Noise& noise, const RayFn& ray, const std::string& matte, const ParallelRows& rows)
+{
+    std::vector<std::string> names;
+    for (const Extra& e : in.extras) {
+        names.push_back(e.name);
+    }
+    const int me = matte.empty() ? -1 : in.extra(matte);
+    // the smallest shape that matters for the pieces: the second layer
+    const double step = std::max( 1e-6, 0.25 * std::min( noise.size[0], std::min(noise.size[1], noise.size[2]) ) );
+
+    return make(in.x1, in.y1, in.x2, in.y2, names, [&](int x, int y, std::vector<Sample>* s, std::vector<float>* ex) {
+        const size_t k = in.index(x, y);
+        if (in.start[k] == in.start[k + 1]) {
+            return;
+        }
+        const Ray r = ray(x + 0.5, y + 0.5);
+        const double length = std::sqrt(r.d[0] * r.d[0] + r.d[1] * r.d[1] + r.d[2] * r.d[2]);
+        const auto at = [&](double z) {
+            const double p[3] = { r.o[0] + r.d[0] * z, r.o[1] + r.d[1] * z, r.o[2] + r.d[2] * z };
+
+            return noiseAt(noise, p);
+        };
+        for (size_t i = in.start[k]; i < in.start[k + 1]; ++i) {
+            Sample rest = in.samples[i];
+            const double part = me >= 0 ? unit(in.extras[me].v[i]) : (matte.empty() ? 1. : 0.);
+            const double z0 = rest.z, dz = (double)rest.zb - rest.z;
+            const int pieces = ( (dz > 0.) && (part > 0.) ) ? std::max( 1, std::min( 24, (int)std::ceil(dz * length / step) ) ) : 1;
+            for (int j = 0; j < pieces; ++j) {
+                const double a = z0 + dz * j / pieces, b = z0 + dz * (j + 1) / pieces;
+                Sample q = j + 1 < pieces ? splitFront(&rest, b) : rest;
+                if (part > 0.) {
+                    const double v = dz > 0. ? 0.5 * ( at(a + (b - a) * 0.25) + at(a + (b - a) * 0.75) ) : at(a);
+                    const double m = 1. - part * (1. - v), al = unit(q.c[3]);
+                    // volumes get less dense, surfaces less covering
+                    const double na = ( (dz > 0.) && (al < 1.) ) ? -std::expm1(-density(al) * m) : al * m;
+                    const double f = al > 0. ? na / al : m;
+                    for (int c = 0; c < 3; ++c) {
+                        q.c[c] = (float)(q.c[c] * f);
+                    }
+                    q.c[3] = (float)na;
+                    if (m <= 0.) {
+                        continue;
+                    }
+                }
+                s->push_back(q);
+                for (const Extra& e : in.extras) {
+                    ex->push_back(e.v[i]);
+                }
+            }
+        }
+    }, rows);
+}
+
+MutablePtr
+noisyFog(int x1, int y1, int x2, int y2, double front, double back, double opacity, const float rgb[3], double ramp, const Flat* mask, int mc,
+         const Noise& noise, const RayFn& ray, int slices, const Image* solid, const ParallelRows& rows)
+{
+    if (back < front) {
+        std::swap(front, back);
+    }
+    const int n = std::max( 1, std::min(64, slices) ), looks = 3;
+    const double all = opacity >= 1. ? 14. : -std::log1p( -unit(opacity) );
+
+    return make(x1, y1, x2, y2, std::vector<std::string>(), [&](int x, int y, std::vector<Sample>* s, std::vector<float>*) {
+        double u = all;
+        if (mask) {
+            const float* p = mask->at(x, y);
+            u *= p ? std::max(0.f, p[mc]) : 0.;
+        }
+        if (u <= 0.) {
+            return;
+        }
+        double end = std::numeric_limits<double>::max();
+        if ( solid && solid->inside(x, y) ) {
+            const size_t k = solid->index(x, y);
+            for (size_t i = solid->start[k]; i < solid->start[k + 1]; ++i) {
+                if (solid->samples[i].c[3] >= 1.f) {
+                    end = solid->samples[i].zb;
+                    break;
+                }
+            }
+        }
+        const Ray r = ray(x + 0.5, y + 0.5);
+        for (int i = 0; i < n; ++i) {
+            const double z0 = front + (back - front) * i / n;
+            if (z0 > end) {
+                break;
+            }
+            double part = 0.;
+            for (int j = 0; j < looks; ++j) {
+                const double a = (i + (double)j / looks) / n, b = (i + (j + 1.) / looks) / n, z = front + (back - front) * 0.5 * (a + b);
+                const double p[3] = { r.o[0] + r.d[0] * z, r.o[1] + r.d[1] * z, r.o[2] + r.d[2] * z };
+                part += (b - a) * (1. - ramp + ramp * (a + b)) * noiseAt(noise, p);
+            }
+            Sample q;
+            q.z = (float)z0;
+            q.zb = (float)(front + (back - front) * (i + 1) / n);
+            q.c[3] = (float)-std::expm1(-u * part);
+            for (int c = 0; c < 3; ++c) {
+                q.c[c] = rgb[c] * q.c[3];
+            }
+            if (q.c[3] > 1e-5f) {
+                s->push_back(q);
+            }
+        }
+    }, rows);
+}
+
+// ============================================================================ keymix
+MutablePtr
+keymix(const Image* a, const Image* b, const Flat* mask, int mc, bool invert, double mix, const ParallelRows& rows)
+{
+    const Image* in[2] = { b, a };
+    std::vector<std::string> names;
+    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    bool any = false;
+    for (const Image* p : in) {
+        if ( !p || (p->width() <= 0) || (p->height() <= 0) ) {
+            continue;
+        }
+        x1 = any ? std::min(x1, p->x1) : p->x1;
+        y1 = any ? std::min(y1, p->y1) : p->y1;
+        x2 = any ? std::max(x2, p->x2) : p->x2;
+        y2 = any ? std::max(y2, p->y2) : p->y2;
+        any = true;
+        for (const Extra& e : p->extras) {
+            if ( std::find(names.begin(), names.end(), e.name) == names.end() ) {
+                names.push_back(e.name);
+            }
+        }
+    }
+    std::vector<int> where[2];
+    for (int i = 0; i < 2; ++i) {
+        for (const std::string& n : names) {
+            where[i].push_back(in[i] ? in[i]->extra(n) : -1);
+        }
+    }
+
+    return make(x1, y1, x2, y2, names, [&](int x, int y, std::vector<Sample>* s, std::vector<float>* ex) {
+        double m = unit(mix);
+        if (mask) {
+            const float* p = mask->at(x, y);
+            const double v = p ? unit(p[mc]) : 0.;
+            m *= invert ? 1. - v : v;
+        }
+        const Sample* list[2] = { nullptr, nullptr };
+        size_t n[2] = { 0, 0 }, first[2] = { 0, 0 };
+        for (int i = 0; i < 2; ++i) {
+            if ( in[i] && in[i]->inside(x, y) ) {
+                const size_t k = in[i]->index(x, y);
+                first[i] = in[i]->start[k];
+                n[i] = in[i]->start[k + 1] - first[i];
+                list[i] = in[i]->samples.data() + first[i];
+            }
+        }
+        const auto extrasOf = [&](int i, size_t j) {
+            for (int e : where[i]) {
+                ex->push_back(e >= 0 ? in[i]->extras[e].v[first[i] + j] : 0.f);
+            }
+        };
+        if ( (m <= 0.) || (m >= 1.) ) {
+            const int i = m >= 1. ? 1 : 0;
+            for (size_t j = 0; j < n[i]; ++j) {
+                s->push_back(list[i][j]);
+                extrasOf(i, j);
+            }
+
+            return;
+        }
+        // Both lists are cut at the same depths. What every piece adds to its own picture is weighted, and a list that adds
+        // the same amounts is made from the sum.
+        static thread_local std::vector<Sample> own[2], parts;
+        static thread_local std::vector<float> cut;
+        static thread_local std::vector<int> from;
+        static thread_local std::vector<std::pair<Sample, int> > sum;
+        cut.clear();
+        sum.clear();
+        for (int i = 0; i < 2; ++i) {
+            own[i].clear();
+            if (n[i]) {
+                tidy(list[i], n[i], &own[i]);
+            }
+            for (const Sample& q : own[i]) {
+                cut.push_back(q.z);
+                cut.push_back(q.zb);
+            }
+        }
+        std::sort( cut.begin(), cut.end() );
+        cut.erase( std::unique( cut.begin(), cut.end() ), cut.end() );
+        for (int i = 0; i < 2; ++i) {
+            const double weight = i ? m : 1. - m;
+            double left = 1.;
+            parts.clear();
+            for (Sample q : own[i]) {
+                if (q.zb > q.z) {
+                    for (std::vector<float>::const_iterator c = std::upper_bound(cut.begin(), cut.end(), q.z); (c != cut.end()) && (*c < q.zb); ++c) {
+                        parts.push_back( splitFront(&q, *c) );
+                    }
+                }
+                parts.push_back(q);
+            }
+            for (Sample q : parts) {
+                const double al = unit(q.c[3]);
+                for (int c = 0; c < 3; ++c) {
+                    q.c[c] = (float)(q.c[c] * left * weight);
+                }
+                q.c[3] = (float)(al * left * weight);
+                sum.push_back( std::make_pair(q, i) );
+                left *= 1. - al;
+                if (left <= 0.) {
+                    break;
+                }
+            }
+        }
+        std::stable_sort( sum.begin(), sum.end(), [](const std::pair<Sample, int>& p, const std::pair<Sample, int>& q) {
+            return p.first.z != q.first.z ? p.first.z < q.first.z : p.first.zb < q.first.zb;
+        } );
+        parts.clear();
+        from.clear();
+        for (const std::pair<Sample, int>& q : sum) {
+            if ( !parts.empty() && (parts.back().z == q.first.z) && (parts.back().zb == q.first.zb) ) {
+                if (q.first.c[3] > parts.back().c[3]) {
+                    from.back() = q.second;
+                }
+                for (int c = 0; c < 4; ++c) {
+                    parts.back().c[c] += q.first.c[c];
+                }
+            } else {
+                parts.push_back(q.first);
+                from.push_back(q.second);
+            }
+        }
+        fromContributions(&parts);
+        for (size_t p = 0; p < parts.size(); ++p) {
+            s->push_back(parts[p]);
+            if ( names.empty() ) {
+                continue;
+            }
+            // values of the strongest sample of that element at this depth
+            const int i = from[p];
+            const double z = 0.5 * ( (double)parts[p].z + parts[p].zb );
+            size_t best = 0;
+            float most = -1.f;
+            for (size_t j = 0; j < n[i]; ++j) {
+                if ( (list[i][j].z <= z) && (list[i][j].zb >= z) && (list[i][j].c[3] > most) ) {
+                    most = list[i][j].c[3];
+                    best = j;
+                }
+            }
+            extrasOf(i, best);
+        }
+    }, rows);
+}
+
 } // namespace SolvDeep

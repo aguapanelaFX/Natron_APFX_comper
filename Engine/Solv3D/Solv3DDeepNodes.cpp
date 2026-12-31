@@ -1623,6 +1623,52 @@ SolvDeepMatte::makePicture(double time, ViewIdx view, Flat* rgba, std::vector<fl
     return true;
 }
 
+// ============================================================================ noise in 3D space
+void
+SolvDeepNoiseKnobs::create(EffectInstance* fx, const KnobPagePtr& page, double startAmount)
+{
+    amount = makeDouble(fx, page, "noise_amount", "amount", 1, startAmount, 0., 1., "0 = no noise, 1 = empty places are completely empty.");
+    look = makeChoice(fx, page, "noise_look", "look", list( { "clouds", "billows", "wisps" } ), 0,
+                      "clouds: soft patches. billows: round shapes with dark gaps. wisps: thin bright threads.");
+    size = makeDouble(fx, page, "noise_size", "size", 3, 200., 1., 1000., "Size of the largest shapes in the scene, along x, y and z (1 unit = 1 cm). Low y: flat layers.");
+    detail = makeInt(fx, page, "noise_detail", "detail", 1, 4, "Smaller and smaller shapes on top. 1 = only the large ones. More is slower.");
+    roughness = makeDouble(fx, page, "noise_roughness", "roughness", 1, 0.5, 0., 1., "How strong the small shapes are.");
+    coverage = makeDouble(fx, page, "noise_coverage", "coverage", 1, 0.5, 0., 1., "How much of the space is filled. Low: single patches.");
+    softness = makeDouble(fx, page, "noise_softness", "softness", 1, 0.6, 0., 1., "Soft or clear borders between full and empty.");
+    makeDivider(fx, page, "noise_divider");
+    offset = makeDouble(fx, page, "noise_move", "move", 3, 0., -1000., 1000., "Moves the noise in the scene.");
+    wind = makeDouble(fx, page, "noise_wind", "wind", 3, 0., -10., 10., "Drift for each frame, in scene units. No keys needed.");
+    evolution = makeDouble(fx, page, "noise_evolution", "evolution", 1, 0., 0., 10., "Changes the shapes in place. Another whole number = another pattern.");
+    evolve = makeDouble(fx, page, "noise_evolve", "evolve", 1, 0., 0., 0.1, "Change of the shapes for each frame. 0.01 = slow fog. No keys needed. Takes twice as long as a noise that only drifts.");
+}
+
+SolvDeep::Noise
+SolvDeepNoiseKnobs::at(double time) const
+{
+    SolvDeep::Noise n;
+    n.amount = std::max( 0., std::min( 1., amount.lock()->getValueAtTime(time) ) );
+    n.look = look.lock()->getValue();
+    n.detail = detail.lock()->getValueAtTime(time);
+    n.roughness = roughness.lock()->getValueAtTime(time);
+    n.coverage = coverage.lock()->getValueAtTime(time);
+    n.softness = softness.lock()->getValueAtTime(time);
+    for (int i = 0; i < 3; ++i) {
+        n.size[i] = std::max( 1e-3, size.lock()->getValueAtTime(time, i) );
+        n.offset[i] = offset.lock()->getValueAtTime(time, i) + wind.lock()->getValueAtTime(time, i) * time;
+    }
+    n.evolution = evolution.lock()->getValueAtTime(time) + evolve.lock()->getValueAtTime(time) * time;
+
+    return n;
+}
+
+bool
+SolvDeepNoiseKnobs::moves() const
+{
+    KnobDoublePtr a = amount.lock(), w = wind.lock(), e = evolve.lock();
+
+    return a && w && e && (a->getValue() > 0.) && ( (w->getValue(0) != 0.) || (w->getValue(1) != 0.) || (w->getValue(2) != 0.) || (e->getValue() != 0.) );
+}
+
 // ============================================================================ DeepFog
 static const SolvDeepNode::Info&
 fogInfo()
@@ -1630,7 +1676,8 @@ fogInfo()
     static const SolvDeepNode::Info i = {
         PLUGINID_SOLVDEEP_FOG, "DeepFog",
         "A layer of haze between two depths. With a deep input it goes through the objects at the right depth, soft edges and "
-        "see-through things included. mask: a noise or a roto makes it uneven.", { { "deep", true, true }, { "mask", true, false } }
+        "see-through things included.\nmask: a roto limits it. Noise page: drifting patches of fog in the 3D space of the scene. They stay in place when "
+        "the camera moves, so the camera of the shot has to be connected to cam.", { { "deep", true, true }, { "mask", true, false }, { "cam", true, false } }
     };
 
     return i;
@@ -1648,9 +1695,13 @@ SolvDeepFog::initializeKnobs()
     _color = makeColor(this, page, "color", "color", 3, 0.5, "Colour of the haze.");
     _near = makeDouble(this, page, "near", "near", 1, 10., 0., 1000., "Depth where it starts.");
     _far = makeDouble(this, page, "far", "far", 1, 500., 0., 1000., "Depth where it ends.");
-    _opacity = makeDouble(this, page, "opacity", "opacity", 1, 0.5, 0., 1., "How much it hides of what is behind all of it.");
+    _opacity = makeDouble(this, page, "opacity", "opacity", 1, 0.5, 0., 1., "How much it hides of what is behind all of it. With noise: where it is full.");
     _ramp = makeDouble(this, page, "ramp", "ramp", 1, 0., 0., 1., "0: the same everywhere. 1: starts from nothing and gets denser with the distance. The opacity stays the same.");
     _maskChannel = makeChoice(this, page, "mask_channel", "mask", list( { "red", "green", "blue", "alpha" } ), 3, "Channel of the mask input.");
+    KnobPagePtr noise = makePage(this, "Noise");
+    _noise.create(this, noise, 0.);
+    _slices = makeInt(this, noise, "slices", "slices", 1, 6,
+                      "Pieces of fog in the depth, for every pixel. More = finer in the depth, more memory. 6 is enough for haze, 16 for thick patches with things inside.");
 }
 
 SolvDeep::ImagePtr
@@ -1670,14 +1721,188 @@ SolvDeepFog::buildDeep(double time, ViewIdx view, std::string* error)
     for (int i = 0; i < 3; ++i) {
         c[i] = (float)_color.lock()->getValueAtTime(time, i);
     }
+    const double ramp = std::max( 0., std::min( 1., _ramp.lock()->getValueAtTime(time) ) );
+    const SolvDeep::Noise noise = _noise.at(time);
+    if (noise.amount > 0.) {
+        SolvDeep::RayFn rays;
+        if ( !cameraRays(2, time, r, &rays) ) {
+            *error = "the noise is in the 3D scene: connect the camera of the shot to cam";
+
+            return DeepPtr();
+        }
+        const DeepPtr f = SolvDeep::noisyFog(r.x1, r.y1, r.x2, r.y2, _near.lock()->getValueAtTime(time), _far.lock()->getValueAtTime(time),
+                                             _opacity.lock()->getValueAtTime(time), c, ramp, masked ? &mask : 0, _maskChannel.lock()->getValue(),
+                                             noise, rays, _slices.lock()->getValueAtTime(time), d.get(), threadedRows);
+
+        return d ? DeepPtr( SolvDeep::combine({ d, f }, threadedRows) ) : f;
+    }
     const DeepPtr f = SolvDeep::fog(r.x1, r.y1, r.x2, r.y2, _near.lock()->getValueAtTime(time), _far.lock()->getValueAtTime(time),
-                                    _opacity.lock()->getValueAtTime(time), c, std::max( 0., std::min( 1., _ramp.lock()->getValueAtTime(time) ) ),
+                                    _opacity.lock()->getValueAtTime(time), c, ramp,
                                     masked ? &mask : 0, _maskChannel.lock()->getValue(), threadedRows);
     if (!d) {
         return f;
     }
 
     return SolvDeep::combine({ d, f }, threadedRows);
+}
+
+// ============================================================================ DeepNoise
+static const SolvDeepNode::Info&
+noiseInfo()
+{
+    static const SolvDeepNode::Info i = {
+        PLUGINID_SOLVDEEP_NOISE, "DeepNoise",
+        "Noise in the 3D space of the scene, on deep pixels. It stays in place when the camera moves.\ndensity: breaks up smoke, fog and clouds, "
+        "right through their depth. Solid surfaces fade.\nmatte: only writes a channel, for DeepGrade.\nNeeds the camera of the render. axis "
+        "moves the noise with something else in the scene.",
+        { { "deep", false, true }, { "cam", false, false }, { "axis", true, false } }
+    };
+
+    return i;
+}
+
+SolvDeepNoise::SolvDeepNoise(NodePtr n)
+    : SolvDeepNode( n, noiseInfo() )
+{
+}
+
+void
+SolvDeepNoise::initializeKnobs()
+{
+    KnobPagePtr page = makePage(this, "DeepNoise");
+    _mode = makeChoice(this, page, "mode", "mode", list( { "density", "matte" } ), 0,
+                       "density: the element gets thinner where the noise is empty. matte: the noise becomes a channel of the samples, the picture does not change.");
+    _useMatte = makeBool(this, page, "use_matte", "only in deep matte", false, "density: works only on the samples in this channel (made by DeepMatte).", false);
+    _matte = makeString(this, page, "matte_channel", "", "matte", "Name of the channel.");
+    _name = makeString(this, page, "channel", "channel", "matte", "matte: name of the channel that is written.");
+    _with = makeChoice(this, page, "with", "when it exists", list( { "replace", "add", "multiply" } ), 2,
+                       "matte: what happens to a DeepMatte with the same channel. multiply = noise inside of its shape.");
+    makeDivider(this, page, "mode_divider");
+    _noise.create(this, page, 1.);
+}
+
+SolvDeep::ImagePtr
+SolvDeepNoise::buildDeep(double time, ViewIdx view, std::string* error)
+{
+    const DeepPtr d = deepInput(0, time, view, error);
+    if (!d) {
+        return d;
+    }
+    const SolvDeep::Noise n = _noise.at(time);
+    RectI format;
+    SolvDeep::RayFn rays;
+    if ( !deepRegion(time, view, &format) || !cameraRays(1, time, format, &rays) ) {
+        *error = "the noise is in the 3D scene: connect the camera of the render to cam";
+
+        return DeepPtr();
+    }
+    double t = time;
+    if ( Solv3DNode* a = upstream3D(getInput(2), &t) ) {
+        Solv3D::Scene s;
+        a->buildScene(t, &s);
+        const std::string p = a->primPath();
+        if ( s.find(p) ) {
+            const Solv3D::Mat4 inv = s.worldMatrix(p).inverse();
+            const SolvDeep::RayFn world = rays;
+            rays = [=](double x, double y) {
+                const SolvDeep::Ray r = world(x, y);
+                const Solv3D::Vec3 o = inv.point( Solv3D::Vec3(r.o[0], r.o[1], r.o[2]) );
+                const Solv3D::Vec3 e = inv.point( Solv3D::Vec3(r.o[0] + r.d[0], r.o[1] + r.d[1], r.o[2] + r.d[2]) );
+                SolvDeep::Ray q;
+                for (int c = 0; c < 3; ++c) {
+                    q.o[c] = o[c];
+                    q.d[c] = e[c] - o[c];
+                }
+
+                return q;
+            };
+        }
+    }
+    if (_mode.lock()->getValue() == 0) {
+        std::string matte;
+        if ( _useMatte.lock()->getValueAtTime(time) ) {
+            matte = _matte.lock()->getValue();
+            if ( matte.empty() || (d->extra(matte) < 0) ) {
+                *error = "no channel called '" + matte + "' on the samples: add a DeepMatte above";
+
+                return DeepPtr();
+            }
+        }
+
+        return n.amount > 0. ? DeepPtr( SolvDeep::thin(*d, n, rays, matte, threadedRows) ) : d;
+    }
+    const std::string name = _name.lock()->getValue();
+    if ( name.empty() ) {
+        *error = "the channel needs a name";
+
+        return DeepPtr();
+    }
+    const int with = _with.lock()->getValue(), before = d->extra(name);
+
+    return SolvDeep::addExtra(*d, name, [&](int x, int y, const SolvDeep::Sample& s, size_t i) {
+        const SolvDeep::Ray r = rays(x + 0.5, y + 0.5);
+        const double z = 0.5 * ( (double)s.z + s.zb ), p[3] = { r.o[0] + r.d[0] * z, r.o[1] + r.d[1] * z, r.o[2] + r.d[2] * z };
+        double v = SolvDeep::noiseAt(n, p);
+        if ( (before >= 0) && (with > 0) ) {
+            const double o = d->extras[before].v[i];
+            v = with == 1 ? std::max(o, v) : o * v;
+        }
+
+        return (float)v;
+    }, threadedRows);
+}
+
+// ============================================================================ DeepKeymix
+static const SolvDeepNode::Info&
+keymixInfo()
+{
+    static const SolvDeepNode::Info i = {
+        PLUGINID_SOLVDEEP_KEYMIX, "DeepKeymix",
+        "A where the mask is white, B where it is black, in deep: for a fix, a grade or another version of a render in one part of the picture. In "
+        "between both are mixed, and the flat picture is exactly the mix of the two flat pictures. Without A or B the other one fades out.",
+        { { "B", true, true }, { "A", true, true }, { "mask", true, false } }
+    };
+
+    return i;
+}
+
+SolvDeepKeymix::SolvDeepKeymix(NodePtr n)
+    : SolvDeepNode( n, keymixInfo() )
+{
+}
+
+void
+SolvDeepKeymix::initializeKnobs()
+{
+    KnobPagePtr page = makePage(this, "DeepKeymix");
+    _maskChannel = makeChoice(this, page, "mask_channel", "mask", list( { "red", "green", "blue", "alpha" } ), 3, "Channel of the mask input. Nothing connected: A everywhere.");
+    _invert = makeBool(this, page, "invert", "invert", false, "A where the mask is black.");
+    _mix = makeDouble(this, page, "mix", "mix", 1, 1., 0., 1., "0 = only B, 1 = A as far as the mask says.");
+}
+
+SolvDeep::ImagePtr
+SolvDeepKeymix::buildDeep(double time, ViewIdx view, std::string* error)
+{
+    DeepPtr in[2];
+    for (int i = 0; i < 2; ++i) {
+        in[i] = deepInput(i, time, view, error, true);
+        if ( !in[i] && ( !error->empty() || aborted() ) ) {
+            return DeepPtr();
+        }
+    }
+    if (!in[0] && !in[1]) {
+        *error = "nothing is connected";
+
+        return DeepPtr();
+    }
+    const double mix = _mix.lock()->getValueAtTime(time);
+    if ( in[0] && (mix <= 0.) ) {
+        return in[0];
+    }
+    Flat mask;
+    const bool masked = getInput(2) && imageInput(2, time, view, "", &mask);
+
+    return SolvDeep::keymix(in[1].get(), in[0].get(), masked ? &mask : 0, _maskChannel.lock()->getValue(), _invert.lock()->getValueAtTime(time), mix, threadedRows);
 }
 
 // ============================================================================ DeepDefocus

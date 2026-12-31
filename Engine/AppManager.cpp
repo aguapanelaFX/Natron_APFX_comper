@@ -1656,6 +1656,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<SolvDeepGrade>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepMatte>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepFog>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepNoise>(QString(), false, false);
+    registerBuiltInPlugin<SolvDeepKeymix>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepDefocus>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepSample>(QString(), false, false);
     registerBuiltInPlugin<SolvDeepToPoints>(QString(), false, false);
