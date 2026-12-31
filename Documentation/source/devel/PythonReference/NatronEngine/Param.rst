@@ -23,7 +23,7 @@ Functions
 - def :meth:`getHelp<NatronEngine.Param.getHelp>` ()
 - def :meth:`getIsAnimationEnabled<NatronEngine.Param.getIsAnimationEnabled>` ()
 - def :meth:`getIsEnabled<NatronEngine.Param.getIsEnabled>` ([dimension=0])
-- def :meth:`getIsPersistant<NatronEngine.Param.getIsPersistant>` ()
+- def :meth:`getIsPersistent<NatronEngine.Param.getIsPersistent>` ()
 - def :meth:`getIsVisible<NatronEngine.Param.getIsVisible>` ()
 - def :meth:`getLabel<NatronEngine.Param.getLabel>` ()
 - def :meth:`getNumDimensions<NatronEngine.Param.getNumDimensions>` ()
@@ -41,7 +41,7 @@ Functions
 - def :meth:`setEvaluateOnChange<NatronEngine.Param.setEvaluateOnChange>` (eval)
 - def :meth:`setIconFilePath<NatronEngine.Param.setIconFilePath>` (icon)
 - def :meth:`setHelp<NatronEngine.Param.setHelp>` (help)
-- def :meth:`setPersistant<NatronEngine.Param.setPersistant>` (persistant)
+- def :meth:`setPersistent<NatronEngine.Param.setPersistent>` (persistent)
 - def :meth:`setVisible<NatronEngine.Param.setVisible>` (visible)
 - def :meth:`setVisibleByDefault<NatronEngine.Param.setVisibleByDefault>` (visible)
 - def :meth:`setAsAlias<NatronEngine.Param.setAsAlias>` (otherParam)
@@ -80,7 +80,7 @@ A Param can have several functions to control some properties, namely:
 
     * visible: Should this parameter be visible in the user interface or not
 
-    * persistant: If true then the parameter value will be saved in the project
+    * persistent: If true then the parameter value will be saved in the project
 
     * dimension: How many dimensions this parameter has. For instance a :doc:`Double3DParam` has 3 dimensions. A :doc:`ParametricParam` has as many dimensions as there are curves.
 
@@ -115,7 +115,7 @@ it has no effect on already declared non-user parameters.
 +-------------------+--------------+--------------+--------------------------------+----------------------+-----------------------+
 | addNewLine        | bool         |   no         |         setAddNewLine(*)       | getAddNewLine        | True                  |
 +-------------------+--------------+--------------+--------------------------------+----------------------+-----------------------+
-| persistent        | bool         |   yes        |         setPersistant(*)       | getIsPersistant      | True                  |
+| persistent        | bool         |   yes        |         setPersistent(*)       | getIsPersistent      | True                  |
 +-------------------+--------------+--------------+--------------------------------+----------------------+-----------------------+
 | evaluatesOnChange | bool         |   yes        |         setEvaluateOnChange(*) | getEvaluateOnChange  | True                  |
 +-------------------+--------------+--------------+--------------------------------+----------------------+-----------------------+
@@ -232,8 +232,6 @@ This function returns **True** upon success and **False** otherwise.
 Returns whether the parameter is on a new line or not.
 
 
-
-
 .. method:: NatronEngine.Param.getCanAnimate()
 
 
@@ -242,8 +240,6 @@ Returns whether the parameter is on a new line or not.
 Returns whether this class can have any animation or not. This cannot be changed.
 calling :func:`setAnimationEnabled(True)<NatronEngine.Param.setAnimationEnabled>` will
 not enable animation for parameters that cannot animate.
-
-
 
 
 .. method:: NatronEngine.Param.getEvaluateOnChange()
@@ -256,16 +252,12 @@ means that a new render will be triggered when its value changes due to a call o
 the setValue functions.
 
 
-
-
 .. method:: NatronEngine.Param.getHelp()
 
 
     :rtype: :class:`str<NatronEngine.std::string>`
 
 Returns the help tooltip visible when hovering the parameter with the mouse on the GUI;
-
-
 
 
 .. method:: NatronEngine.Param.getIsAnimationEnabled()
@@ -278,8 +270,6 @@ changed by :func:`setAnimationEnabled(bool)<NatronEngine.Param.setAnimationEnabl
 parameter *can animate*.
 
 
-
-
 .. method:: NatronEngine.Param.getIsEnabled([dimension=0])
 
 
@@ -289,17 +279,13 @@ parameter *can animate*.
 Returns whether the given *dimension* is enabled or not.
 
 
-
-
-.. method:: NatronEngine.Param.getIsPersistant()
+.. method:: NatronEngine.Param.getIsPersistent()
 
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Returns whether this parameter should be persistant in the project or not.
-Non-persistant parameter will not have their value saved when saving a project.
-
-
+Returns whether this parameter should be persistent in the project or not.
+Non-persistent parameter will not have their value saved when saving a project.
 
 
 .. method:: NatronEngine.Param.getIsVisible()
@@ -308,8 +294,6 @@ Non-persistant parameter will not have their value saved when saving a project.
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
     Returns whether the parameter is visible on the user interface or not.
-
-
 
 
 .. method:: NatronEngine.Param.getLabel()
@@ -322,8 +306,6 @@ of the node. See :ref:`this section<autoVar>` for an explanation of the differen
 the *label* and the *script name*
 
 
-
-
 .. method:: NatronEngine.Param.getNumDimensions()
 
 
@@ -331,8 +313,6 @@ the *label* and the *script name*
 
 Returns the number of dimensions. For exampel a :doc:`Double3DParam` has 3 dimensions.
 A :doc:`ParametricParam` has as many dimensions as there are curves.
-
-
 
 
 .. method:: NatronEngine.Param.getParent()
@@ -345,8 +325,6 @@ Otherwise the param's parent will be the:doc:`page<PageParam>` onto which the pa
 appears in the settings panel.
 
 
-
-
 .. method:: NatronEngine.Param.getScriptName()
 
 
@@ -356,8 +334,6 @@ Returns the *script-name* of the param as used internally. The script-name is vi
 in the tooltip of the parameter when hovering the mouse over it on the GUI.
 See :ref:`this section<autoVar>` for an explanation of the difference between
 the *label* and the *script name*
-
-
 
 
 .. method:: NatronEngine.Param.getTypeName()
@@ -435,8 +411,6 @@ Set whether the parameter should be on a new line or not.
 See :func:`getAddNewLine()<NatronEngine.Param.getAddNewLine>`
 
 
-
-
 .. method:: NatronEngine.Param.setAnimationEnabled(e)
 
 
@@ -444,8 +418,6 @@ See :func:`getAddNewLine()<NatronEngine.Param.getAddNewLine>`
 
 Set whether animation should be enabled (= can have keyframes).
 See :func:`getIsAnimationEnabled()<NatronEngine.Param.getIsAnimationEnabled>`
-
-
 
 
 .. method:: NatronEngine.Param.setEnabled(enabled[, dimension=0])
@@ -489,9 +461,6 @@ a file-path relative to a path in the NATRON_PLUGIN_PATH. The icon will replace 
 label of the parameter.
 
 
-
-
-
 .. method:: NatronEngine.Param.setHelp(help)
 
 
@@ -501,16 +470,14 @@ Tooltip help string for the parameter.
 See :func:`getHelp()<NatronEngine.Param.getHelp>`
 
 
-.. method:: NatronEngine.Param.setPersistant(persistant)
+.. method:: NatronEngine.Param.setPersistent(persistent)
 
 
-    :param persistant: :class:`bool<PySide.QtCore.bool>`
+    :param persistent: :class:`bool<PySide.QtCore.bool>`
 
-Set whether this parameter should be persistant or not.
-Non persistant parameter will not be saved in the project.
-See :func:`getIsPersistant<NatronEngine.Param.getIsPersistant>`
-
-
+Set whether this parameter should be persistent or not.
+Non persistent parameter will not be saved in the project.
+See :func:`getIsPersistent<NatronEngine.Param.getIsPersistent>`
 
 
 .. method:: NatronEngine.Param.setVisible(visible)

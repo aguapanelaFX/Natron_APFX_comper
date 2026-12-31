@@ -7,7 +7,7 @@ Creating and controlling nodes
 Creating a new node:
 --------------------
 
-To create a :doc:`node<PythonReference/NatronEngine/Effect>` in Natron, you would do so
+To create a :doc:`node<PythonReference/NatronEngine/Effect>` in SOLVFX, you would do so
 using the :doc:`app instance<PythonReference/NatronEngine/Effect>` via the function
 :func:`createNode(pluginId,majorVersion,group)<NatronEngine.App.createNode>` like this::
 
@@ -19,7 +19,7 @@ Note that if we were in background mode we could just write the following which 
 
     app.createNode("fr.inria.openfx.ReadOIIO")
 
-Since in command-line there is only a single project opened, Natron does the following assignment::
+Since in command-line there is only a single project opened, SOLVFX does the following assignment::
 
     app = app1
 
@@ -34,9 +34,9 @@ of the plug-in found. This version parameter can be useful to load for example a
 version of a plug-in.
 
 The *pluginID* passed to this function is a **unique** ID for each plug-in. If 2 plug-ins
-were to have the same ID, then Natron will create separate entries for each version.
+were to have the same ID, then SOLVFX will create separate entries for each version.
 
-You can query all plug-ins available in Natron this way::
+You can query all plug-ins available in SOLVFX this way::
 
     allPlugins = natron.getPluginIDs()
 
@@ -48,14 +48,6 @@ You can also filter out plug-ins that contain only a given *filter* name::
 
 In the user interface, the plug-in ID can be found when pressing the **?** button located in the
 top right-hand corner of the settings panel:
-
-.. figure:: helpButton.png
-    :width: 300px
-    :align: center
-
-.. figure:: pluginID.png
-    :width: 400px
-    :align: center
 
 Connecting a node to other nodes:
 -----------------------------------

@@ -41,10 +41,6 @@ Detailed Description
 
 The :doc:`PyTabWidget` class is used to represent panes visible in the user interface:
 
-.. figure:: ../../tabwidgets.png
-    :width: 500px
-    :align: center
-
 On the screenshot above, each :doc:`PyTabWidget` is surrounded by a red box.
 
 You cannot construct tab widgets on your own, you must call one of the
@@ -52,7 +48,7 @@ You cannot construct tab widgets on your own, you must call one of the
 :func:`splitHorizontally()<NatronGui.PyTabWidget.splitHorizontally>` functions to make a new
 one based on another existing ones.
 
-By default the GUI of Natron cannot have less than 1 tab widget active, hence you can always
+By default the GUI of SOLVFX cannot have less than 1 tab widget active, hence you can always
 split it to make new panes.
 
 To retrieve an existing :doc:`PyTabWidget` you can call the :func:`getTabWidget(scriptName)<NatronGui.GuiApp.getTabWidget>`
@@ -62,11 +58,6 @@ function of :doc:`GuiApp`.
 
 Note that the script-name of a pane can be seen on the graphical user interface by hovering
 the mouse over the "Manage layout" button (in the top left hand corner of a pane).
-
-.. figure:: ../../paneScriptName.png
-    :width: 300px
-    :align: center
-
 
 Managing tabs
 ^^^^^^^^^^^^^^
@@ -109,7 +100,6 @@ Member functions description
 Appends a new tab to the tab widget and makes it current.
 
 
-
 .. method:: NatronGui.PyTabWidget.closeCurrentTab()
 
 Closes the current tab, effectively destroying it.
@@ -137,7 +127,6 @@ moved to another existing pane.
 Returns the number of tabs in this pane.
 
 
-
 .. method:: NatronGui.PyTabWidget.currentWidget()
 
     :rtype: `QWidget <https://pyside.github.io/docs/pyside/PySide/QtGui/QWidget.html>`
@@ -149,7 +138,6 @@ Returns the current active tab.
 
 Make a new floating window with a single pane and moves the current tab of this pane to
 the new pane of the floating window.
-
 
 
 .. method:: NatronGui.PyTabWidget.floatPane()
@@ -169,7 +157,6 @@ Returns the index of the current tab. This is 0-based (starting from the left).
     :rtype: :class:`str`
 
 Returns the script-name of the pane, as used by the :func:`getTabWidget(scriptName)<NatronGui.GuiApp.getTabWidget>` function.
-
 
 
 .. method:: NatronGui.PyTabWidget.getTabLabel(index)
@@ -216,7 +203,6 @@ Makes the tab at the given *index* (0-based) the current one (if the index is va
 
 Set the tab at :func:`getCurrentIndex()<NatronGui.PyTabWidget.getCurrentIndex>` + 1 the current one.
 This functions cycles back to the first tab once the last tab is reached.
-
 
 
 .. method:: NatronGui.PyTabWidget.splitHorizontally()

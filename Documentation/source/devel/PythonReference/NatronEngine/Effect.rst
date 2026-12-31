@@ -9,7 +9,7 @@ Effect
 Synopsis
 --------
 
-This object represents a single node in Natron, that is: an instance of a plug-in.
+This object represents a single node in SOLVFX, that is: an instance of a plug-in.
 See :ref:`Effectdetails`
 
 Functions
@@ -45,7 +45,7 @@ Functions
 - def :meth:`getScriptName<NatronEngine.Effect.getScriptName>` ()
 - def :meth:`getSize<NatronEngine.Effect.getSize>` ()
 - def :meth:`getUserPageParam<NatronEngine.Effect.getUserPageParam>` ()
-- def :meth:`isUserSelected<NatronEngine.Effect.isUserSelected>` ()
+- def :meth:`isNodeSelected<NatronEngine.Effect.isNodeSelected>` ()
 - def :meth:`isReaderNode<NatronEngine.Effect.isReaderNode>` ()
 - def :meth:`isWriterNode<NatronEngine.Effect.isWriterNode>` ()
 - def :meth:`isOutputNode<NatronEngine.Effect.isOutputNode>` ()
@@ -63,11 +63,11 @@ Detailed Description
 --------------------
 
 
-The Effect object can be used to operate with a single node in Natron.
+The Effect object can be used to operate with a single node in SOLVFX.
 To create a new Effect, use the :func:`app.createNode(pluginID)<NatronEngine.App.createNode>` function.
 
-Natron automatically declares a variable to Python when a new Effect is created.
-This variable will have a script-name determined by Natron as explained in the
+SOLVFX automatically declares a variable to Python when a new Effect is created.
+This variable will have a script-name determined by SOLVFX as explained in the
 :ref:`autovar` section.
 
 Once an Effect is instantiated, it declares all its :doc:`Param` and inputs.
@@ -156,9 +156,6 @@ Member functions description
     See :func:`beginChanges()<NatronEngine.Effect.beginChanges>`
 
 
-
-
-
 .. method:: NatronEngine.Effect.canConnectInput(inputNumber, node)
 
 
@@ -190,7 +187,6 @@ This function calls internally :func:`canConnectInput()<NatronEngine.Effect.canC
 to determine if a connection is possible.
 
 
-
 .. method:: NatronEngine.Effect.destroy([autoReconnect=true])
 
 
@@ -199,7 +195,6 @@ to determine if a connection is possible.
 Removes this Effect from the current project definitively.
 If *autoReconnect* is True then any nodes connected to this node will try to connect
 their input to the input of this node instead.
-
 
 
 .. method:: NatronEngine.Effect.disconnectInput(inputNumber)
@@ -234,9 +229,6 @@ Removes any input Effect connected to the given *inputNumber* of this node.
     :rtype: :class:`tuple`
 
 Returns the color of this node as it appears on the node graph as [R,G,B] 3-dimensional tuple.
-
-
-
 
 
 .. method:: NatronEngine.Effect.getCurrentTime()
@@ -281,7 +273,6 @@ thread.
     is the name of the input as displayed on the node-graph. This function is made available for convenience.
 
 
-
 .. method:: NatronEngine.Effect.getLabel()
 
 
@@ -308,8 +299,6 @@ Returns the number of inputs for the node. Graphically this corresponds to the n
 of arrows in input.
 
 
-
-
 .. method:: NatronEngine.Effect.getParam(name)
 
 
@@ -321,15 +310,12 @@ Returns a :doc:`parameter<Param>` by its script-name or None if
 no such parameter exists.
 
 
-
 .. method:: NatronEngine.Effect.getParams()
 
 
     :rtype: :class:`sequence`
 
 Returns all the :class:`Param<NatronEngine.Param>` of this Effect as a sequence.
-
-
 
 
 .. method:: NatronEngine.Effect.getPluginID()
@@ -339,7 +325,6 @@ Returns all the :class:`Param<NatronEngine.Param>` of this Effect as a sequence.
 
 
 Returns the ID of the plug-in that this node instantiate.
-
 
 
 .. method:: NatronEngine.Effect.getPosition()
@@ -364,7 +349,6 @@ should NOT be used.
     :rtype: :class:`float<PySide.QtCore.float>`
 
     Returns the pixel aspect ratio of the image in output of this node.
-
 
 
 .. method:: NatronEngine.Effect.getRegionOfDefinition(time,view)
@@ -400,7 +384,6 @@ The tracker context is in charge of maintaining all information relative to :doc
 Most of the nodes don't have a tracker context though and this function will return None.
 
 
-
 .. method:: NatronEngine.Effect.getScriptName()
 
 
@@ -409,7 +392,6 @@ Most of the nodes don't have a tracker context though and this function will ret
 
 Returns the script-name of this Effect. See :ref:`this<autoVar>` section for more
 information about the script-name.
-
 
 
 .. method:: NatronEngine.Effect.getSize()
@@ -421,9 +403,6 @@ Note that calling this function will in background mode will always return [0,0]
 should not be used.
 
 
-
-
-
 .. method:: NatronEngine.Effect.getUserPageParam()
 
 
@@ -433,7 +412,7 @@ should not be used.
 Convenience function to return the user page parameter if this Effect has one.
 
 
-.. method:: NatronEngine.Effect.isUserSelected()
+.. method:: NatronEngine.Effect.isNodeSelected()
 
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
@@ -448,7 +427,6 @@ Convenience function to return the user page parameter if this Effect has one.
 
 
     Returns True if this node is a reader node
-
 
 
 .. method:: NatronEngine.Effect.isWriterNode()
@@ -477,7 +455,6 @@ Note that calling this function will in background mode will do nothing and
 should not be used.
 
 
-
 .. method:: NatronEngine.Effect.setLabel(name)
 
 
@@ -486,7 +463,6 @@ should not be used.
 Set the label of the node as it appears in the user interface.
 See :ref:`this<autoVar>` section for an explanation of the difference between the *label* and the
 *script-name*.
-
 
 
 .. method:: NatronEngine.Effect.setPosition(x, y)
@@ -501,14 +477,13 @@ Note that calling this function will in background mode will do nothing and
 should not be used.
 
 
-
 .. method:: NatronEngine.Effect.setScriptName(scriptName)
 
 
     :param scriptName: :class:`str<NatronEngine.std::string>`
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Set the script-name of the node as used internally by Natron.
+Set the script-name of the node as used internally by SOLVFX.
 See :ref:`this<autoVar>` section for an explanation of the difference between the *label* and the
 *script-name*.
 
@@ -532,8 +507,6 @@ but using app1.Blur1 would report the following error::
     NameError: name 'Blur1' is not defined
 
 
-
-
 .. method:: NatronEngine.Effect.setSize(w, h)
 
 
@@ -548,7 +521,7 @@ should not be used.
 
     :param editable: :class:`bool<PySide.QtCore.bool>`
 
-Can be called to disable editing of the group via Natron's graphical user interface.
+Can be called to disable editing of the group via SOLVFX's graphical user interface.
 This is handy to prevent users from accidentally breaking the sub-graph.
 This can always be reverted by editing the python script associated.
 The user will still be able to see the internal node graph but will not be able to

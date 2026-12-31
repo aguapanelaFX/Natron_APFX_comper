@@ -80,9 +80,8 @@ You can then retrieve the value of a parameter once the dialog is finished using
 
 .. warning::
 
-    Unlike the :ref:`Effect<Effect>` class, parameters on modal dialogs are not automatically declared by Natron,
+    Unlike the :ref:`Effect<Effect>` class, parameters on modal dialogs are not automatically declared by SOLVFX,
     which means you cannot do stuff like *dialog.intValue*
-
 
 
 Member functions description
@@ -96,16 +95,12 @@ Append a QWidget inherited *widget* at the bottom of the dialog. This allows one
 that will be inserted **after** any custom parameter.
 
 
-
-
 .. method:: NatronGui.PyModalDialog.getParam(scriptName)
 
     :param scriptName: :class:`str`
     :rtype: :class:`Param<NatronEngine.Param>`
 
 Returns the user parameter with the given *scriptName* if it exists or *None* otherwise.
-
-
 
 
 .. method:: NatronGui.PyModalDialog.insertWidget(index,widget)
@@ -115,8 +110,6 @@ Returns the user parameter with the given *scriptName* if it exists or *None* ot
 
 Inserts a QWidget inherited *widget* at the given *index* of the layout in the dialog. This allows one to add custom GUI created directly using PySide.
 The widget will always be inserted **after** any user parameter.
-
-
 
 
 .. method:: NatronGui.PyModalDialog.setParamChangedCallback(callback)
@@ -145,6 +138,5 @@ Example::
                 myBoolean.setVisible(False)
 
     dialog.setParamChangedCallback("myParamChangedCallback")
-
 
 

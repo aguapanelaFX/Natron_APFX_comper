@@ -20,10 +20,7 @@ Detailed Description
 --------------------
 
 
-
-
 .. class:: Double3DTuple()
-
 
 
 .. attribute:: NatronEngine.Double3DTuple.x
@@ -43,8 +40,5 @@ Detailed Description
 
 
 Returns the item at the given index. This is the bracket operator *[]*
-
-
-
 
 

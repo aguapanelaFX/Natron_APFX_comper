@@ -35,8 +35,6 @@ Force a refresh of the data read from the file. Any cached data associated to th
 discarded. 
 
 
-
-
 .. method:: NatronEngine.FileParam.setSequenceEnabled(enabled)
 
 
@@ -44,8 +42,5 @@ discarded.
 
 Determines whether the file dialog opened by :func:`openFile()<NatronEngine.FileParam.openFile>`
 should have support for file sequences or not.
-
-
-
 
 

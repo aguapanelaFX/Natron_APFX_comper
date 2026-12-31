@@ -5,7 +5,7 @@ Using the tracker functionalities
 
 All tracking functionalities are gathered in the :ref:`Tracker<Tracker>` class.
 For now, only the tracker node can have a :ref:`Tracker<Tracker>` object.
-The :ref:`Tracker<Tracker>` object is :ref:`auto-declared<autoVar>` by Natron and can be accessed
+The :ref:`Tracker<Tracker>` object is :ref:`auto-declared<autoVar>` by SOLVFX and can be accessed
 as an attribute of the tracker node::
 
     app.Tracker1.tracker
@@ -25,7 +25,7 @@ The *script-name* of the tracks can be found in the :ref:`settings panel<tracker
 Getting data out of the tracks:
 -------------------------------
 
-In Natron, a :ref:`track<Track>` contains internally just :ref:`parameters<Param>`
+In SOLVFX, a :ref:`track<Track>` contains internally just :ref:`parameters<Param>`
 which can hold animated data just like regular parameters of the :ref:`effect class<Effect>`
 
 You can access the parameters directly with their script-name::
@@ -63,7 +63,7 @@ track::
 
         # Note that even if the x curve or y curve didn't have a keyframe we
         # could still call getValueAtTime but the value would be interpolated by
-        # Natron with surrounding keyframes, which is not what we want.
+        # SOLVFX with surrounding keyframes, which is not what we want.
 
         x = myTrack.centerPoint.getValueAtTime(frame, 0)
         y = myTrack.centerPoint.getValueAtTime(frame, 1)
@@ -77,4 +77,4 @@ Creating Tracks
 ----------------
 
 To create a new :ref:`track<Track>`, use the :func:`createTrack()<NatronEngine.Tracker.createTrack>` function made available by the :ref:`Tracker<Tracker>` class.
-You can then set values on parameters much like everything else in Natron.
+You can then set values on parameters much like everything else in SOLVFX.

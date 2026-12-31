@@ -51,8 +51,8 @@ def myCallback(app):
 NatronEngine.natron.setOnProjectCreatedCallback("init.myCallback")
 NatronEngine.natron.setOnProjectLoadedCallback("init.myCallback")
 
-#Add this path to the Natron search paths so that our PyPlug can be found.
+#Add this path to the SOLVFX search paths so that our PyPlug can be found.
 #Note that we could also set this from the NATRON_PLUGIN_PATH environment variable
 #or even in the Preferences panel, Plug-ins tab, with the "Pyplugs search path"
-NatronEngine.natron.appendToNatronPath("/Library/Natron/PyPlugs")
+NatronEngine.natron.appendToNatronPath("D:/show/tools/PyPlugs")
 

@@ -29,9 +29,6 @@ A group param does not hold any relevant value. Rather this is a purely graphica
 element that is used to gather multiple parameters under a group.
 On the graphical interface a GroupParam looks like this:
 
-.. figure:: groupParam.png
-
-
 When a :doc:`Param` is under a group, the :func:`getParent()<NatronEngine.Param.getParent>`
 will return the group as parent.
 
@@ -68,8 +65,6 @@ Adds *param* into the group.
 Returns whether the group is currently expanded (True) or folded (False).
 
 
-
-
 .. method:: NatronEngine.GroupParam.setAsTab()
 
 
@@ -78,17 +73,11 @@ of the Effect.
 For instance, on the following screenshot, *to* and *from* are 2 groups on which
 :func:`setAsTab()<NatronEngine.GroupParam.setAsTab>` has been called.
 
-.. figure:: groupAsTab.png
-
-
 .. method:: NatronEngine.GroupParam.setOpened(opened)
 
 
     :param opened: :class:`bool<PySide.QtCore.bool>`
 
 Set this group to be expanded (*opened* = True) or folded (*opened* = False)
-
-
-
 
 

@@ -3,7 +3,7 @@
 Tutorials
 =========
 
-This section provides basic and advanced tutorials on how to exploit Natron features using python.
+This section provides basic and advanced tutorials on how to exploit SOLVFX features using python.
 
 .. toctree::
     :maxdepth: 3

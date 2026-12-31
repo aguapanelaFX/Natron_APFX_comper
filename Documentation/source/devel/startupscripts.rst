@@ -3,10 +3,10 @@
 Start-up scripts
 ================
 
-On start-up Natron will run different start-up scripts to let you setup anything like callbacks,
+On start-up SOLVFX will run different start-up scripts to let you setup anything like callbacks,
 menus, etc...
 
-There are 2 different initialization scripts that Natron will look for in the :ref:`search paths<natronPath>`.
+There are 2 different initialization scripts that SOLVFX will look for in the :ref:`search paths<natronPath>`.
 
     * **init.py**
 

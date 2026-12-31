@@ -26,18 +26,11 @@ A page param does not hold any relevant value. Rather this is a purely graphical
 element that is used to gather parameters under a tab.
 On the graphical interface a PageParam looks like this (e.g. the *Controls* tab of the panel)
 
-.. figure:: pageParam.png
-    :width: 400px
-    :align: center
-
-
 .. warning::
 
     All parameters **MUST** be in a container, being a :doc:`group<GroupParam>` or a :doc:`page<PageParam>`.
-    If a :doc:`Param` is not added into any container, Natron will add it by default to the
+    If a :doc:`Param` is not added into any container, SOLVFX will add it by default to the
     *User* page.
-
-
 
 
 .. method:: NatronEngine.PageParam.addParam(param)
@@ -58,8 +51,5 @@ On the graphical interface a PageParam looks like this (e.g. the *Controls* tab 
 
     Once called, you should call :func:`refreshUserParamsGUI()<NatronEngine.Effect.refreshUserParamsGUI>`
     to update the user interface.
-
-
-
 
 

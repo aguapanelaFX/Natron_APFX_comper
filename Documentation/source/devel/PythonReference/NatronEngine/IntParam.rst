@@ -51,19 +51,12 @@ The user interface for them varies depending on the number of dimensions.
 
 A 1-dimensional :doc:`IntParam`
 
-.. figure:: doubleParam.png
-
 A 2-dimensional :doc:`Int2DParam`
-
-.. figure:: double2DParam.png
 
 A 3-dimensional :doc:`Int3DParam`
 
-.. figure:: double3DParam.png
-
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 
 .. method:: NatronEngine.IntParam.get(frame)
@@ -78,7 +71,6 @@ animation (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsA
 value will be interpolated using the *interpolation* chosen by the user for the curve.
 
 
-
 .. method:: NatronEngine.IntParam.get()
 
 
@@ -86,8 +78,6 @@ value will be interpolated using the *interpolation* chosen by the user for the 
 
 
 Returns the value of this parameter at the given current timeline's time.
-
-
 
 
 .. method:: NatronEngine.IntParam.getDefaultValue([dimension=0])
@@ -102,7 +92,6 @@ class because it is 1-dimensional, but is useful for inherited classes :doc:`Int
 and :doc:`Int3DParam`
 
 
-
 .. method:: NatronEngine.IntParam.getDisplayMaximum(dimension)
 
 
@@ -113,7 +102,6 @@ and :doc:`Int3DParam`
 Returns the display maximum for this parameter at the given *dimension*.
 The display maximum is the maximum value visible on the slider, internally the value
 can exceed this range.
-
 
 
 .. method:: NatronEngine.IntParam.getDisplayMinimum(dimension)
@@ -127,9 +115,6 @@ The display minimum is the minimum value visible on the slider, internally the v
 can exceed this range.
 
 
-
-
-
 .. method:: NatronEngine.IntParam.getMaximum([dimension=0])
 
 
@@ -138,9 +123,6 @@ can exceed this range.
 
 Returns the maximum for this parameter at the given *dimension*.
 The maximum value cannot be exceeded and any higher value will be clamped to this value.
-
-
-
 
 
 .. method:: NatronEngine.IntParam.getMinimum([dimension=0])
@@ -154,8 +136,6 @@ Returns the minimum for this parameter at the given *dimension*.
 The minimum value cannot be exceeded and any lower value will be clamped to this value.
 
 
-
-
 .. method:: NatronEngine.IntParam.getValue([dimension=0])
 
 
@@ -164,8 +144,6 @@ The minimum value cannot be exceeded and any lower value will be clamped to this
 
 
 Returns the value of this parameter at the given *dimension* at the current timeline's time.
-
-
 
 
 .. method:: NatronEngine.IntParam.getValueAtTime(time[, dimension=0])
@@ -183,8 +161,6 @@ animation (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsA
 value will be interpolated using the *interpolation* chosen by the user for the curve.
 
 
-
-
 .. method:: NatronEngine.IntParam.restoreDefaultValue([dimension=0])
 
 
@@ -194,8 +170,6 @@ value will be interpolated using the *interpolation* chosen by the user for the 
 Returns the value of this parameter at the given *dimension* at the given *time*.
 
 
-
-
 .. method:: NatronEngine.IntParam.set(x, frame)
 
 
@@ -203,9 +177,6 @@ Returns the value of this parameter at the given *dimension* at the given *time*
     :param frame: :class:`float<PySide.QtCore.float>`
 
 Set a new keyframe on the parameter with the value *x* at the given *frame*.
-
-
-
 
 
 .. method:: NatronEngine.IntParam.set(x)
@@ -219,8 +190,6 @@ If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.
 then this function will automatically add a keyframe at the timeline's current time.
 
 
-
-
 .. method:: NatronEngine.IntParam.setDefaultValue(value[, dimension=0])
 
 
@@ -228,9 +197,6 @@ then this function will automatically add a keyframe at the timeline's current t
     :param dimension: :class:`int<PySide.QtCore.int>`
 
 Set the default *value* for this parameter at the given *dimension*.
-
-
-
 
 
 .. method:: NatronEngine.IntParam.setDisplayMaximum(maximum[, dimension=0])
@@ -244,8 +210,6 @@ Set the display maximum of the parameter to be *maximum* for the given *dimensio
 See :func:`getDisplayMaximum<NatronEngine.IntParam.getDisplayMaximum>`
 
 
-
-
 .. method:: NatronEngine.IntParam.setDisplayMinimum(minimum[, dimension=0])
 
 
@@ -253,11 +217,8 @@ See :func:`getDisplayMaximum<NatronEngine.IntParam.getDisplayMaximum>`
     :param dimension: :class:`int<PySide.QtCore.int>`
 
 
-
 Set the display minimum of the parameter to be *minmum* for the given *dimension*.
 See :func:`getDisplayMinimum<NatronEngine.IntParam.getDisplayMinimum>`
-
-
 
 
 .. method:: NatronEngine.IntParam.setMaximum(maximum[, dimension=0])
@@ -268,10 +229,6 @@ See :func:`getDisplayMinimum<NatronEngine.IntParam.getDisplayMinimum>`
 
 Set the maximum of the parameter to be *maximum* for the given *dimension*.
 See :func:`getMaximum<NatronEngine.IntParam.getMaximum>`
-
-
-
-
 
 
 .. method:: NatronEngine.IntParam.setMinimum(minimum[, dimension=0])
@@ -285,9 +242,6 @@ Set the minimum of the parameter to be *minimum* for the given *dimension*.
 See :func:`getMinimum<NatronEngine.IntParam.getMinimum>`
 
 
-
-
-
 .. method:: NatronEngine.IntParam.setValue(value[, dimension=0])
 
 
@@ -295,10 +249,7 @@ See :func:`getMinimum<NatronEngine.IntParam.getMinimum>`
     :param dimension: :class:`int<PySide.QtCore.int>`
 
 
-
 Same as :func:`set(value,dimension)<NatronEngine.IntParam.set>`
-
-
 
 
 .. method:: NatronEngine.IntParam.setValueAtTime(value, time[, dimension=0])
@@ -310,8 +261,5 @@ Same as :func:`set(value,dimension)<NatronEngine.IntParam.set>`
 
 
 Same as :func:`set(value,time,dimension)<NatronEngine.IntParam.set>`
-
-
-
 
 

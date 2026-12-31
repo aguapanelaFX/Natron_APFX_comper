@@ -3,37 +3,32 @@
 Working with groups
 ===================
 
-Groups in Natron are a complete sub-nodegraph into which the user can manage nodes exactly
+Groups in SOLVFX are a complete sub-nodegraph into which the user can manage nodes exactly
 like in the *main* nodegraph, but everything in that sub-group will be referenced as 1
 node in the hierarchy above, e.g.:
 
-.. figure:: subGroups.png
-    :width: 800px
-    :align: center
-
-
-A group can be created like any other node in Natron and by default embeds already 2 nodes:
+A group can be created like any other node in SOLVFX and by default embeds already 2 nodes:
 The **Output** node and one **Input** node.
 
 The **Output** node is used to reference what would be the output of the internal graph of
 the group.
-In Natron, **a node has necessarily a single output**, hence if you add several *Output* nodes
+In SOLVFX, **a node has necessarily a single output**, hence if you add several *Output* nodes
 to a group, **only the first Output node will be taken into account**.
 
-Note that you can also add *Output* nodes to the top-level graph of Natron (the main Node Graph).
+Note that you can also add *Output* nodes to the top-level graph of SOLVFX (the main Node Graph).
 They are useful if you need to export your project as a group.
 
 When used in the top-level graph, there can be multiple *Output* nodes, which can then be
-used when launching Natron from the command-line to render the script, e.g.:
+used when launching SOLVFX from the command-line to render the script, e.g.:
 
-    NatronRenderer -o1 /FastDisk/Pictures/sequence###.exr -o2 /FastDisk/Pictures/test###.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py
+    SOLVFXRenderer -o1 /FastDisk/Pictures/sequence###.exr -o2 /FastDisk/Pictures/test###.exr 1-100 /Users/Me/MyScripts/MyScript.py
 
 Where each argument *o1*, *o2* expand respectively the nodes *Output1* and *Output2*.
 
 .. warning::
 
-        You should never attempt to change the script name of output nodes, otherwise Natron has
-        no way to match the given command line arguments to the output nodes. In fact Natron
+        You should never attempt to change the script name of output nodes, otherwise SOLVFX has
+        no way to match the given command line arguments to the output nodes. In fact SOLVFX
         will completely ignore your request if you explicitly try to set the script name of an *Output* node.
 
 
@@ -48,10 +43,6 @@ considered as a mask or whether it should be optional.
 You can freely rename an **Input** node, effectively changing the label attached to the arrow
 on the group node.
 
-.. figure:: inputLabels.png
-    :width: 500px
-    :align: center
-
 Parameters expressions and groups
 ---------------------------------
 
@@ -61,74 +52,36 @@ parameters used internally by this group.
 You can add a new parameter to the group node by clicking the "Settings and presets" button
 and clicking "Manage user parameters...":
 
-.. figure:: manageUserParams.png
-    :width: 300px
-    :align: center
-
 A dialog will popup on which you can manage all the parameters that you added. By default
 a page is added automatically that will contain user parameters.
 
-.. figure:: addUserParams.png
-    :width: 300px
-    :align: center
-
 To create a new parameter, click the add button, this brings up a new dialog:
-
-.. figure:: addNewParamDialog.png
-    :width: 500px
-    :align: center
 
 In this dialog you can configure all the properties of the parameter exactly like you would do using
 the :ref:`Python API<Param>`.
 
 Once created, the new parameter can be found in the "User" page of the settings panel:
 
-.. figure:: userPage.png
-    :width: 400px
-    :align: center
-
 We can then set for instance an expression on the internal blur size parameter to copy the value
 of the blur size parameter we just added to the group node:
 
-.. figure:: blurExpression.png
-    :width: 500px
-    :align: center
-
-The expression is now visible in a green-ish color on the parameter in the settings panel
-and the node on the node-graph has a green "E" indicator.
-
-.. figure:: settingsPanelExpression.png
-    :width: 400px
-    :align: center
-
-.. figure:: exprIndicator.png
-    :width: 200px
-    :align: center
-
+The expression is now visible in teal on the parameter in the settings panel
+and the node on the node-graph has an "E" indicator.
 
 Exporting a group
 ------------------
 
-Once your group is setup correctly, you can *export* it as a Python script that Natron will
+Once your group is setup correctly, you can *export* it as a Python script that SOLVFX will
 generate automatically. We call them *PyPlugs*.
 
-To do so, click the **Export as Python plug-in** button in the "Node" page of the settings panel
+To do so, click the **Export as PyPlug** button in the "Node" page of the settings panel
 of the Group node.
-
-.. figure:: exportButton.png
-    :width: 400px
-    :align: center
-
 
 Exporting a group as a plug-in, means that it will create a Python script that will be able
 to re-create the group entirely and that will be loaded on startup like any other plug-in.
-That means that the group will also appear in the left toolbar of Natron and can potentially
+That means that the group will also appear in the left toolbar of SOLVFX and can potentially
 have an icon too.
 
-
-.. figure:: exportWindow.png
-    :width: 400px
-    :align: center
 
 The *Label* is the name of the plug-in as it will appear in the user interface. It should not
 contain spaces or non Python friendly characters as it is going to be used as variable names
@@ -142,27 +95,18 @@ The *Icon relative path* is the filepath to an image which should be used as ico
 Note that it is a relative path to the location of the python script.
 
 The *directory* is the location where the script should be written to.
-For the plug-in to be loaded by Natron, it should be in its :ref:`search-paths<natronPath>`
+For the plug-in to be loaded by SOLVFX, it should be in its :ref:`search-paths<natronPath>`
 hence if you select a directory that is not yet in the search-paths, it will prompt you
 to add it.
 
 
 .. note::
 
-    A re-launch of Natron is required to re-scan the plug-ins and build the tool menus
+    A re-launch of SOLVFX is required to re-scan the plug-ins and build the tool menus
 
 Once restarted, the plug-in should now appear in the user interface
 
-.. figure:: toolbuttonGroup.png
-    :width: 200px
-    :align: center
-
 and even in the tab menu of the node-graph:
-
-.. figure:: tabMenuGroup.png
-    :width: 200px
-    :align: center
-
 
 .. note::
 
@@ -172,26 +116,26 @@ and even in the tab menu of the node-graph:
 
         app.createNode("MyBlurGroup")
 
-    If several plug-ins have the same *pluginID*, Natron will then sort plug-ins by version.
+    If several plug-ins have the same *pluginID*, SOLVFX will then sort plug-ins by version.
 
-The version of a plug-in by default when exporting it via Natron is 1.
+The version of a plug-in by default when exporting it via SOLVFX is 1.
 
 .. warning::
 
-    If 2 plug-ins happen to have the same pluginID and version, Natron will then load the first one
+    If 2 plug-ins happen to have the same pluginID and version, SOLVFX will then load the first one
     found in the search paths.
 
 To change the **pluginID** and **version** of your group plug-in, you must implement the 2
 following functions in the python script of the group::
 
     # This function should return an int specifying the version of the plug-in
-    # If not implemented, Natron will use 1 by default
+    # If not implemented, SOLVFX will use 1 by default
     def getVersion():
         return VERSION
 
     # This function should return a string specifying the ID of the plug-in, for example
     # "fr.inria.groups.customBlur"
-    # If not implemented, Natron will use the label as a pluginID
+    # If not implemented, SOLVFX will use the label as a pluginID
     def getPluginID():
         return UNIQUE_ID
 
@@ -199,7 +143,7 @@ following functions in the python script of the group::
 Exporting a project as group
 ----------------------------
 
-Similarly, Natron allows you to export the top-level node-graph as a Python group plug-in.
+Similarly, SOLVFX allows you to export the top-level node-graph as a Python group plug-in.
 From the "File" menu, select "Export project as group".
 
 .. warning::
@@ -217,14 +161,14 @@ From the "File" menu, select "Export project as group".
 
     If you were to write a group plug-in and then want to have your expressions persist when
     your group will be instantiated, it is important to prefix the name of the nodes you reference
-    in your expression by the **thisGroup.** prefix. Without it, Natron thinks you're referencing
+    in your expression by the **thisGroup.** prefix. Without it, SOLVFX thinks you're referencing
     a top-level node, i.e: a node which belongs to the main node-graph, however, since you're using
     a group, all your nodes are no longer top-level and the expression will fail.
 
 Moving nodes between groups
 ----------------------------
 
-You can create a group from the selection in Natron by holding CTRL+SHIFT+G.
+You can create a group from the selection in SOLVFX by holding CTRL+SHIFT+G.
 This will effectively move all nodes selected into a new sub-group
 
 You can also copy/cut/paste in-between groups and projects.
@@ -232,11 +176,11 @@ You can also copy/cut/paste in-between groups and projects.
 Creating a group by hand
 ------------------------
 
-You can also write a group plug-in by hand using the :ref:`Python API<apiReference>` of Natron.
+You can also write a group plug-in by hand using the :ref:`Python API<apiReference>` of SOLVFX.
 
-Natron detects a Python file within the plug-in path as a PyPlug if it contains the following line [1]_::
+SOLVFX detects a Python file within the plug-in path as a PyPlug if it contains the following line [1]_::
 
-    # Natron PyPlug
+    # SOLVFX PyPlug
 
 There may be Python files which are neither PyPlugs or Toolsets within these directories, for example python modules.
 
@@ -248,13 +192,13 @@ To work as a plug-in, your script should implemented the following functions::
         return LABEL
 
     # This function should return an int specifying the version of the plug-in
-    # If not implemented, Natron will use 1 by default
+    # If not implemented, SOLVFX will use 1 by default
     def getVersion():
         return VERSION
 
     # This function should return a string specifying the ID of the plug-in, for example
     # "fr.inria.groups.customBlur"
-    # If not implemented, Natron will use the label as a pluginID
+    # If not implemented, SOLVFX will use the label as a pluginID
     def getPluginID():
         return UNIQUE_ID
 
@@ -276,14 +220,14 @@ To work as a plug-in, your script should implemented the following functions::
 
     # This function is mandatory and should re-create all the nodes and parameters state
     # of the group.
-    # The group parameter is a group node that has been created by Natron and that  will host all
+    # The group parameter is a group node that has been created by SOLVFX and that  will host all
     # the internal nodes created by this function.
     # The app parameter is for convenience to have access in a generic way to the app object,
     # no matter in which project instance your script is invoked in.
     def createInstance(app, group):
         ...
 
-The Python group plug-ins generated automatically by Natron are a good start to figure out
+The Python group plug-ins generated automatically by SOLVFX are a good start to figure out
 how to write scripts yourself.
 
 .. warning::
@@ -298,8 +242,8 @@ how to write scripts yourself.
 
 .. warning::
 
-    Note that PyPlugs are **imported** by Natron which means that the script will not have access
-    to any external variable declared by Natron except the variables passed to the createInstance function
+    Note that PyPlugs are **imported** by SOLVFX which means that the script will not have access
+    to any external variable declared by SOLVFX except the variables passed to the createInstance function
     or the attributes of the modules imported.
 
 .. _pyPlugHandWritten:
@@ -308,7 +252,7 @@ Adding hand-written code (callbacks, etc...)
 --------------------------------------------
 
 It is common to add hand-written code to a PyPlug. When making changes to the PyPlug from
-the GUI of Natron, exporting it again will overwrite any change made to the python script
+the GUI of SOLVFX, exporting it again will overwrite any change made to the python script
 of the PyPlug.
 In order to help development, all hand-written code can be written in a separate script
 with the **same** name of the original Python script but ending with *Ext.py*, e.g.:
@@ -336,22 +280,22 @@ you might want to actually set the callbacks on the group::
     with the PyPlug's name prefix since the *"from ... import *"* statement is made to import
     the extensions script.
 
-Starting Natron with a script in command line
+Starting SOLVFX with a script in command line
 ----------------------------------------------
 
-Natron can be started with a Python script as argument.
+SOLVFX can be started with a Python script as argument.
 
-When used in background mode (i.e: using NatronRenderer or Natron with the option **-b**)
-Natron will do the following steps:
+When used in background mode (i.e: using SOLVFXRenderer or SOLVFX with the option **-b**)
+SOLVFX will do the following steps:
 
 - Source the script
 - If found, run a function with the following signature *createInstance(app,group)*
 - Start rendering the specified writer nodes (with the **-w** option) and/or the *Output* nodes (with the **-o** option)
 
-This allows one to pass a group plug-in to Natron and render it easily if needed.
+This allows one to pass a group plug-in to SOLVFX and render it easily if needed.
 Also, it can take arbitrary scripts which are not necessarily group plug-ins.
 
-When Natron is launched in GUI mode but with a Python script in argument, it will do the following steps:
+When SOLVFX is launched in GUI mode but with a Python script in argument, it will do the following steps:
 
 - Source the script
 - If found, run a function with the following signature *createInstance(app,group)*
@@ -360,7 +304,7 @@ When Natron is launched in GUI mode but with a Python script in argument, it wil
 Toolsets
 --------
 
-Toolsets in Natron are a predefined set of actions that will be applied to the node-graph.
+Toolsets in SOLVFX are a predefined set of actions that will be applied to the node-graph.
 They work exactly like PyPlugs except that no actual group node will be created, only
 the content of the *createInstance(app,group)* function will be executed.
 
@@ -377,8 +321,8 @@ will be *None* because no group node is actually involved.
 
 As with regular PyPlugs, the file must also contrain the line [1]_::
 
-    # Natron PyPlug
+    # SOLVFX PyPlug
 
-.. [1] There was a bug in Natron versions 2.1.0 through 2.3.14 which prevented loading PyPlugs and Toolsets if they did not have a line that started with::
+.. [1] There was a bug in SOLVFX versions 2.1.0 through 2.3.14 which prevented loading PyPlugs and Toolsets if they did not have a line that started with::
 
-        # This file was automatically generated by Natron PyPlug exporter
+        # This file was automatically generated by SOLVFX PyPlug exporter

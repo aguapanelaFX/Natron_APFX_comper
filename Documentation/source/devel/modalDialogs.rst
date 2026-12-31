@@ -11,7 +11,7 @@ This can be used as a quick way to retrieve user inputs.
 Simple dialogs
 ---------------
 
-The most simple dialogs in Natron are the information/warning/error/question dialog
+The most simple dialogs in SOLVFX are the information/warning/error/question dialog
 which basically just take some text in input and may return a reply from the user
 
 
@@ -20,20 +20,9 @@ which basically just take some text in input and may return a reply from the use
     natron.informationDialog("Info","Here is a relevant info")
 
 
-.. figure::    infoDialog.png
-    :width: 300px
-    :align: center
-
-
 ::
 
     natron.warningDialog("Warning","Warning you might lose everything on your computer")
-
-
-.. figure:: warnDialog.png
-    :width: 300px
-    :align: center
-
 
 
 ::
@@ -41,23 +30,14 @@ which basically just take some text in input and may return a reply from the use
     natron.errorDialog("Error","Something went wrong, oops.")
 
 
-.. figure:: errorDialog.png
-    :width: 300px
-    :align: center
-
-
 ::
 
-    reply = natron.questionDialog("Question","Are you sure you paid the license for Natron ?;)")
+    reply = natron.questionDialog("Question","Are you sure you paid the license for SOLVFX ?;)")
     if reply == NatronEngine.Natron.StandardButtonEnum.eStandardButtonNo:
         ...
     elif reply == NatronEngine.Natron.StandardButtonEnum.eStandardButtonYes:
         ...
 
-
-.. figure:: questionDialog.png
-    :width: 300px
-    :align: center
 
 More refined dialogs
 ---------------------
@@ -82,7 +62,6 @@ See the documentation of the :ref:`PyModalDialog<pyModalDialog>` for more inform
     dialog.refreshUserParamsGUI()
 
 
-
 You can also add custom PySide widgets that can be inserted **after** any user parameter(s)
 using the :func:`addWidget(widget)<>` and :func:`insertWidget(index,widget)<>` functions.
 ::
@@ -97,15 +76,10 @@ This function will return once the user pressed either "OK" or "Canceled"::
         #User pressed OK
 
 
-.. figure:: customModalDialog.png
-    :width: 400px
-    :align: center
-
-
 You can add a custom callback when a parameter changes, for instance to hide another parameter::
 
     #Callback called when a parameter of  changes
-    #The variable paramName is declared by Natron; indicating the name of the parameter which just had its value changed
+    #The variable paramName is declared by SOLVFX; indicating the name of the parameter which just had its value changed
     def paramChangedCallback():
         if paramName == "myBool":
             myInteger.setVisible(myBoolean.get())

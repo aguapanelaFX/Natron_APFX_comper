@@ -34,11 +34,6 @@ Member functions description
 When called, the parameter will have its own overlay interact on the viewer as a point
 that the user can select and drag.
 
-.. figure:: ../../positionInteract.png
-    :width: 400px
-    :align: center
-
-
 .. method:: NatronEngine.Double2DParam.setCanAutoFoldDimensions(enabled)
 
     :param enabled: :class:`bool`
@@ -54,14 +49,12 @@ Returns a :doc:`Double2DTuple` with the [x,y] values for this parameter at the c
 timeline's time.
 
 
-
 .. method:: NatronEngine.Double2DParam.get(frame)
 
     :param frame: :class:`float<PySide.QtCore.float>`
     :rtype: :class:`Double2DTuple`
 
 Returns a :doc:`Double2DTuple` with the [x,y] values for this parameter at the given *frame*.
-
 
 
 .. method:: NatronEngine.Double2DParam.set(x, y, frame)
@@ -75,7 +68,6 @@ Returns a :doc:`Double2DTuple` with the [x,y] values for this parameter at the g
 Same as :func:`set(x,frame)<NatronEngine.DoubleParam.set>` but for 2-dimensional doubles.
 
 
-
 .. method:: NatronEngine.Double2DParam.set(x, y)
 
 
@@ -83,8 +75,5 @@ Same as :func:`set(x,frame)<NatronEngine.DoubleParam.set>` but for 2-dimensional
     :param y: :class:`float<PySide.QtCore.double>`
 
 Same as :func:`set(x)<NatronEngine.DoubleParam.set>` but for 2-dimensional doubles.
-
-
-
 
 

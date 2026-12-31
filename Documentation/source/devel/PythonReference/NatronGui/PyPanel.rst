@@ -67,7 +67,7 @@ You can start adding user parameters using all the :func:`createXParam<>` functi
 
 Once all your parameters are created, create the GUI for them using the :func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>` function::
 
-    panel = NatronGui.PyPanel("fr.inria.mypanel","My Panel",True,app)
+    panel = NatronGui.PyPanel("com.example.mypanel","My Panel",True,app)
     myInteger = panel.createIntParam("myInt","This is an integer very important")
     myInteger.setAnimationEnabled(False)
     myInteger.setAddNewLine(False)
@@ -85,7 +85,7 @@ You can then retrieve the value of a parameter at any time using the :func:`getP
 
 .. warning::
 
-    Unlike the :ref:`Effect<Effect>` class, parameters on panels are not automatically declared by Natron,
+    Unlike the :ref:`Effect<Effect>` class, parameters on panels are not automatically declared by SOLVFX,
     which means you cannot do stuff like *panel.intValue*
 
 You can get notified when a parameter's value changed, by setting a callback using the
@@ -93,8 +93,6 @@ You can get notified when a parameter's value changed, by setting a callback usi
 the name of a Python-defined function in parameters.
 The variable **thisParam** will be declared prior to calling the callback, referencing the parameter
 which just had its value changed.
-
-
 
 
 Managing the panel:
@@ -108,11 +106,11 @@ to add this panel to the pane.
 .. warning::
 
     Note that the lifetime of the widget will be by default the same as the project's GUI
-    because :doc:`PyPanel` is :ref:`auto-declared<autoVar>` by Natron.
+    because :doc:`PyPanel` is :ref:`auto-declared<autoVar>` by SOLVFX.
 
 ::
 
-    panel = NatronGui.PyPanel("fr.inria.mypanel","My Panel",True,app)
+    panel = NatronGui.PyPanel("com.example.mypanel","My Panel",True,app)
     ...
     ...
     pane = app.getTabWidget("pane1")
@@ -135,10 +133,6 @@ Note that the *function* parameter is the **name** of a Python-defined function 
 
 This function will also add a custom menu entry to the "Manage layout" button (located in the top-left hand
 corner of every pane) which the user can trigger to move the custom pane on the selected pane.
-
-.. figure:: ../../customPaneEntry.png
-    :width: 600px
-    :align: center
 
 .. _panelSerialization:
 
@@ -163,11 +157,11 @@ custom data.
 The function :func:`restore(data)<NatronGui.PyPanel.restore>` will be called upon loading of a project containing
 an instance of your panel. You should then restore the state of the panel from your custom serialized data.
 
-Note that the auto-save of Natron occurs in a separate thread and for this reason it cannot call directly
+Note that the auto-save of SOLVFX occurs in a separate thread and for this reason it cannot call directly
 your :func:`save()<NatronGui.PyPanel.save>` function because it might create a race condition if the user is
 actively modifying the user interface using the main-thread.
 
-To overcome this, Natron has an hidden thread-safe way to recover the data you have serialized using the :func:`save()<NatronGui.PyPanel.save>` function.
+To overcome this, SOLVFX has an hidden thread-safe way to recover the data you have serialized using the :func:`save()<NatronGui.PyPanel.save>` function.
 The downside is that you have to call the :func:`onUserDataChanged()<NatronGui.PyPanel.onUserDataChanged>` function whenever
 a value that you want to be persistent has changed (unless this is a user parameter in which case you do not need to call it).
 
@@ -201,8 +195,6 @@ that will be inserted **after** any custom parameter.
     This function should be used exclusively when the widget was created using *useUserParameters = True*
 
 
-
-
 .. method:: NatronGui.PyPanel.getParam(scriptName)
 
     :param scriptName: :class:`str`
@@ -226,8 +218,6 @@ Returns all the user parameters used by the panel.
     This function should be used exclusively when the widget was created using *useUserParameters = True*
 
 
-
-
 .. method:: NatronGui.PyPanel.insertWidget(index,widget)
 
     :param index: :class:`int`
@@ -239,8 +229,6 @@ The widget will always be inserted **after** any user parameter.
 .. warning::
 
     This function should be used exclusively when the widget was created using *useUserParameters = True*
-
-
 
 
 .. method:: NatronGui.PyPanel.setParamChangedCallback(callback)
@@ -293,8 +281,7 @@ Get the label of the panel as displayed on the tab header of the :doc:`PyTabWidg
 
     :rtype: :class:`str`
 
-Get the script-name of the panel as used internally. This is a unique string identifying the tab in Natron.
-
+Get the script-name of the panel as used internally. This is a unique string identifying the tab in SOLVFX.
 
 
 .. method:: NatronGui.PyPanel.onUserDataChanged()
@@ -311,7 +298,6 @@ saved has changed.
 .. warning::
 
     This function should be used exclusively when the widget was created using *useUserParameters = True*
-
 
 
 .. method:: NatronGui.PyPanel.save()

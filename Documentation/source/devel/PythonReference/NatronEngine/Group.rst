@@ -26,12 +26,11 @@ Detailed Description
 
  This is an abstract class, it is derived by 2 different classes:
 
-    * :doc:`App` which represents an instance of Natron, or more specifically the current project.
+    * :doc:`App` which represents an instance of SOLVFX, or more specifically the current project.
     * :doc:`Effect` which represents a node in the node graph.
 
 The :func:`getNode(fullyQualifiedName)<NatronEngine.Group.getNode>` can be used to retrieve
-a node in the project, although all nodes already have an :ref:`auto-declared<autoVar>` variable by Natron.
-
+a node in the project, although all nodes already have an :ref:`auto-declared<autoVar>` variable by SOLVFX.
 
 
 Member functions description
@@ -45,8 +44,6 @@ Member functions description
 
 Returns a sequence with all nodes in the group. Note that this function is not recursive
 and you'd have to call **getChildren()** on all sub-groups to retrieve their children, etc...
-
-
 
 
 .. method:: NatronEngine.Group.getNode(fullyQualifiedName)
@@ -65,12 +62,10 @@ group hierarchy into which it is, e.g.:
 
     Group1.Group2.Blur1 # the node is inside Group2 which is inside Group1
 
-Basically you should never call this function because Natron already pre-declares a variable
+Basically you should never call this function because SOLVFX already pre-declares a variable
 for each node upon its creation.
 If you were to create a new node named "Blur1" , you could the access it in the Script Editor the following way::
 
     app1.Blur1
-
-
 
 

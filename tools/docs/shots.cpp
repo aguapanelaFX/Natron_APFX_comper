@@ -1,5 +1,6 @@
 // Pictures for the manual: the plates of plates.py through the real nodes. shots.sh
 #include "tools/apfx_test/minihost.h"
+#include "Engine/Solv3D/Deep/SolvDeepOps.h"
 #include <cmath>
 using mini::Img; using mini::Plugin;
 static const int W = 1280, H = 720; static std::string dir, so;
@@ -26,6 +27,10 @@ int main(int, char** v)
     Node z("ZDefocus", &town); z.image("Depth", &depth); z.set("focalPlane", 40); z.set("size", 24); z.set("maximum", 30); Img bg = z.run(); save(bg, "bg");
     Img raw = green; for (int i = 0; i < W * H; ++i) { const float a = keyed.d[i * 4 + 3]; for (int c = 0; c < 3; ++c) raw.d[i * 4 + c] *= a; raw.d[i * 4 + 3] = a; }
     Img c1 = over(raw, bg), c2 = over(clean, bg); save(c1, "comp_spill"); save(c2, "comp");
+    // fog in deep: even, and with noise in 3D
+    { using namespace SolvDeep; Flat c, z; c.reset(0, 0, W, H); z.reset(0, 0, W, H); std::copy(town.d.begin(), town.d.end(), c.d.begin()); std::copy(depth.d.begin(), depth.d.end(), z.d.begin()); const ImagePtr d = fromFlat(c, &z, 0, 0, 0, 1, 0, 0, threadedRows);
+      const RayFn ray = [](double x, double y) { Ray r; r.d[0] = (x - W / 2.) / W * 1.1; r.d[1] = (y - 290) / W * 1.1; return r; }; const float col[3] = { .52f, .36f, .36f }; Noise n; n.size[0] = n.size[2] = 300; n.size[1] = 90; n.coverage = .36; n.softness = .4; n.detail = 5;
+      for (int k = 0; k < 2; ++k) { const ImagePtr f = k ? noisyFog(0, 0, W, H, 120, 1500, .985, col, .3, nullptr, 0, n, ray, 16, d.get(), threadedRows) : fog(0, 0, W, H, 120, 1500, .55, col, .3, nullptr, 0, threadedRows); Flat o; o.reset(0, 0, W, H); flattenImage(*combine({ d, f }, threadedRows), &o, nullptr, eDepthFront, threadedRows); Img i(W, H); std::copy(o.d.begin(), o.d.end(), i.d.begin()); save(i, k ? "fog_noise" : "fog_even"); } }
     // clean-up
     { Node n("Inpaint", &wall); n.image("Matte", &matte); n.set("fill", 1); n.set("quality", 2); n.set("patchSize", 11); n.set("searchArea", 420); save(n.run(), "inpaint"); n.set("fill", 0); save(n.run(), "inpaint_smooth"); save(matte, "wall_matte", true); }
 }

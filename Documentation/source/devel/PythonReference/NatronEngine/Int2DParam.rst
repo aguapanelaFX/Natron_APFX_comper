@@ -51,7 +51,6 @@ the given *frame*.
 Same as :func:`set(x)<NatronEngine.IntParam.set>` but for 2-dimensional integers.
 
 
-
 .. method:: NatronEngine.Int2DParam.set(x, y, frame)
 
 
@@ -60,9 +59,5 @@ Same as :func:`set(x)<NatronEngine.IntParam.set>` but for 2-dimensional integers
     :param frame: :class:`float<PySide.QtCore.float>`
 
 Same as :func:`set(x,frame)<NatronEngine.IntParam.set>` but for 2-dimensional integers.
-
-
-
-
 
 

@@ -109,7 +109,6 @@ Same as :func:`getFilenameDialog(filters,location)<NatronGui.GuiApp.getFilenameD
 the dialog will only accept directories as a result.
 
 
-
 .. method:: NatronGui.GuiApp.saveFilenameDialog(filters[, location=None])
 
     :param filters: :class:`sequence`
@@ -125,7 +124,6 @@ the user will be warned about potential overriding of the file.
 case the dialog will display the last location that was opened previously by a dialog.
 
 
-
 .. method:: NatronGui.GuiApp.saveSequenceDialog(filters[, location=None])
 
     :param filters: :class:`sequence`
@@ -136,16 +134,11 @@ Same as :func:`saveFilenameDialog(filters,location)<NatronGui.GuiApp.saveFilenam
 the dialog will accept sequence of files.
 
 
-
-
 .. method:: NatronGui.GuiApp.getRGBColorDialog()
 
     :rtype: :class:`ColorTuple<NatronEngine.ColorTuple>`
 
 Opens-up a color dialog to ask the user for an RGB color.
-
-
-
 
 
 .. method:: NatronGui.GuiApp.getTabWidget(scriptName)
@@ -156,12 +149,6 @@ Opens-up a color dialog to ask the user for an RGB color.
 Returns the tab-widget with the given *scriptName*. The *scriptName* of a tab-widget can
 be found in the user interface when hovering with the mouse the "Manage layout" button (in the top left-hand
 corner of the pane)
-
-.. figure:: ../../paneScriptName.png
-    :width: 300px
-    :align: center
-
-
 
 .. method:: NatronGui.GuiApp.moveTab(tabScriptName,pane)
 
@@ -278,7 +265,6 @@ Returns a user panel matching the given *scriptName* if there is any.
 
     Wipe any current selection in the given *group*. You can pass the *app* object to get the top-level
     NodeGraph. If passing None, the last user-selected NodeGraph will be used.
-
 
 
 .. method:: NatronGui.GuiApp.renderBlocking(effect,firstFrame,lastFrame,frameStep)

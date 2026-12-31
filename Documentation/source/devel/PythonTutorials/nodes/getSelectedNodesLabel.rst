@@ -11,7 +11,7 @@ Get selected nodes label
 
   def getSelectedNodesLabel():
 
-    # get current Natron instance running in memory
+    # get current SOLVFX instance running in memory
     app = natron.getGuiInstance(0)
 
     # get selected nodes
@@ -26,9 +26,9 @@ Get selected nodes label
       # write node label in console
       os.write(1,'\n' + str(currentLabel) + '\n')
 
-This script can now be saved in a .py file and added to Natron using the :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addMenuCommand>` function in the initGuy.py file.
+This script can now be saved in a .py file and added to SOLVFX using the :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addMenuCommand>` function in the initGuy.py file.
 
-It can also be can executed directly in Natron's script editor by adding::
+It can also be can executed directly in SOLVFX's script editor by adding::
 
   getSelectedNodesLabel()
 

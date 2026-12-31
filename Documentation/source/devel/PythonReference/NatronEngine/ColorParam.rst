@@ -43,8 +43,6 @@ Detailed Description
 A color parameter can either be of dimension 3 (RGB) or dimension 4 (RGBA). 
 The user interface for this parameter looks like this:
 
-.. figure:: colorParam.png
-
 This parameter type is very similar to a :doc:`Double3DParam` except that it can have
 4 dimensions and has some more controls.
 
@@ -61,16 +59,12 @@ Member functions description
 Returns a :doc:`ColorTuple` of the color held by the parameter at the given *frame*.
 
 
-
-
 .. method:: NatronEngine.ColorParam.get()
 
 
     :rtype: :class:`ColorTuple<NatronEngine.ColorTuple>`
 
 Returns a :doc:`ColorTuple` of the color held by the parameter at the current timeline's time.
-
-
 
 
 .. method:: NatronEngine.ColorParam.getDefaultValue([dimension=0])
@@ -80,8 +74,6 @@ Returns a :doc:`ColorTuple` of the color held by the parameter at the current ti
     :rtype: :class:`float<PySide.QtCore.double>`
 
 Returns the default value for this parameter at the given *dimension*.
-
-
 
 
 .. method:: NatronEngine.ColorParam.getDisplayMaximum(dimension)
@@ -95,8 +87,6 @@ The display maximum is the maximum value visible on the slider, internally the v
 can exceed this range.
 
 
-
-
 .. method:: NatronEngine.ColorParam.getDisplayMinimum(dimension)
 
 
@@ -106,9 +96,6 @@ can exceed this range.
 Returns the display minimum for this parameter at the given *dimension*.
 The display minimum is the minimum value visible on the slider, internally the value
 can exceed this range.
-
-
-
 
 
 .. method:: NatronEngine.ColorParam.getMaximum([dimension=0])
@@ -121,8 +108,6 @@ Returns the maximum for this parameter at the given *dimension*.
 The maximum value cannot be exceeded and any higher value will be clamped to this value.
 
 
-
-
 .. method:: NatronEngine.ColorParam.getMinimum([dimension=0])
 
 
@@ -133,8 +118,6 @@ Returns the minimum for this parameter at the given *dimension*.
 The minimum value cannot be exceeded and any lower value will be clamped to this value.
 
 
-
-
 .. method:: NatronEngine.ColorParam.getValue([dimension=0])
 
 
@@ -142,7 +125,6 @@ The minimum value cannot be exceeded and any lower value will be clamped to this
     :rtype: :class:`float<PySide.QtCore.double>`
 
 Returns the value of this parameter at the given *dimension* at the current timeline's time.
-
 
 
 .. method:: NatronEngine.ColorParam.getValueAtTime(time[, dimension=0])
@@ -156,7 +138,6 @@ Returns the value of this parameter at the given *dimension* at the current time
 Returns the value of this parameter at the given *dimension* at the given *time*.
 
 
-
 .. method:: NatronEngine.ColorParam.restoreDefaultValue([dimension=0])
 
 
@@ -164,8 +145,6 @@ Returns the value of this parameter at the given *dimension* at the given *time*
 
 Removes all animation and expression set on this parameter and set the value
 to be the default value.
-
-
 
 
 .. method:: NatronEngine.ColorParam.set(r, g, b, a, frame)
@@ -195,8 +174,6 @@ If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.
 then this function will automatically add a keyframe at the timeline's current time.
 
 
-
-
 .. method:: NatronEngine.ColorParam.setDefaultValue(value[, dimension=0])
 
 
@@ -204,8 +181,6 @@ then this function will automatically add a keyframe at the timeline's current t
     :param dimension: :class:`int<PySide.QtCore.int>`
 
 Set the default value of this parameter at the given *dimension* to be *value*.
-
-
 
 
 .. method:: NatronEngine.ColorParam.setDisplayMaximum(maximum[, dimension=0])
@@ -218,8 +193,6 @@ Set the display maximum of the parameter to be *maximum* for the given *dimensio
 See :func:`getDisplayMaximum<Natron.ColorParam.getDisplayMaximum>`
 
 
-
-
 .. method:: NatronEngine.ColorParam.setDisplayMinimum(minimum[, dimension=0])
 
 
@@ -230,8 +203,6 @@ Set the display minimum of the parameter to be *minmum* for the given *dimension
 See :func:`getDisplayMinimum<Natron.ColorParam.getDisplayMinimum>`
 
 
-
-
 .. method:: NatronEngine.ColorParam.setMaximum(maximum[, dimension=0])
 
 
@@ -240,8 +211,6 @@ See :func:`getDisplayMinimum<Natron.ColorParam.getDisplayMinimum>`
 
 Set the maximum of the parameter to be *maximum* for the given *dimension*.
 See :func:`getMaximum<Natron.ColorParam.getMaximum>`
-
-
 
 
 .. method:: NatronEngine.ColorParam.setMinimum(minimum[, dimension=0])
@@ -255,7 +224,6 @@ Set the minimum of the parameter to be *minimum* for the given *dimension*.
 See :func:`getMinimum<Natron.ColorParam.getMinimum>`
 
 
-
 .. method:: NatronEngine.ColorParam.setValue(value[, dimension=0])
 
 
@@ -265,7 +233,6 @@ See :func:`getMinimum<Natron.ColorParam.getMinimum>`
 Set the value of this parameter at the given *dimension* to be *value*.
 If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsAnimated>`
 then this function will automatically add a keyframe at the timeline's current time.
-
 
 
 .. method:: NatronEngine.ColorParam.setValueAtTime(value, time[, dimension=0])
@@ -278,8 +245,5 @@ then this function will automatically add a keyframe at the timeline's current t
 
 Set a keyframe on each of the animation curve at the given *dimension*. The keyframe will
 be at the given *time* with the given *value*.
-
-
-
 
 

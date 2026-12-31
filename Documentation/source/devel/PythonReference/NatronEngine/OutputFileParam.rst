@@ -27,8 +27,6 @@ Member functions description
    background mode.
 
 
-
-
 .. method:: NatronEngine.OutputFileParam.setSequenceEnabled(enabled)
 
 

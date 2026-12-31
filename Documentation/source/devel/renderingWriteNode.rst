@@ -3,7 +3,7 @@
 Rendering
 =========
 
-To start rendering in Natron you need to use the :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
+To start rendering in SOLVFX you need to use the :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
 or :func:`render(tasks)<NatronEngine.App.render>` functions
 of the :ref:`App<App>` class.
 The parameters passed are:
@@ -13,8 +13,8 @@ The parameters passed are:
 * The *lastFrame*: This is the last frame to render in the sequence
 * The *frameStep*: This is the number of frames the timeline should step before rendering a new frame, e.g. To render frames 1,3,5,7,9, you can use a frameStep of 2
 
-Natron always renders from the *firstFrame* to the *lastFrame*.
-Generally Natron uses multiple threads to render concurrently several frames, you can control
+SOLVFX always renders from the *firstFrame* to the *lastFrame*.
+Generally SOLVFX uses multiple threads to render concurrently several frames, you can control
 this behaviour with the parameters in the :ref:`settings<AppSettings>`.
 
 Let's imagine there's a node called **Write1** in your project and that you want to render
@@ -30,7 +30,7 @@ frames 20 to 50 included, you would call it the following way::
     On the other hand, if called from a :ref:`background application<App>`, this call will be blocking
     and return once the render is finished.
 
-    If you need to have a blocking render whilst using Natron Gui, you can use the
+    If you need to have a blocking render whilst using SOLVFX Gui, you can use the
     :func:`renderBlocking()<NatronGui.GuiApp.renderBlocking>` function but bear in mind that
     it will freeze the user interface until the render is finished.
 

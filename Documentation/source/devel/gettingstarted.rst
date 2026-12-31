@@ -3,7 +3,7 @@
 Getting started
 ===============
 
-This section covers basic functionalities a Python script can do in Natron.
+This section covers basic functionalities a Python script can do in SOLVFX.
 
 .. toctree::
     :maxdepth: 1

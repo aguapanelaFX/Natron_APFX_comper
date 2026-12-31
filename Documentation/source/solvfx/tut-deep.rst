@@ -31,7 +31,7 @@ Put a character into smoke
    3. Is it all in front, or all behind? The units are different. **DeepSample** shows the depths under a point in both files.
       Fix it with *depth scale* in **DeepTransform**.
    4. Grade the character: **DeepToImage**, any 2D nodes, then **DeepRecolor** puts the colours back on the samples.
-   5. **DeepFog** adds haze between two depths.
+   5. **DeepFog** adds haze between two depths. For patches that drift, connect the camera and raise *amount* on its *Noise* page.
    6. **DeepToImage** makes a normal picture. It has the depth too, for **ZDefocus**.
 
 A 2D element in between

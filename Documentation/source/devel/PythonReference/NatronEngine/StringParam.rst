@@ -23,33 +23,9 @@ Detailed Description
 --------------------
 
 A StringParam can have several forms on the user interface, depending on its
-:ref:`type<NatronEngine.StringParam.TypeEnum>`
+type (``NatronEngine.StringParam.TypeEnum``)
 
 Here are the different types of string parameters:
-
-.. figure:: stringParam.png
-   :width: 400px
-   :align: center
-
-   A basic string that can be edited by the user
-
-.. figure:: stringLabel.png
-   :width: 400px
-   :align: center
-
-   A non animating label string that the user cannot edit
-
-.. figure:: multiLineString.png
-   :width: 400px
-   :align: center
-
-   A multi-line string that the user can edit and animate
-
-.. figure:: multiLineRichTextParam.png
-   :width: 400px
-   :align: center
-
-   A multi-line string with rich text support with a `subset of html <https://qt-project.org/doc/qt-4.8/richtext-html-subset.html>`_
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -66,10 +42,5 @@ time.
 
     Once called, you should call :func:`refreshUserParamsGUI()<NatronEngine.Effect.refreshUserParamsGUI>`
     to update the user interface.
-
-
-
-
-
 
 

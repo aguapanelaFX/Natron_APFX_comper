@@ -3,9 +3,7 @@
 Python API
 ==========
 
-All Python modules of the Natron API are referenced here.
-
-
+All Python modules of the SOLVFX API are referenced here.
 
 
 .. toctree::

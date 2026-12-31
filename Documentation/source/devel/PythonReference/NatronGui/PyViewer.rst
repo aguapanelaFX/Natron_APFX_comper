@@ -8,7 +8,7 @@ PyViewer
 Synopsis
 -------------
 
-A PyViewer is a wrapper around a Natron Viewer.
+A PyViewer is a wrapper around a SOLVFX Viewer.
 See :ref:`detailed<pyViewer.details>` description...
 
 Functions
@@ -45,7 +45,7 @@ Functions
 Detailed Description
 ---------------------------
 
-This class is a wrapper around a Natron Viewer, exposing all functionalities available as
+This class is a wrapper around a SOLVFX Viewer, exposing all functionalities available as
 user interaction to the Python API.
 
 
@@ -62,7 +62,6 @@ Member functions description
 
 Seek the timeline to a particular frame. All other viewers in the project will be synchronized
 to that frame.
-
 
 
 .. method:: NatronGui.PyTabWidget.getCurrentFrame()
@@ -159,7 +158,6 @@ the **A** choice of the Viewer.
 
 Set the **index** of the input (the same index used by :func:`getInput(index)<NatronEngine.Effect.getInput>`) used by
 the **A** choice of the Viewer.
-
 
 
 .. method:: NatronGui.PyTabWidget.getBInput()

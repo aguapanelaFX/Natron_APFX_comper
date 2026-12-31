@@ -3,7 +3,7 @@
 Python Auto-declared variables
 ==============================
 
-A lot of Python variables are pre-declared by Natron upon the creation of specific objects.
+A lot of Python variables are pre-declared by SOLVFX upon the creation of specific objects.
 This applies currently to the following objects:
 
     *    :doc:`PythonReference/NatronEngine/Effect`
@@ -39,10 +39,10 @@ But the following would work::
 
     >>> myVariable = 2
 
-To overcome this issue, all auto-declared variables in Natron have 2 names:
+To overcome this issue, all auto-declared variables in SOLVFX have 2 names:
 
     1. A script-name: The name that will be used to auto-declare the variable to Python.
-    This name cannot be changed and is set once by Natron the first time the object is
+    This name cannot be changed and is set once by SOLVFX the first time the object is
     created. This name contains only alpha-numeric characters and does not start
     with a digit.
 
@@ -65,17 +65,8 @@ Knowing the script-name of a node:
 The script-name of a node is visible in the graphical-user interface in the tool-tip of
 the widget to edit the *label* of the node:
 
-.. figure:: nodeScriptName.png
-    :width: 200px
-    :align: center
-
-
 For children nodes (like tracks) you can access their script-name from the table of the Tracker
 node:
-
-.. figure:: trackScriptName.png
-    :width: 300px
-    :align: center
 
 In command-line mode or via the *Script Editor*, you can also get the script-name of the node
 with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Effect` class.
@@ -89,10 +80,6 @@ Knowing the script-name of a parameter:
 In the settings panel of a node, the script-name of a parameter is visible in *bold* in the
 tooltip displayed when hovering a parameter with the mouse:
 
-.. figure:: paramScriptName.png
-    :width: 200px
-    :align: center
-
 In command-line mode or via the *Script Editor* you can also get the script-name of the parameter
 with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Param` class.
 
@@ -105,10 +92,6 @@ Knowing the script-name of an item of a Roto node:
 In the settings panel of a roto node, the script-name of an item is visible
 in the tooltip when hovering the mouse on the label of the item
 
-.. figure:: rotoScriptName.png
-    :width: 300px
-    :align: center
-
 In command-line mode or via the *Script Editor* you can also get the script-name of an item
 with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/ItemBase` class.
 
@@ -120,13 +103,8 @@ Knowing the script-name of a track in a Tracker node:
 In the settings panel of a tracker node, the script-name of an item is visible
 in the tooltip when hovering the mouse on the label column.
 
-.. figure:: trackerScriptName.png
-    :width: 300px
-    :align: center
-
 In command-line mode or via the *Script Editor* you can also get the script-name of an item
 with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Track` class.
-
 
 
 Knowing the script-name of a tab-widget:
@@ -134,12 +112,6 @@ Knowing the script-name of a tab-widget:
 
 The script-name of a pane can be seen on the graphical user interface by hovering
 the mouse over the "Manage layout" button (in the top left hand corner of a pane).
-
-.. figure:: paneScriptName.png
-    :width: 300px
-    :align: center
-
-
 
 Knowing the script-name of a viewer:
 -------------------------------------

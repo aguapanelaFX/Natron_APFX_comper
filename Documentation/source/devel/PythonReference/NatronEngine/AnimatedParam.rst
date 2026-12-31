@@ -39,7 +39,7 @@ Animating parameters have values that may change throughout the time. To enable 
 the parameter should have at least 1 keyframe. Keyframes can be added in the derived class
 (since function signature is type specific) with the *setValueAtTime* function.
 Once 2 keyframes are active on the parameter, the value of the parameter will be interpolated
-automatically by Natron for a given time.
+automatically by SOLVFX for a given time.
 You can control keyframes by adding,removing, changing their values and their :class:`KeyFrameTypeEnum<NatronEngine.Natron.KeyframeTypeEnum>` type.
 
 Note that by default new keyframes are always with a **Smooth** interpolation.
@@ -53,7 +53,6 @@ Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-
 .. method:: NatronEngine.AnimatedParam.deleteValueAtTime(time[, dimension=0])
 
 
@@ -64,16 +63,12 @@ Removes a keyframe at the given *time* and *dimension* for this parameter, if su
 keyframe exists.
 
 
-
-
 .. method:: NatronEngine.AnimatedParam.getCurrentTime()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Convenience function: returns the current time on the timeline
-
-
 
 
 .. method:: NatronEngine.AnimatedParam.getDerivativeAtTime(time[, dimension=0])
@@ -88,8 +83,6 @@ Returns the derivative of the parameter at the given *time* and for the given
 This function is irrelevant for parameters that have an expression.
 
 
-
-
 .. method:: NatronEngine.AnimatedParam.getExpression(dimension)
 
 
@@ -98,7 +91,6 @@ This function is irrelevant for parameters that have an expression.
 
 Returns the Python expression set on the parameter at the given dimension.
 When no expression is set, this function returns an empty string.
-
 
 
 .. method:: NatronEngine.AnimatedParam.getIntegrateFromTimeToTime(time1, time2[, dimension=0])
@@ -114,7 +106,6 @@ This is done using the animation curve of the parameter of the given *dimension*
 Note that if this parameter has an expression, the return value is irrelevant.
 
 
-
 .. method:: NatronEngine.AnimatedParam.getIsAnimated([dimension=0])
 
 
@@ -123,8 +114,6 @@ Note that if this parameter has an expression, the return value is irrelevant.
 
 Returns whether the given *dimension* has an animation or not.
 This returns true if the underlying animation curve has 1 or more keyframes.
-
-
 
 
 .. method:: NatronEngine.AnimatedParam.getKeyIndex(time[, dimension=0])
@@ -136,8 +125,6 @@ This returns true if the underlying animation curve has 1 or more keyframes.
 
 Returns the index of the keyframe at the given *time* for the animation curve
 at the given *dimension*, or -1 if no such keyframe could be found.
-
-
 
 
 .. method:: NatronEngine.AnimatedParam.getKeyTime(index, dimension)
@@ -152,9 +139,6 @@ the given *index* for the animation curve at the given *dimension*.
 The second *float* member is the keyframe exact time.
 
 
-
-
-
 .. method:: NatronEngine.AnimatedParam.getNumKeys([dimension=0])
 
 
@@ -164,8 +148,6 @@ The second *float* member is the keyframe exact time.
 Returns the number of keyframes for the animation curve at the given *dimension*.
 
 
-
-
 .. method:: NatronEngine.AnimatedParam.removeAnimation([dimension=0])
 
 
@@ -173,8 +155,6 @@ Returns the number of keyframes for the animation curve at the given *dimension*
 
 Removes all animation for the animation curve at the given *dimension*.
 Note that this will not remove any expression set.
-
-
 
 
 .. method:: NatronEngine.AnimatedParam.setExpression(expr, hasRetVariable[, dimension=0])
@@ -187,7 +167,7 @@ Note that this will not remove any expression set.
 
 Set the Python expression *expr* on the parameter at the given *dimension*
 If *hasRetVariable* is True, then *expr* is assumed to have a variable *ret* declared.
-Otherwise, Natron will declare the *ret* variable itself.
+Otherwise, SOLVFX will declare the *ret* variable itself.
 
 .. method:: NatronEngine.AnimatedParam.setInterpolationAtTime(time, interpolation[, dimension=0])
 

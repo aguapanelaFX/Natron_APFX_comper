@@ -3,25 +3,25 @@
 Objects hierarchy Overview
 ==========================
 
-When running Natron, several important objects are created automatically and interact at
+When running SOLVFX, several important objects are created automatically and interact at
 different levels of the application.
 
-Natron is separated in 2 internal modules:
+SOLVFX is separated in 2 internal modules:
 
 :ref:`NatronEngine<NatronEngine>` and :ref:`NatronGui<NatronGui>`.
 
-The latest is only available in **GUI** mode. You may access *globally* to the Natron
+The latest is only available in **GUI** mode. You may access *globally* to the SOLVFX
 process with either **NatronEngine.natron** or **NatronGui.natron**
 
 NatronEngine.natron is of type :doc:`PyCoreApplication<PythonReference/NatronEngine/PyCoreApplication>` and
 NatronGui.natron is of type :doc:`PyGuiApplication<PythonReference/NatronGui/PyGuiApplication>`.
 This is a singleton and there is only a **single** instance of that variable living throughout the
-execution of the Natron process.
+execution of the SOLVFX process.
 
 When using with **NatronGui.natron** you get access to GUI functionalities in addition
 to the internal functionalities exposed by :doc:`PyCoreApplication<PythonReference/NatronEngine/PyCoreApplication>`
 
-Basically if using Natron in command-line you may only use **NatronEngine.natron**.
+Basically if using SOLVFX in command-line you may only use **NatronEngine.natron**.
 
 
 .. note::
@@ -41,7 +41,7 @@ which are made available to the global variables via the following variables::
     ...
 
 Note that in background command-line mode, there would always be a single opened project
-so Natron does the following assignment for you::
+so SOLVFX does the following assignment for you::
 
     app = app1
 

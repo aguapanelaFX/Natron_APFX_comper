@@ -3,7 +3,7 @@
 Controlling the viewer
 ======================
 
-Natron exposes all functionalities available to the user in the Python API via the
+SOLVFX exposes all functionalities available to the user in the Python API via the
 :ref:`PyViewer<pyViewer>` class.
 
 To retrieve a :ref:`PyViewer<pyViewer>`, use the :ref:`auto-declared<autoVar>` variable::

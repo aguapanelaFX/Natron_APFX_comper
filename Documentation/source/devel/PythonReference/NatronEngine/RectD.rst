@@ -96,7 +96,6 @@ Returns the intersection between this rectangle and *otherRect*. If the intersec
 the return value will have the :func:`isNull()<NatronEngine.Rect.isNull>` function return True.
 
 
-
 .. method:: NatronEngine.RectD.intersects(otherRect)
 
     :param otherRect: :class:`RectD<NatronEngine.RectD>`
@@ -121,15 +120,12 @@ effects use this to indicate that they can potentially generate an image of infi
 Returns true if x2 <= x1 or y2 <= y1
 
 
-
 .. method:: NatronEngine.RectD.left()
 
 
     :rtype: :class:`double<PySide.QtCore.double>`
 
 Returns x1, that is the position of the left edge of the rectangle.
-
-
 
 
 .. method:: NatronEngine.RectD.merge(otherRect)
@@ -164,7 +160,6 @@ the first element outside the rectangle.
     :param y2: :class:`double<PySide.QtCore.double>`
 
 Set the x1, y1, x2, y2 coordinates of this rectangle.
-
 
 
 .. method:: NatronEngine.RectD.set_bottom(y1)
@@ -226,7 +221,5 @@ Moves all edges of the rectangle by *dx*, *dy*, that is::
     :rtype: :class:`double<PySide.QtCore.double>`
 
 Returns the width of the rectangle, that is x2 - x1.
-
-
 
 

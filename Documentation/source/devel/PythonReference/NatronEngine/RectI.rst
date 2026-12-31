@@ -86,7 +86,6 @@ Returns the intersection between this rectangle and *otherRect*. If the intersec
 the return value will have the :func:`isNull()<NatronEngine.Rect.isNull>` function return True.
 
 
-
 .. method:: NatronEngine.RectI.intersects(otherRect)
 
     :param otherRect: :class:`RectI<NatronEngine.RectI>`
@@ -111,15 +110,12 @@ effects use this to indicate that they can potentially generate an image of infi
 Returns true if x2 <= x1 or y2 <= y1
 
 
-
 .. method:: NatronEngine.RectI.left()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Returns x1, that is the position of the left edge of the rectangle.
-
-
 
 
 .. method:: NatronEngine.RectI.merge(otherRect)
@@ -154,7 +150,6 @@ the first element outside the rectangle.
     :param y2: :class:`int<PySide.QtCore.int>`
 
 Set the x1, y1, x2, y2 coordinates of this rectangle.
-
 
 
 .. method:: NatronEngine.RectI.set_bottom(y1)
@@ -216,7 +211,5 @@ Moves all edges of the rectangle by *dx*, *dy*, that is::
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Returns the width of the rectangle, that is x2 - x1.
-
-
 
 

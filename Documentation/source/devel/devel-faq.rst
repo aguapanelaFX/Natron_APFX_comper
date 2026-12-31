@@ -1,19 +1,26 @@
 .. _devel-faq:
 
-Natron Python FAQ
-=================
+Questions
+=========
 
-Here are a few frequently asked questions.
+**Where is SOLVFX installed?**
 
-There may be more answers in the `Natron forum <https://discuss.pixls.us/tags/natron-python>`_, especially in the `All About Natron Python Scripting <https://discuss.pixls.us/t/all-about-natron-python-scripting/13031>`_ topic.
+.. code-block:: python
 
-Q: How can I get the location of the current Natron executable?
-::
+   import sys
+   print(sys.executable)
 
-    import sys
-    print(sys.executable)
+**Which version is running?**
 
-Q: How can I get all widgets from a :doc:`modal dialog <PythonReference/NatronGui/PyModalDialog>`?
+.. code-block:: python
 
-:doc:`PythonReference/NatronGui/PyModalDialog` inherits from `Qdialog <https://pyside.github.io/docs/pyside/PySide/QtGui/QDialog.html>`_, which inherits from `QObject <https://pyside.github.io/docs/pyside/PySide/QtCore/QObject.html>`_, which has a `QObject::children() <https://pyside.github.io/docs/pyside/PySide/QtCore/QObject.html#PySide.QtCore.PySide.QtCore.QObject.children>`_ method.
+   import NatronEngine
+   print(NatronEngine.natron.getNatronVersionString())
 
+**How do I get the ID of a node type?**
+
+Select a node and write ``print(app1.getSelectedNodes()[0].getPluginID())``.
+
+**How do I get the widgets of a** :doc:`modal dialog <PythonReference/NatronGui/PyModalDialog>` **?**
+
+It is a ``QDialog``: use ``dialog.children()``.

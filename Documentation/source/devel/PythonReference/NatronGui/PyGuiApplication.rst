@@ -10,7 +10,7 @@ Synopsis
 --------
 
 See :doc:`../NatronEngine/PyCoreApplication` for a detailed explanation of the purpose of this object.
-This class is only used when Natron is run in GUI mode (with user interface).
+This class is only used when SOLVFX is run in GUI mode (with user interface).
 It gives you access to more GUI functionalities via the :doc:`GuiApp` class.
 
 Functions
@@ -38,7 +38,7 @@ See :func:`PyCoreApplication()<NatronEngine.PyCoreApplication.PyCoreApplication>
     :param grouping: :class:`str`
     :param function: :class:`str`
 
-Adds a new menu entry in the menubar of Natron. This should be used **exclusively** in the
+Adds a new menu entry in the menubar of SOLVFX. This should be used **exclusively** in the
 *initGui.py* initialisation script.
 
 The *grouping* is a string indicating a specific menu entry where each submenu is separated
@@ -77,8 +77,7 @@ Same as :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addM
 excepts that it accepts a default shortcut for the action.
 See PySide documentation for possible keys and modifiers.
 
-The user will always be able to modify the shortcut from the built-in shortcut editor of Natron anyway.
-
+The user will always be able to modify the shortcut from the built-in shortcut editor of SOLVFX anyway.
 
 
 .. method:: NatronGui.PyGuiApplication.getGuiInstance(idx)
@@ -90,9 +89,8 @@ The user will always be able to modify the shortcut from the built-in shortcut e
 Same as :func:`getInstance(idx)<NatronEngine.PyCoreApplication.getInstance>` but returns
 instead an instance of a GUI project.
 
-Basically you should never call this function as Natron pre-declares all opened projects
+Basically you should never call this function as SOLVFX pre-declares all opened projects
 with the following variables: *app1* for the first opened project, *app2* for the second, and so on...
-
 
 
 .. method:: NatronGui.PyGuiApplication.informationDialog(title,message)

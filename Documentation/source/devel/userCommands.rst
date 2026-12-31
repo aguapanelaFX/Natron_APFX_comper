@@ -3,16 +3,12 @@
 User menu commands
 ===================
 
-In Natron you can add multiple menu commands that will then be available to the user via
+In SOLVFX you can add multiple menu commands that will then be available to the user via
 the menu. You can also assign it a shortcut and the user will be able to modify it
 via the shortcuts editor.
 
 Project-wide menu commands:
 ---------------------------
-
-.. figure:: menuCommand.png
-    :width: 300px
-    :align: center
 
 To add a project-wipe menu command to the application's menu-bar, you need to use the
 :func:`addMenuCommand(grouping,function,key,modifiers)<>` of the :ref:`PyGuiApplication<PyGuiApplication>` class

@@ -5,7 +5,7 @@ Using the rotoscoping functionalities
 
 All rotoscoping functionalities are gathered in the :ref:`Roto<Roto>` class.
 For now, only the roto node can have a :ref:`Roto<Roto>` object.
-The :ref:`Roto<Roto>` object is :ref:`auto-declared<autoVar>` by Natron and can be accessed
+The :ref:`Roto<Roto>` object is :ref:`auto-declared<autoVar>` by SOLVFX and can be accessed
 as an attribute of the roto node::
 
     app.Roto1.roto
@@ -25,7 +25,7 @@ The *script-name* of the roto items can be found in the :ref:`settings panel<rot
 Moving items within layers
 ---------------------------
 
-In Natron, all the items in a layer are rendered from top to bottom, meaning the bottom-most items will always
+In SOLVFX, all the items in a layer are rendered from top to bottom, meaning the bottom-most items will always
 appear on top of the others.
 
 You can re-organize the tree using the functions available in the :ref:`Layer<Layer>` class.

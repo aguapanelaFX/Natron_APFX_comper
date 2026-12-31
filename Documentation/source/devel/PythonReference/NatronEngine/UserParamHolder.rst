@@ -97,7 +97,6 @@ push button. Use the onParamChanged callback of the Effect to handle user clicks
     while keeping the user interface responsive.
 
 
-
 .. method:: NatronEngine.UserParamHolder.createChoiceParam(name, label)
 
 
@@ -410,10 +409,7 @@ This function returns True upon success and False otherwise.
     while keeping the user interface responsive.
 
 
-
-
 .. method:: NatronEngine.UserParamHolder.refreshUserParamsGUI()
-
 
 
 This function must be called after new user parameter were created or removed.

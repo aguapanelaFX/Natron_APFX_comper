@@ -3,8 +3,8 @@
 Using Callbacks
 ===============
 
-*Callbacks* are functions that are executed after or before a certain event in Natron.
-They are Python-defined methods that you declare yourself and then register to Natron
+*Callbacks* are functions that are executed after or before a certain event in SOLVFX.
+They are Python-defined methods that you declare yourself and then register to SOLVFX
 in a different manner for each callback.
 
 This document describes the signature that your different callbacks must have in order
@@ -22,8 +22,8 @@ signature otherwise the function call will not work.
 Callback persistence
 --------------------
 
-If you want your callback to persist 2 runs of Natron; it is necessary that you define it
-in a script that is loaded by Natron, that is, either the **init.py** script (or **initGui.py** if you want it only available in GUI mode)
+If you want your callback to persist 2 runs of SOLVFX; it is necessary that you define it
+in a script that is loaded by SOLVFX, that is, either the **init.py** script (or **initGui.py** if you want it only available in GUI mode)
 or the script of a Python group plug-in (or its extension script, see :ref:`here<pyPlugHandWritten>`).
 See :ref:`this section<startupScripts>` for more infos.
 
@@ -74,10 +74,6 @@ Registering the param changed callback
 To register the param changed callback of an :ref:`Effect<Effect>`, you can do so in
 the settings panel of the node, in the "Node" tab, by entering the name of your Python function:
 
-.. figure:: settingsPanelParamChangedCB.png
-    :width: 400px
-    :align: center
-
 You can also set the callback directly from the script: The callback is just another :ref:`parameter<Param>`
 of the node, on which you can call :func:`setValue(value)<>` to set the name of the callback
 
@@ -108,7 +104,6 @@ Example
     app.BlurCImg1.onParamChanged.set("myBlurCallback")
 
 
-
 Using the param changed callback for  :ref:`PyModalDialog<pyModalDialog>` and  :ref:`PyPanel<pypanel>`
 --------------------------------------------------------------------------------------------------------------------
 
@@ -123,7 +118,7 @@ Example
 ::
 
     #Callback called when a parameter of the player changes
-    #The variable paramName is declared by Natron; indicating the name of the parameter which just had its value changed
+    #The variable paramName is declared by SOLVFX; indicating the name of the parameter which just had its value changed
     def myPlayerParamChangedCallback(paramName, app, userEdited):
 
         viewer = app.getViewer("Viewer1")
@@ -142,7 +137,7 @@ Example
 
 
     def createMyPlayer():
-        app.player = NatronGui.PyPanel("fr.inria.myplayer","My Player",True,app)
+        app.player = NatronGui.PyPanel("com.example.myplayer","My Player",True,app)
         #...
         app.player.setParamChangedCallback("myPlayerParamChangedCallback")
 
@@ -172,10 +167,6 @@ Registering the input changed callback
 
 To register the input changed callback of an :ref:`Effect<Effect>`, you can do so in
 the settings panel of the node, in the "Node" tab, by entering the name of your Python function:
-
-.. figure:: inputChangedPanel.png
-    :width: 400px
-    :align: center
 
 You can also set the callback directly from the script: The callback is just another :ref:`parameter<Param>`
 of the node, on which you can call :func:`setValue(value)<>` to set the name of the callback
@@ -207,7 +198,7 @@ Example
 The After project created callback
 -------------------------------------
 
-This function is called whenever a new project is created, that is either when launching Natron
+This function is called whenever a new project is created, that is either when launching SOLVFX
 without loading a project, or when clicking "Create a new project" or "Close project".
 
 .. note::
@@ -218,11 +209,7 @@ without loading a project, or when clicking "Create a new project" or "Close pro
 The **app** variable will be set so it points to the correct :ref:`application instance<App>`
 being created.
 
-You can set the callback via the *afterProjectCreated* parameter of the settings of Natron.
-
-.. figure:: preferencesCallback.png
-    :width: 400px
-    :align: center
+You can set the callback via the *afterProjectCreated* parameter of the settings of SOLVFX.
 
 This is a good place to create custom panels and/or setup the node-graph with node presets.
 
@@ -239,7 +226,6 @@ Example, taken from the initGui.py script provided as example in :ref:`this sect
     natron.settings.afterProjectCreated.set("onProjectCreated")
 
 
-
 The After project loaded callback
 -------------------------------------
 
@@ -253,10 +239,6 @@ The signature is::
 - **app** : points to the correct :ref:`application instance<App>` being loaded.
 
 You can set this callback in the project settings:
-
-.. figure:: projectCallbacks.png
-    :width: 400px
-    :align: center
 
 This is a good place to do some checks to opened projects or to setup something:
 
@@ -294,11 +276,6 @@ user interaction. The signature is::
 
 You can set the callback from the project settings:
 
-.. figure:: projectCallbacks.png
-    :width: 400px
-    :align: center
-
-
 ::
 
     def beforeProjectSave(filename, app, autoSave):
@@ -323,13 +300,9 @@ to quit or because the user closed the project. The signature is::
 - **app** : points to the correct :ref:`application instance<App>` being closed.
 
 This function can be used to synchronize any other device or piece of software communicating
-with Natron.
+with SOLVFX.
 
 You can set the callback from the project settings:
-
-.. figure:: projectCallbacks.png
-    :width: 400px
-    :align: center
 
 ::
 
@@ -346,7 +319,7 @@ You can set the callback from the project settings:
 The After node created callback
 ---------------------------------
 
-This function is called after creating a node in Natron. The signature is::
+This function is called after creating a node in SOLVFX. The signature is::
 
     callback(thisNode, app, userEdited)
 
@@ -363,10 +336,6 @@ This function is called after creating a node in Natron. The signature is::
 This is a good place to change default parameters values.
 
 You can set the callback from the project settings:
-
-.. figure:: projectCallbacks.png
-    :width: 400px
-    :align: center
 
 ::
 
@@ -389,7 +358,7 @@ If set on the Group, the callback will be invoked for the *Group* node and all i
 The Before node removal callback:
 ---------------------------------
 
-This function is called prior to deleting a node in Natron. The signature is::
+This function is called prior to deleting a node in SOLVFX. The signature is::
 
     callback(thisNode, app)
 
@@ -403,10 +372,6 @@ This function is called prior to deleting a node in Natron. The signature is::
     This function will **NOT** be called when the project is closing
 
 You can set the callback from the project settings:
-
-.. figure:: projectCallbacks.png
-    :width: 400px
-    :align: center
 
 ::
 
@@ -444,10 +409,6 @@ To execute code specific when in background render mode or in GUI mode, use the 
 
 You can set the callback from the Write node settings panel in the "Python" tab.
 
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
-
 This function can be used to communicate with external programs for example.
 
 .. warning::
@@ -476,10 +437,6 @@ To execute code specific when in background render mode or in GUI mode, use the 
 
 You can set the callback from the Write node settings panel in the "Python" tab.
 
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
-
 This function can be used to communicate with external programs for example.
 
 .. warning::
@@ -505,10 +462,6 @@ To execute code specific when in background render mode or in GUI mode, use the 
         #We are in background mode
 
 You can set the callback from the Write node settings panel in the "Python" tab.
-
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
 
 This function can be used to communicate with external programs for example.
 
@@ -540,9 +493,5 @@ To execute code specific when in background render mode or in GUI mode, use the 
         #We are in background mode
 
 You can set the callback from the Write node settings panel in the "Python" tab.
-
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
 
 This function can be used to communicate with external programs for example.

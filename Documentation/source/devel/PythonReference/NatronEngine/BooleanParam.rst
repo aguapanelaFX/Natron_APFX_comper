@@ -33,9 +33,6 @@ Detailed Description
 
 A BooleanParam looks like a checkbox in the user interface.
 
-.. figure:: booleanParam.png
-
-
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -48,8 +45,6 @@ Member functions description
 Returns the value of the parameter at the current timeline's time.
 
 
-
-
 .. method:: NatronEngine.BooleanParam.get(frame)
 
 
@@ -60,16 +55,12 @@ Returns the value of the parameter at the given *frame*. This value may be inter
 given the *interpolation* of the underlying animation curve.
 
 
-
-
 .. method:: NatronEngine.BooleanParam.getDefaultValue()
 
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
 Returns the default value for this parameter.
-
-
 
 
 .. method:: NatronEngine.BooleanParam.getValue()
@@ -81,7 +72,6 @@ Returns the default value for this parameter.
 Same as :func:`get()<NatronEngine.BooleanParam.get>`
 
 
-
 .. method:: NatronEngine.BooleanParam.getValueAtTime(time)
 
 
@@ -91,16 +81,11 @@ Same as :func:`get()<NatronEngine.BooleanParam.get>`
 Same as :func:`get(frame)<NatronEngine.BooleanParam.get>`
 
 
-
-
 .. method:: NatronEngine.BooleanParam.restoreDefaultValue()
 
 
 Removes all animation and expression set on this parameter and set the value
 to be the default value.
-
-
-
 
 
 .. method:: NatronEngine.BooleanParam.set(x)
@@ -112,7 +97,6 @@ Set the value of this parameter to be *x*. If this parameter is animated (see :f
 then this function will automatically add a keyframe at the timeline's current time.
 
 
-
 .. method:: NatronEngine.BooleanParam.set(x, frame)
 
 
@@ -120,8 +104,6 @@ then this function will automatically add a keyframe at the timeline's current t
     :param frame: :class:`float<PySide.QtCore.float>`
 
 Set a new keyframe on the parameter with the value *x* at the given *frame*.
-
-
 
 
 .. method:: NatronEngine.BooleanParam.setDefaultValue(value)
@@ -132,16 +114,12 @@ Set a new keyframe on the parameter with the value *x* at the given *frame*.
 Set the default *value* for this parameter.
 
 
-
-
 .. method:: NatronEngine.BooleanParam.setValue(value)
 
 
     :param value: :class:`bool<PySide.QtCore.bool>`
 
 Same as :func:`set(value)<NatronEngine.BooleanParam.set>`
-
-
 
 
 .. method:: NatronEngine.BooleanParam.setValueAtTime(value, time)
@@ -151,9 +129,5 @@ Same as :func:`set(value)<NatronEngine.BooleanParam.set>`
     :param time: :class:`float<PySide.QtCore.float>`
 
 Same as :func:`set(value,time)<NatronEngine.BooleanParam.set>`
-
-
-
-
 
 

@@ -32,4 +32,3 @@ Detailed Description
 Returns the item at the given index. This is the bracket operator *[]*
 
 
-

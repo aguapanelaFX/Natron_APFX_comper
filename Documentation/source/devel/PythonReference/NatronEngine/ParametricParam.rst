@@ -35,10 +35,6 @@ Detailed Description
 --------------------
 
 
-.. figure:: parametricParam.png
-    :width: 500px
-    :align: center
-
 A parametric parameter has as many dimensions as there are curves. Currently the number of
 curves is static and you may only specify the number of curves via the *nbCurves* argument
 of the :func:`createParametricParam(name,label,nbCurves)<NatronEngine.Effect.createParametricParam>` function.
@@ -85,8 +81,6 @@ This function returns a NatronEngine.Natron.StatusEnum.eStatusOK upon success, o
 NatronEngine.Natron.StatusEnum.eStatusFailed is returned upon failure.
 
 
-
-
 .. method:: NatronEngine.ParametricParam.deleteAllControlPoints(dimension)
 
 
@@ -96,8 +90,6 @@ NatronEngine.Natron.StatusEnum.eStatusFailed is returned upon failure.
 Removes all control points of the curve at the given *dimension*.
 This function returns a NatronEngine.Natron.StatusEnum.eStatusOK upon success, otherwise
 NatronEngine.Natron.StatusEnum.eStatusFailed is returned upon failure.
-
-
 
 
 .. method:: NatronEngine.ParametricParam.deleteControlPoint(dimension, nthCtl)
@@ -123,8 +115,6 @@ Returns a :doc:`ColorTuple` with the [R,G,B] color of the parametric curve at th
 on the graphical user interface.
 
 
-
-
 .. method:: NatronEngine.ParametricParam.getNControlPoints(dimension)
 
 
@@ -132,8 +122,6 @@ on the graphical user interface.
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Returns the number of control points of the curve at the given *dimension*.
-
-
 
 
 .. method:: NatronEngine.ParametricParam.getNthControlPoint(dimension, nthCtl)
@@ -167,8 +155,6 @@ Returns the Y value of the curve at the given *parametricPosition* (on the X axi
 curve at the given *dimension*.
 
 
-
-
 .. method:: NatronEngine.ParametricParam.setCurveColor(dimension, r, g, b)
 
 
@@ -178,8 +164,6 @@ curve at the given *dimension*.
     :param b: :class:`float<PySide.QtCore.double>`
 
 Set the color of the curve at the given *dimension*.
-
-
 
 
 .. method:: NatronEngine.ParametricParam.setNthControlPoint(dimension, nthCtl, key, value, leftDerivative, rightDerivative)

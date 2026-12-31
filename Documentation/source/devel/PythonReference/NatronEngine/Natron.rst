@@ -1,7 +1,7 @@
 .. module:: NatronEngine
 .. _Natron:
 
-Natron
+SOLVFX
 ******
 
 
@@ -79,9 +79,9 @@ that are more complicated than a simple boolean value.
    - eValueChangedReasonPluginEdited ,
      A plugin change triggered the call, gui will be refreshed but onParamChanged not called
    - eValueChangedReasonNatronGuiEdited,
-     Natron gui called setValue itself, onParamChanged will be called (with a reason of User edited) AND param gui refreshed
+     SOLVFX gui called setValue itself, onParamChanged will be called (with a reason of User edited) AND param gui refreshed
    - eValueChangedReasonNatronInternalEdited,
-     Natron engine called setValue itself, onParamChanged will be called (with a reason of plugin edited) AND param gui refreshed
+     SOLVFX engine called setValue itself, onParamChanged will be called (with a reason of plugin edited) AND param gui refreshed
    - eValueChangedReasonTimeChanged ,
      A time-line seek changed the call, called when timeline time changes
    - eValueChangedReasonSlaveRefresh ,

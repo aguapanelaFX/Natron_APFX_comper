@@ -35,7 +35,6 @@ You would then access a parameter of Blur1 also by its script-name::
     to an infinite recursion which Python should warn you about
 
 
-
 In fact this is exactly like referencing :ref:`auto-declared<autoVar>` nodes via the *Script Editor*
 except that the *app* prefix was removed for nodes in the scope.
 
@@ -94,35 +93,22 @@ Setting an expression:
 
 To create an expression from the user interface, right click a parameter and choose *Set Expression...*
 
-.. figure:: setExprRightClick.png
-    :width: 200px
-    :align: center
-
 Note that for multi-dimensional parameters such as :doc:`PythonReference/NatronEngine/ColorParam`, the
 *Set Expression...* entry will **only set an expression for the right-clicked dimension**.
 
 The *Set Expression (all dimensions)* entry will on the other hand set the same expression on all
 dimensions of the parameter at once.
 
-.. figure:: multiDimSetExprMenu.png
-    :width: 300px
-    :align: center
-
 A dialog will open where you can write the expression:
 
-.. figure:: setExprDialog.png
-    :width: 600px
-    :align: center
-
-
-By default you do not have to assign any variable as the result of the expression, Natron
+By default you do not have to assign any variable as the result of the expression, SOLVFX
 will do it by itself::
 
     #Expression for Blur1.size
 
     Transform1.translate.get[0]
 
-    #Will be expanded automatically by Natron to
+    #Will be expanded automatically by SOLVFX to
 
     ret = Transform1.translate.get[0]
 
@@ -201,7 +187,7 @@ the following code would work::
      DilateCImg1.mix.get(frame - 1)
 
 
-Note that when choosing the *Link to...* option when right-clicking a parameter, Natron writes
+Note that when choosing the *Link to...* option when right-clicking a parameter, SOLVFX writes
 automatically an expression to copy the parameter to link to for you.
 
 
@@ -212,18 +198,18 @@ Sometimes it might be useful to add a random generator to produce noise on a val
 However the noise produced must be reproducible such that when rendering multiple times the same
 frame or when loading the project again it would use the same value.
 
-We had to add a specific random function in Natron that takes into account the state of a
+We had to add a specific random function in SOLVFX that takes into account the state of a
 parameter and the current time on the timeline as a seed function to random.
 
 .. warning::
 
     We advise against using the functions provided by the module random.py of the Python
     standard library, as the values produced by these functions will not be reproducible
-    between 2 runs of Natron for the same project.
+    between 2 runs of SOLVFX for the same project.
 
-The Natron specific random functions are exposed in the :ref:`Param<Param>` class.
+The SOLVFX specific random functions are exposed in the :ref:`Param<Param>` class.
 
-When executing an expression, Natron pre-declares the **random()** function so that you do not
+When executing an expression, SOLVFX pre-declares the **random()** function so that you do not
 have to do stuff like::
 
     thisParam.random()
@@ -259,7 +245,7 @@ Expressions persistence
 
 If you were to write a group plug-in and then want to have your expressions persist when
 your group will be instantiated, it is important to prefix the name of the nodes you reference
-in your expression by the **thisGroup.** prefix. Without it, Natron thinks you're referencing
+in your expression by the **thisGroup.** prefix. Without it, SOLVFX thinks you're referencing
 a top-level node, i.e: a node which belongs to the main node-graph, however, since you're using
 a group, all your nodes are no longer top-level and the expression will fail.
 
@@ -275,15 +261,6 @@ so we don't have to open the settings panel to understand what the node is doing
 To do so, we set an expression on the "Label" parameter located in the "Node" tab of the
 settings panel.
 
-.. figure:: shuffleSubLabel.png
-    :width: 300px
-    :align: center
-
-.. figure:: shuffleLabelExpression.png
-    :width: 300px
-    :align: center
-
-
 Set the following expression on the parameter
 ::
 
@@ -294,7 +271,7 @@ Generating custom animation for motion editing:
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 In this example we will demonstrate how to perform Loop,Negate and Reverse effects
-on an animation even though this is already available as a preset in Natron.
+on an animation even though this is already available as a preset in SOLVFX.
 
 To do be able to do this we make use of the :func:`curve(frame,dimension)<NatronEngine.Param.curve>`
 function of the :ref:`Param<Param>` class. This function returns the value of the animation
@@ -310,10 +287,6 @@ On the other hand if we write::
 
     curve(-frame)
 
-.. figure:: CE_reverse.png
-    :width: 300px
-    :align: center
-
 We have just reversed the curve, meaning that the actual result at the frame F will be in fact
 the value of the curve at the frame -F.
 
@@ -321,16 +294,8 @@ In the same way we can apply a negate effect::
 
     -curve(frame)
 
-.. figure:: CE_negate.png
-    :width: 300px
-    :align: center
-
 The loop effect is a bit more complicated and needs to have a frame-range in parameter::
 
     firstFrame = 0
     lastFrame = 10
     curve(((frame - firstFrame) % (lastFrame - firstFrame + 1)) + firstFrame)
-
-.. figure:: CE_loop.png
-    :width: 300px
-    :align: center

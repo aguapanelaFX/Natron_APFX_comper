@@ -16,14 +16,10 @@ Note that you can also access a parameter with the :func:`getParam(scriptName)<N
 
     param = app.BlurCImg1.getParam("size")
 
-but you should not ever need it because Natron pre-declared all variables for you.
+but you should not ever need it because SOLVFX pre-declared all variables for you.
 
 The *script-name* of a parameter is visible in the user interface when hovering the parameter
 in the settings panel with the mouse. This is the name in **bold**:
-
-.. figure:: paramScriptName.png
-    :width: 200px
-    :align: center
 
 Parameters type:
 ----------------
@@ -78,7 +74,7 @@ If the parameter is animated and you want to retrieve its value at a specific ti
 you would use the :func:`get(frame)<>` or :func:`getValueAtTime(frame,dimension)<>` function.
 
 Note that when animated and the given *frame* time is not a time at which a keyframe exists,
-Natron will interpolate the value of the parameter between surrounding keyframes with the
+SOLVFX will interpolate the value of the parameter between surrounding keyframes with the
 interpolation filter selected (by default it is *smooth*).
 
 
@@ -112,7 +108,7 @@ explanation of other properties and how they affect the parameter.
 Creating new parameters:
 ------------------------
 
-In Natron, the user has the possibility to add new parameters, called *User parameters*.
+In SOLVFX, the user has the possibility to add new parameters, called *User parameters*.
 They are pretty much the same than the parameters defined by the underlying OpenFX plug-in itself.
 
 In the Python API, to create a new *user parameter*, you would need to call one of the

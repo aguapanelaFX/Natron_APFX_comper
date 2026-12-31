@@ -59,7 +59,7 @@ Detailed Description
 
 Almost all functionalities available to the user have been made available to the Python API,
 although in practise making a shape just by calling functions might be tedious due to the
-potential huge number of control points and keyframes. You can use the Natron Group node's export
+potential huge number of control points and keyframes. You can use the SOLVFX Group node's export
 functionality to generate automatically a script from a Roto node within that group.
 
 A Bezier initially is in an *opened* state, meaning it doesn't produce a shape yet.
@@ -97,10 +97,8 @@ or query its properties.
 All parameters can be retrieved with their *script-name* with the function :func:`getParam(scriptName)<NatronEngine.ItemBase.getParam>`.
 
 
-
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 
 .. attribute:: NatronEngine.BezierCurve.CairoOperatorEnum
@@ -121,7 +119,6 @@ Adds a new control point to an *opened* shape (see :func:`isCurveFinished()<Natr
 By default the feather point attached to this point will be equivalent to the control point.
 If the auto-keying is enabled in the user interface, then this function will set a keyframe at
 the timeline's current time for this shape.
-
 
 
 .. method:: NatronEngine.BezierCurve.addControlPointOnSegment(index, t)
@@ -148,8 +145,6 @@ the timeline's current time for this shape.
 Returns the :doc:`Param` controlling the enabled state of the Bezier.
 
 
-
-
 .. method:: NatronEngine.BezierCurve.getColor(time)
 
 
@@ -160,15 +155,12 @@ Returns the value of the color parameter at the given time as an [R,G,B,A] tuple
 alpha will always be 1.
 
 
-
 .. method:: NatronEngine.BezierCurve.getColorParam()
 
 
     :rtype: :class:`ColorParam<NatronEngine.ColorParam>`
 
 Returns the :doc:`Param` controlling the color of the Bezier.
-
-
 
 
 .. method:: NatronEngine.BezierCurve.getCompositingOperator()
@@ -179,7 +171,6 @@ Returns the :doc:`Param` controlling the color of the Bezier.
 
 Returns the blending mode for this shape. Type help(NatronEngine.BezierCurve.CairoOperatorEnum)
 to see the different values possible.
-
 
 
 .. method:: NatronEngine.BezierCurve.getCompositingOperatorParam()
@@ -223,7 +214,6 @@ To get a list of all keyframes time for a Bezier call the function :func:`getKey
 Returns the feather distance of this shape at the given *time*.
 
 
-
 .. method:: NatronEngine.BezierCurve.getFeatherDistanceParam()
 
 
@@ -231,8 +221,6 @@ Returns the feather distance of this shape at the given *time*.
 
 
 Returns the :doc:`Param` controlling the feather distance of the Bezier.
-
-
 
 
 .. method:: NatronEngine.BezierCurve.getFeatherFallOff(time)
@@ -243,7 +231,6 @@ Returns the :doc:`Param` controlling the feather distance of the Bezier.
 
 
 Returns the feather fall-off of this shape at the given *time*.
-
 
 
 .. method:: NatronEngine.BezierCurve.getFeatherFallOffParam()
@@ -278,7 +265,6 @@ otherwise the position is sampled between the surrounding keyframes.
 To get a list of all keyframes time for a Bezier call the function :func:`getKeyframes()<NatronEngine.BezierCurve.getKeyframes>`.
 
 
-
 .. method:: NatronEngine.BezierCurve.getIsActivated(time)
 
 
@@ -307,8 +293,6 @@ Returns a list of all keyframes set on the Bezier animation.
 Returns the number of control points for this shape.
 
 
-
-
 .. method:: NatronEngine.BezierCurve.getOpacity(time)
 
 
@@ -316,7 +300,6 @@ Returns the number of control points for this shape.
     :rtype: :class:`float<PySide.QtCore.double>`
 
 Returns the opacity of the curve at the given *time*.
-
 
 
 .. method:: NatronEngine.BezierCurve.getOpacityParam()
@@ -328,7 +311,6 @@ Returns the opacity of the curve at the given *time*.
 Returns the :doc:`Param` controlling the opacity of the Bezier.
 
 
-
 .. method:: NatronEngine.BezierCurve.getOverlayColor()
 
 
@@ -336,7 +318,6 @@ Returns the :doc:`Param` controlling the opacity of the Bezier.
 
 
 Returns the overlay color of this shape as a [R,G,B,A] tuple. Alpha will always be 1.
-
 
 
 .. method:: NatronEngine.BezierCurve.isCurveFinished()
@@ -349,7 +330,6 @@ Returns whether the curve is finished or not. A finished curve will have a Bezie
 the last control point and the first control point and the Bezier will be rendered in the image.
 
 
-
 .. method:: NatronEngine.BezierCurve.moveFeatherByIndex(index, time, dx, dy)
 
 
@@ -360,8 +340,6 @@ the last control point and the first control point and the Bezier will be render
 
 Moves the feather point at the given *index* (zero-based) by the given delta (dx,dy).
 The *time* parameter is given so that if auto-keying is enabled a new keyframe will be set.
-
-
 
 
 .. method:: NatronEngine.BezierCurve.moveLeftBezierPoint(index, time, dx, dy)
@@ -389,8 +367,6 @@ Moves the point at the given *index* (zero-based) by the given delta (dx,dy).
 The *time* parameter is given so that if auto-keying is enabled a new keyframe will be set.
 
 
-
-
 .. method:: NatronEngine.BezierCurve.moveRightBezierPoint(index, time, dx, dy)
 
 
@@ -403,16 +379,12 @@ Moves the right Bezier point at the given *index* (zero-based) by the given delt
 The *time* parameter is given so that if auto-keying is enabled a new keyframe will be set.
 
 
-
-
 .. method:: NatronEngine.BezierCurve.removeControlPointByIndex(index)
 
 
     :param index: :class:`int<PySide.QtCore.int>`
 
 Removes the control point at the given *index* (zero-based).
-
-
 
 
 .. method:: NatronEngine.BezierCurve.setActivated(time, activated)
@@ -437,8 +409,6 @@ Set a new keyframe for the *activated* parameter at the given *time*
 Set a new keyframe for the *color* parameter at the given *time*
 
 
-
-
 .. method:: NatronEngine.BezierCurve.setCompositingOperator(op)
 
 
@@ -446,7 +416,6 @@ Set a new keyframe for the *color* parameter at the given *time*
 
 
 Set the compositing operator for this shape.
-
 
 
 .. method:: NatronEngine.BezierCurve.setCurveFinished(finished)
@@ -458,13 +427,11 @@ Set the compositing operator for this shape.
 Set whether the curve should be finished or not. See :func:`isCurveFinished()<NatronEngine.BezierCurve.isCurveFinished>`
 
 
-
 .. method:: NatronEngine.BezierCurve.setFeatherDistance(dist, time)
 
 
     :param dist: :class:`float<PySide.QtCore.double>`
     :param time: :class:`int<PySide.QtCore.int>`
-
 
 
 Set a new keyframe for the *feather distance* parameter at the given *time*
@@ -478,7 +445,6 @@ Set a new keyframe for the *feather distance* parameter at the given *time*
 
 
 Set a new keyframe for the *feather fall-off* parameter at the given *time*
-
 
 
 .. method:: NatronEngine.BezierCurve.setFeatherPointAtIndex(index, time, x, y, lx, ly, rx, ry)
@@ -509,14 +475,12 @@ The *time* parameter is given so that if auto-keying is enabled a new keyframe w
 Set a new keyframe for the *opacity* parameter at the given *time*
 
 
-
 .. method:: NatronEngine.BezierCurve.setOverlayColor(r, g, b)
 
 
     :param r: :class:`float<PySide.QtCore.double>`
     :param g: :class:`float<PySide.QtCore.double>`
     :param b: :class:`float<PySide.QtCore.double>`
-
 
 
 Set the overlay color of this shape

@@ -14,8 +14,8 @@ doing it:
 
 
 Generally you should define your panels in the **initGui.py** script (see :ref:`startup-scripts<startupScripts>`).
-You can also define the panel in the *Script Editor* at run-time of Natron, though this will not persist
-when Natron is closed.
+You can also define the panel in the *Script Editor* at run-time of SOLVFX, though this will not persist
+when SOLVFX is closed.
 
 To make your panel be created upon new project created, register a Python callback in the *Preferences-->Python* tab
 in the parameter *After project created*.
@@ -70,7 +70,7 @@ Let's assume we have no use to make our own widgets and want quick :ref:`paramet
 we just have to use the :ref:`PyPanel<pypanel>` class without sub-classing it::
 
     #Callback called when a parameter of the player changes
-    #The variable paramName is declared by Natron; indicating the name of the parameter which just had its value changed
+    #The variable paramName is declared by SOLVFX; indicating the name of the parameter which just had its value changed
     def myPlayerParamChangedCallback():
 
         viewer = app.getViewer("Viewer1")
@@ -80,11 +80,10 @@ we just have to use the :ref:`PyPanel<pypanel>` class without sub-classing it::
             viewer.seek(viewer.getCurrentFrame() - 1)
 
 
-
     def createMyPlayer():
 
         #Create a panel named "My Panel" that will use user parameters
-        app.player = NatronGui.PyPanel("fr.inria.myplayer","My Player",True,app)
+        app.player = NatronGui.PyPanel("com.example.myplayer","My Player",True,app)
 
         #Add a push-button parameter named "Previous"
         app.player.previousFrameButton = app.player.createButtonParam("previous","Previous")
@@ -107,7 +106,7 @@ we just have to use the :ref:`PyPanel<pypanel>` class without sub-classing it::
 Managing panels and panes
 --------------------------
 
-Panels in Natron all have an underlying script-name, that is the one you gave as first parameter
+Panels in SOLVFX all have an underlying script-name, that is the one you gave as first parameter
 to the constructor of :ref:`PyPanel<pypanel>`.
 
 You can then move the :ref:`PyPanel<pypanel>` between the application's :ref:`panes<pyTabWidget>` by calling
@@ -115,13 +114,13 @@ the function :func:`moveTab(scriptName,pane)<>` of :ref:`GuiApp<GuiApp>`.
 
 .. note::
 
-    All application's panes are :ref:`auto-declared<autoVar>` by Natron and can be referenced directly
+    All application's panes are :ref:`auto-declared<autoVar>` by SOLVFX and can be referenced directly
     by a variable, such as:
 
         app.pane2
 
 Panels also have a script-name but only :ref:`viewers<pyViewer>` and :ref:`user panels<pypanel>`
-are auto-declared by Natron::
+are auto-declared by SOLVFX::
 
     app.pane2.Viewer1
     app.pane1.myPySidePanelScriptName

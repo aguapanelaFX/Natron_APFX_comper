@@ -40,7 +40,6 @@ Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-
 .. method:: NatronEngine.Layer.addItem(item)
 
 
@@ -50,15 +49,12 @@ Member functions description
 Adds a new item at the bottom of the layer.
 
 
-
 .. method:: NatronEngine.Layer.getChildren()
 
 
     :rtype: :class:`sequence`
 
 Returns a sequence with all :doc:`items<ItemBase>` in the layer.
-
-
 
 
 .. method:: NatronEngine.Layer.insertItem(pos, item)
@@ -72,7 +68,6 @@ Inserts a new item at the given *pos* (0 based index) in the layer. If *pos* is 
 it will be inserted at the bottom of the layer.
 
 
-
 .. method:: NatronEngine.Layer.removeItem(item)
 
 
@@ -80,7 +75,5 @@ it will be inserted at the bottom of the layer.
 
 
 Removes the *item* from the layer.
-
-
 
 

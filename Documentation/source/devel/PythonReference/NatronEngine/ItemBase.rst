@@ -50,8 +50,6 @@ Member functions description
 Returns the label of the item, has visible in the table of the settings panel.
 
 
-
-
 .. method:: NatronEngine.ItemBase.getLocked()
 
 
@@ -61,8 +59,6 @@ Returns whether this item is locked or not. When locked the item is no longer ed
 the user.
 
 
-
-
 .. method:: NatronEngine.ItemBase.getLockedRecursive()
 
 
@@ -70,8 +66,6 @@ the user.
 
 Returns whether this item is locked or not. Unlike :func:`getLocked()<NatronEngine.ItemBase.getLocked>`
 this function looks parent layers recursively to find out if the item should be locked.
-
-
 
 
 .. method:: NatronEngine.ItemBase.getParentLayer()
@@ -93,7 +87,6 @@ Returns a :doc:`parameter<Param>` by its script-name or None if
 no such parameter exists.
 
 
-
 .. method:: NatronEngine.ItemBase.getScriptName()
 
 
@@ -101,8 +94,6 @@ no such parameter exists.
 
 Returns the *script-name* of the item. The script-name is unique for each items in a roto
 node.
-
-
 
 
 .. method:: NatronEngine.ItemBase.getVisible()
@@ -115,16 +106,12 @@ small *eye*. When hidden, an item will no longer have its overlay painted on the
 but it will still render in the image.
 
 
-
-
 .. method:: NatronEngine.ItemBase.setLabel(name)
 
 
     :param name: :class:`str<NatronEngine.std::string>`
 
 Set the item's label.
-
-
 
 
 .. method:: NatronEngine.ItemBase.setLocked(locked)
@@ -135,20 +122,16 @@ Set the item's label.
 Set whether the item should be locked or not. See :func:`getLocked()<NatronEngine.ItemBase.getLocked>`.
 
 
-
-
 .. method:: NatronEngine.ItemBase.setScriptName(name)
 
 
     :param name: :class:`str<NatronEngine.std::string>`
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Set the script-name of the item. You should never call it yourself as Natron chooses 
+Set the script-name of the item. You should never call it yourself as SOLVFX chooses 
 automatically a unique script-name for each item. However this function is made available
 for internal technicalities, but be aware that changing the script-name of an item
 can potentially break other scripts relying on it.
-
-
 
 
 .. method:: NatronEngine.ItemBase.setVisible(activated)
@@ -157,8 +140,5 @@ can potentially break other scripts relying on it.
     :param activated: :class:`bool<PySide.QtCore.bool>`
 
 Set whether the item should be visible in the Viewer. See :func:`getVisible()<NatronEngine.ItemBase.getVisible>`.
-
-
-
 
 

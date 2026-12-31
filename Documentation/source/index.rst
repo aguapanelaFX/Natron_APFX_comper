@@ -45,8 +45,11 @@ Tutorials
 
    solvfx/get-started
    solvfx/interface
+   solvfx/concepts
    solvfx/viewer-timeline
    solvfx/project
+   solvfx/files
+   solvfx/panels
    solvfx/shortcuts
 
 .. toctree::
@@ -70,13 +73,16 @@ Tutorials
    :hidden:
    :caption: 2D
 
+   solvfx/merge
+   solvfx/colour
    solvfx/roto
+   solvfx/paint
+   solvfx/tracker
    solvfx/keying
    solvfx/look
    solvfx/inpaint
    solvfx/motion
    solvfx/alltracker
-   solvfx/speed
 
 .. toctree::
    :hidden:
@@ -94,12 +100,14 @@ Tutorials
 
    solvfx/apfx-nodes
    Every node <_group>
+   solvfx/groups
+   solvfx/speed
+   solvfx/setup
+   solvfx/trouble
    solvfx/about
 
 .. toctree::
    :hidden:
-   :caption: Engine manual
+   :caption: Python
 
-   guide/index
    devel/index
-   maintainers/index

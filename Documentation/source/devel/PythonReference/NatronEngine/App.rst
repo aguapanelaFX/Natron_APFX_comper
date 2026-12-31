@@ -45,18 +45,18 @@ Detailed Description
 --------------------
 
 An App object is created automatically every times a new project is opened. For each
-instance of Natron opened, there's a new instance of App.
+instance of SOLVFX opened, there's a new instance of App.
 You never create an App object by yourself, instead you can access them with variables
-that Natron pre-declared for you: The first instance will be named app1, the second app2,etc...
+that SOLVFX pre-declared for you: The first instance will be named app1, the second app2,etc...
 See :ref:`this section<autoVar>` for an explanation of auto-declared variables.
 
 When in background mode, (interpreter or render mode) there will always ever be a single
-App instance, so Natron will make the following assignment before running any other script::
+App instance, so SOLVFX will make the following assignment before running any other script::
 
     app = app1
 
 So you don't have to bother on which instance you're in. For :doc:`Group` Python plug-ins exported
-from Natron, they have a function with the following signature::
+from SOLVFX, they have a function with the following signature::
 
     def createInstance(app,group):
 
@@ -101,12 +101,12 @@ given a filename::
     writer = app.createWriter("/Users/me/Pictures/myVideo.mov")
 
 In case 2 plug-ins can decode/encode the same format, e.g. ReadPSD and ReadOIIO can both
-read .psd files, internally Natron picks the "best" OpenFX plug-in to decode/encode the image sequence/video
-according to the settings in the Preferences of Natron.
+read .psd files, internally SOLVFX picks the "best" OpenFX plug-in to decode/encode the image sequence/video
+according to the settings in the Preferences of SOLVFX.
 If however you need a specific decoder/encoder to decode/encode the file format, you can use
 the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
 
-In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
+In SOLVFX you can call the  following function to get a sequence with all plug-in IDs currently available::
 
     natron.getPluginIDs()
 
@@ -114,11 +114,10 @@ You can also get a sub-set of those plug-ins with the :func:`getPluginIDs(filter
 which returns only plug-in IDs containing the given filter (compared without case sensitivity).
 
 
-
-Accessing the settings of Natron
+Accessing the settings of SOLVFX
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-To modify the parameters in the *Preferences* of Natron, you can call the
+To modify the parameters in the *Preferences* of SOLVFX, you can call the
 :func:`getSettings()<NatronEngine.App.getSettings>` function to get an object
 containing all the :doc:`parameters<Param>` of the preferences.
 
@@ -127,7 +126,6 @@ Accessing the project settings
 
 You can get a specific :doc:`parameter<Param>` of the project settings with the
 :func:`getProjectParam(name)<NatronEngine.App.getProjectParam>` function.
-
 
 
 Member functions description
@@ -171,7 +169,7 @@ Creates a new node instantiating the plug-in specified with the given *pluginID*
 The optional *group* parameter can be used to specify into which :doc:`group<Group>` the node
 should be created, *None* meaning the project's top level.
 
-In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
+In SOLVFX you can call the  following function to get a sequence with all plug-in IDs currently available::
 
     natron.getPluginIDs()
 
@@ -184,10 +182,10 @@ The properties are values of type Bool, Int, Float or String and are mapped agai
 
 Most properties have a default value and don't need to be specified, except the pluginID property.
 
-Below is a list of all the properties available that are recognized by Natron. If you specify
-an unknown property, Natron will print a warning in the Script Editor.
+Below is a list of all the properties available that are recognized by SOLVFX. If you specify
+an unknown property, SOLVFX will print a warning in the Script Editor.
 
-All properties type have been wrapped to Natron types:
+All properties type have been wrapped to SOLVFX types:
 
 - A boolean property is represented by the **BoolNodeCreationProperty** class
 - An int property is represented by the **IntNodeCreationProperty** class
@@ -197,7 +195,6 @@ All properties type have been wrapped to Natron types:
 Here is an example on how to pass properties to the createNode function::
 
     app.createNode("net.sf.cimg.CImgBlur", -1, app, dict([ ("CreateNodeArgsPropSettingsOpened", NatronEngine.BoolNodeCreationProperty(True)), ("CreateNodeArgsPropNodeInitialParamValues", NatronEngine.StringNodeCreationProperty("size")) ,("CreateNodeArgsPropParamValue_size",NatronEngine.FloatNodeCreationProperty([2.3,5.1])) ]))
-
 
 
 - *Name*: **CreateNodeArgsPropPluginID**
@@ -220,7 +217,7 @@ Here is an example on how to pass properties to the createNode function::
   *Default*: -1,-1
 
   *Description*: Indicates the version of the plug-in to create.
-  With the value (-1,-1) Natron will load the highest possible version available for that plug-in.
+  With the value (-1,-1) SOLVFX will load the highest possible version available for that plug-in.
 
 - *Name*: **CreateNodeArgsPropNodeInitialPosition**
 
@@ -231,7 +228,7 @@ Here is an example on how to pass properties to the createNode function::
   *Default*: None
 
   *Description*: Indicates the initial position of the node in the nodegraph.
-  By default Natron will position the node according to the state of the interface (current selection, position of the viewport, etc...)
+  By default SOLVFX will position the node according to the state of the interface (current selection, position of the viewport, etc...)
 
 - *Name*: **CreateNodeArgsPropNodeInitialName**
 
@@ -242,7 +239,7 @@ Here is an example on how to pass properties to the createNode function::
   *Default*: None
 
   *Description*: Indicates the initial *script-name* of the node
-  By default Natron will name the node according to the plug-in label and will add a digit
+  By default SOLVFX will name the node according to the plug-in label and will add a digit
   afterwards dependending on the current number of instances of that plug-in.
 
 - *Name*: **CreateNodeArgsPropNodeInitialParamValues**
@@ -304,7 +301,7 @@ Here is an example on how to pass properties to the createNode function::
 
   *Default*: False
 
-  *Description*:  * If True, Natron will try to automatically connect the node to others depending on the user selection.
+  *Description*:  * If True, SOLVFX will try to automatically connect the node to others depending on the user selection.
   If the property CreateNodeArgsPropNoNodeGUI is set to true or CreateNodeArgsPropOutOfProject
   is set to true, this property has no effet.
 
@@ -317,7 +314,7 @@ Here is an example on how to pass properties to the createNode function::
 
   *Default*: False
 
-  *Description*:  Natron will push a undo/redo command to the stack when creating this node.
+  *Description*:  SOLVFX will push a undo/redo command to the stack when creating this node.
   If the property CreateNodeArgsPropNoNodeGUI is set to true or CreateNodeArgsPropOutOfProject
   is set to true, this property has no effect.
 
@@ -330,8 +327,7 @@ Here is an example on how to pass properties to the createNode function::
 
   *Default*: True
 
-  *Description*:  When set to True, Natron will not show any information, error, warning, question or file dialog when creating the node.
-
+  *Description*:  When set to True, SOLVFX will not show any information, error, warning, question or file dialog when creating the node.
 
 
 .. method:: NatronEngine.App.createReader(filename[, group=None] [, properties=None])
@@ -346,8 +342,8 @@ The optional *group* parameter can be used to specify into which :doc:`group<Gro
 should be created, *None* meaning the project's top level.
 
 In case 2 plug-ins can decode the same format, e.g. ReadPSD and ReadOIIO can both
-read .psd files, internally Natron picks the "best" OpenFX plug-in to decode the image sequence/video
-according to the settings in the Preferences of Natron.
+read .psd files, internally SOLVFX picks the "best" OpenFX plug-in to decode the image sequence/video
+according to the settings in the Preferences of SOLVFX.
 If however you need a specific decoder to decode the file format, you can use
 the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
 
@@ -364,8 +360,8 @@ The optional *group* parameter can be used to specify into which :doc:`group<Gro
 should be created, *None* meaning the project's top level.
 
 In case 2 plug-ins can encode the same format, e.g. WritePFM and WriteOIIO can both
-write .pfm files, internally Natron picks the "best" OpenFX plug-in to encode the image sequence/video
-according to the settings in the Preferences of Natron.
+write .pfm files, internally SOLVFX picks the "best" OpenFX plug-in to encode the image sequence/video
+according to the settings in the Preferences of SOLVFX.
 If however you need a specific decoder to encode the file format, you can use
 the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
 
@@ -376,8 +372,6 @@ the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact p
 
 Returns the **zero-based** ID of the App instance.
 *app1* would have the AppID 0, *app2* would have the AppID 1, and so on...
-
-
 
 
 .. method:: NatronEngine.App.getProjectParam(name)
@@ -446,15 +440,12 @@ multiple writers.
 This is a blocking call only in background mode.
 
 
-
 .. method:: NatronEngine.App.timelineGetLeftBound()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Returns the *left bound* of the timeline, that is, the first member of the project's frame-range parameter
-
-
 
 
 .. method:: NatronEngine.App.timelineGetRightBound()
@@ -466,14 +457,13 @@ Returns the *left bound* of the timeline, that is, the first member of the proje
 Returns the *right bound* of the timeline, that is, the second member of the project's frame-range parameter
 
 
-
 .. method:: NatronEngine.App.timelineGetTime()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Get the timeline's current time.
-In Natron there's only a single internal timeline and all Viewers are synchronised on that
+In SOLVFX there's only a single internal timeline and all Viewers are synchronised on that
 timeline. If the user seeks a specific frames, then all Viewers will render that frame.
 
 
@@ -481,7 +471,7 @@ timeline. If the user seeks a specific frames, then all Viewers will render that
 
     :param message: :class:`str<NatronEngine.std::string>`
 
-Writes the given *message* to the Script Editor panel of Natron. This can be useful to
+Writes the given *message* to the Script Editor panel of SOLVFX. This can be useful to
 inform the user of various information, warnings or errors.
 
 
@@ -507,7 +497,6 @@ inform the user of various information, warnings or errors.
 
 
     This function returns *True* if it saved successfully, *False* otherwise.
-
 
 
 .. method:: NatronEngine.App.saveTempProject(filename)
@@ -548,7 +537,7 @@ inform the user of various information, warnings or errors.
 
     Same as :func:`resetProject()<NatronEngine.App.resetProject>` except that the
     window will close in GUI mode.
-    Also, if this is the last :class:`App<NatronEngine.App>` alive, Natron will close.
+    Also, if this is the last :class:`App<NatronEngine.App>` alive, SOLVFX will close.
 
 .. method:: NatronEngine.App.newProject()
 

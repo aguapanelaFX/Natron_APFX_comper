@@ -46,7 +46,6 @@ Member functions description
     Returns a track matching the given *scriptName* if any
 
 
-
 .. method:: NatronEngine.Tracker.getAllTracks()
 
     :rtype: :class:`sequence`

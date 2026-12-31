@@ -20,10 +20,7 @@ Detailed Description
 --------------------
 
 
-
-
 .. class:: Double2DTuple()
-
 
 
 .. attribute:: NatronEngine.Double2DTuple.x

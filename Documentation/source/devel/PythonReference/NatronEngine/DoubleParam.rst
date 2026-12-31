@@ -51,19 +51,12 @@ The user interface for them varies depending on the number of dimensions.
 
 A 1-dimensional :doc:`DoubleParam`
 
-.. figure:: doubleParam.png
-
 A 2-dimensional :doc:`Double2DParam`
-
-.. figure:: double2DParam.png
 
 A 3-dimensional :doc:`Double3DParam`
 
-.. figure:: double3DParam.png
-
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 
 .. method:: NatronEngine.DoubleParam.get(frame)
@@ -77,15 +70,12 @@ animation (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsA
 value will be interpolated using the *interpolation* chosen by the user for the curve.
 
 
-
-
 .. method:: NatronEngine.DoubleParam.get()
 
 
     :rtype: :class:`float<PySide.QtCore.double>`
 
 Returns the value of this parameter at the given current timeline's time.
-
 
 
 .. method:: NatronEngine.DoubleParam.getDefaultValue([dimension=0])
@@ -99,8 +89,6 @@ class because it is 1-dimensional, but is useful for inherited classes :doc:`Dou
 and :doc:`Double3DParam`
 
 
-
-
 .. method:: NatronEngine.DoubleParam.getDisplayMaximum(dimension)
 
 
@@ -110,8 +98,6 @@ and :doc:`Double3DParam`
 Returns the display maximum for this parameter at the given *dimension*.
 The display maximum is the maximum value visible on the slider, internally the value
 can exceed this range.
-
-
 
 
 .. method:: NatronEngine.DoubleParam.getDisplayMinimum(dimension)
@@ -126,7 +112,6 @@ The display minimum is the minimum value visible on the slider, internally the v
 can exceed this range.
 
 
-
 .. method:: NatronEngine.DoubleParam.getMaximum([dimension=0])
 
 
@@ -138,13 +123,11 @@ Returns the maximum for this parameter at the given *dimension*.
 The maximum value cannot be exceeded and any higher value will be clamped to this value.
 
 
-
 .. method:: NatronEngine.DoubleParam.getMinimum([dimension=0])
 
 
     :param dimension: :class:`int<PySide.QtCore.int>`
     :rtype: :class:`float<PySide.QtCore.double>`
-
 
 
 Returns the minimum for this parameter at the given *dimension*.
@@ -159,7 +142,6 @@ The minimum value cannot be exceeded and any lower value will be clamped to this
 
 
 Returns the value of this parameter at the given *dimension* at the current timeline's time.
-
 
 
 .. method:: NatronEngine.DoubleParam.getValueAtTime(time[, dimension=0])
@@ -177,7 +159,6 @@ animation (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsA
 value will be interpolated using the *interpolation* chosen by the user for the curve.
 
 
-
 .. method:: NatronEngine.DoubleParam.restoreDefaultValue([dimension=0])
 
 
@@ -185,8 +166,6 @@ value will be interpolated using the *interpolation* chosen by the user for the 
 
 
 Returns the value of this parameter at the given *dimension* at the given *time*.
-
-
 
 
 .. method:: NatronEngine.DoubleParam.set(x, frame)
@@ -199,8 +178,6 @@ Returns the value of this parameter at the given *dimension* at the given *time*
 Set a new keyframe on the parameter with the value *x* at the given *frame*.
 
 
-
-
 .. method:: NatronEngine.DoubleParam.set(x)
 
 
@@ -209,8 +186,6 @@ Set a new keyframe on the parameter with the value *x* at the given *frame*.
 Set the value of this parameter to be *x*.
 If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsAnimated>`
 then this function will automatically add a keyframe at the timeline's current time.
-
-
 
 
 .. method:: NatronEngine.DoubleParam.setDefaultValue(value[, dimension=0])
@@ -222,9 +197,6 @@ then this function will automatically add a keyframe at the timeline's current t
 Set the default *value* for this parameter at the given *dimension*.
 
 
-
-
-
 .. method:: NatronEngine.DoubleParam.setDisplayMaximum(maximum[, dimension=0])
 
 
@@ -233,8 +205,6 @@ Set the default *value* for this parameter at the given *dimension*.
 
 Set the display maximum of the parameter to be *maximum* for the given *dimension*.
 See :func:`getDisplayMaximum<Natron.DoubleParam.getDisplayMaximum>`
-
-
 
 
 .. method:: NatronEngine.DoubleParam.setDisplayMinimum(minimum[, dimension=0])
@@ -248,7 +218,6 @@ Set the display minimum of the parameter to be *minmum* for the given *dimension
 See :func:`getDisplayMinimum<Natron.DoubleParam.getDisplayMinimum>`
 
 
-
 .. method:: NatronEngine.DoubleParam.setMaximum(maximum[, dimension=0])
 
 
@@ -259,14 +228,11 @@ Set the maximum of the parameter to be *maximum* for the given *dimension*.
 See :func:`getMaximum<Natron.DoubleParam.getMaximum>`
 
 
-
-
 .. method:: NatronEngine.DoubleParam.setMinimum(minimum[, dimension=0])
 
 
     :param minimum: :class:`float<PySide.QtCore.double>`
     :param dimension: :class:`int<PySide.QtCore.int<`
-
 
 
 Set the minimum of the parameter to be *minimum* for the given *dimension*.
@@ -282,8 +248,6 @@ See :func:`getMinimum<Natron.DoubleParam.getMinimum>`
 Same as :func:`set(value,dimension)<NatronEngine.DoubleParam.set>`
 
 
-
-
 .. method:: NatronEngine.DoubleParam.setValueAtTime(value, time[, dimension=0])
 
 
@@ -292,7 +256,5 @@ Same as :func:`set(value,dimension)<NatronEngine.DoubleParam.set>`
     :param dimension: :class:`int<PySide.QtCore.int>`
 
 Same as :func:`set(value,time,dimension)<NatronEngine.DoubleParam.set>`
-
-
 
 

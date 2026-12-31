@@ -20,7 +20,6 @@ Functions
 - def :meth:`set<NatronEngine.Double3DParam.set>` (x, y, z, frame)
 
 
-
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -32,16 +31,12 @@ Returns a :doc:`Double3DTuple` with the [x,y,z] values for this parameter at the
 timeline's time.
 
 
-
 .. method:: NatronEngine.Double3DParam.get(frame)
 
     :param frame: :class:`float<PySide.QtCore.float>`
     :rtype: :class:`Double3DTuple`
 
 Returns a :doc:`Double3DTuple` with the [x,y,z] values for this parameter at the given *frame*.
-
-
-
 
 
 .. method:: NatronEngine.Double3DParam.set(x, y, z, frame)
@@ -56,8 +51,6 @@ Returns a :doc:`Double3DTuple` with the [x,y,z] values for this parameter at the
 Same as :func:`set(x,frame)<NatronEngine.DoubleParam.set>` but for 3-dimensional doubles.
 
 
-
-
 .. method:: NatronEngine.Double3DParam.set(x, y, z)
 
 
@@ -67,8 +60,5 @@ Same as :func:`set(x,frame)<NatronEngine.DoubleParam.set>` but for 3-dimensional
 
 
 Same as :func:`set(x)<NatronEngine.DoubleParam.set>` but for 3-dimensional doubles.
-
-
-
 
 

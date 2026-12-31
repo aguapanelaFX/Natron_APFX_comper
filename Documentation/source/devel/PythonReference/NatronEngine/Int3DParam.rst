@@ -49,7 +49,6 @@ Returns a :doc:`Int3DTuple` containing the [x,y,z] value of this parameter at th
 Same as :func:`set(x)<NatronEngine.IntParam.set>` but for 3-dimensional integers.
 
 
-
 .. method:: NatronEngine.Int3DParam.set(x, y, z, frame)
 
 
@@ -60,8 +59,5 @@ Same as :func:`set(x)<NatronEngine.IntParam.set>` but for 3-dimensional integers
 
 
 Same as :func:`set(x,frame)<NatronEngine.DoubleParam.set>` but for 3-dimensional integers.
-
-
-
 
 

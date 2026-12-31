@@ -10,7 +10,7 @@ from qtpy.QtCore import *
 from NatronGui import *
 
 #Callback called when a parameter of the player changes
-#The variable paramName is declared by Natron; indicating the name of the parameter which just had its value changed
+#The variable paramName is declared by SOLVFX; indicating the name of the parameter which just had its value changed
 def myPlayerParamChangedCallback(paramName, app, userEdited):
 
     viewer = app.getViewer("Viewer1")
@@ -29,7 +29,7 @@ def myPlayerParamChangedCallback(paramName, app, userEdited):
 
 def createMyPlayer():
 
-    app.player = NatronGui.PyPanel("fr.inria.myplayer","My Player",True,app)
+    app.player = NatronGui.PyPanel("com.example.myplayer","My Player",True,app)
     app.player.previousFrameButton = app.player.createButtonParam("previous","Previous")
     app.player.previousFrameButton.setAddNewLine(False)
 
@@ -120,7 +120,7 @@ class IconViewer(NatronGui.PyPanel):
         
         #Create a pushbutton
         self.button = QPushButton(fileContainer)
-        #Decorate it with the open-file pixmap built-in into Natron
+        #Decorate it with the open-file pixmap built-in into SOLVFX
         buttonPixmap = natron.getIcon(NatronEngine.Natron.PixmapEnum.NATRON_PIXMAP_OPEN_FILE)
         self.button.setIcon(QIcon(buttonPixmap))
         
@@ -131,10 +131,10 @@ class IconViewer(NatronGui.PyPanel):
         #Use a QLabel to display the images
         self.label = QLabel(self)
         
-        #Init the label with the icon of Natron
+        #Init the label with the icon of SOLVFX
         natronPixmap = natron.getIcon(NatronEngine.Natron.PixmapEnum.NATRON_PIXMAP_APP_ICON)
         self.label.setPixmap(natronPixmap)
-        #Built-in icons of Natron are in the resources
+        #Built-in icons of SOLVFX are in the resources
         self.locationEdit.setText(":/Resources/Images/natronIcon256_linux.png")
         
         #Make it expand in both directions so it takes all space
@@ -185,7 +185,7 @@ def createIconViewer():
     app.registerPythonPanel(app.p,"createIconViewer")
 
 
-#Callback set in the "After project created" parameter in the Preferences-->Python tab of Natron
+#Callback set in the "After project created" parameter in the Preferences-->Python tab of SOLVFX
 #This will automatically create our panels when a new project is created
 def onProjectCreatedCallback(app):
     #Always create our icon viewer on project creation, you must register this call-back in the

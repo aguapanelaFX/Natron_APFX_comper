@@ -3,7 +3,7 @@
 Introduction
 ============
 
-This section covers the basic principles for scripting in Python in Natron.
+This section covers the basic principles for scripting in Python in SOLVFX.
 
 .. toctree::
     :maxdepth: 1

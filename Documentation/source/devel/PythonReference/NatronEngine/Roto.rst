@@ -26,7 +26,7 @@ Functions
 Detailed Description
 --------------------
 
-The Roto class is uses for now in Natron exclusively by the roto node, but its functionalities
+The Roto class is uses for now in SOLVFX exclusively by the roto node, but its functionalities
 could be re-used for other nodes as well.
 Its purpose is to manage all layers and shapes.
 You can create new shapes with the :func:`createBezier(x,y,time)<NatronEngine.Roto.createBezier>`,
@@ -41,10 +41,8 @@ accessed by their script-name, e.g.:
     Roto1.roto.Layer1.Bezier1
 
 
-
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 
 .. method:: NatronEngine.Roto.createBezier(x, y, time)
@@ -57,8 +55,6 @@ Member functions description
 
 Creates a new :doc:`BezierCurve` with one control point at position (x,y) and a keyframe
 at the given *time*.
-
-
 
 
 .. method:: NatronEngine.Roto.createEllipse(x, y, diameter, fromCenter, time)
@@ -79,16 +75,12 @@ otherwise (x,y) is understood to be the position of the top-left point of the sm
 rectangle of the ellipse.
 
 
-
-
 .. method:: NatronEngine.Roto.createLayer()
 
 
     :rtype: :class:`Layer<NatronEngine.Layer>`
 
 Creates a new layer.
-
-
 
 
 .. method:: NatronEngine.Roto.createRectangle(x, y, size, time)
@@ -106,7 +98,6 @@ to create a new :doc:`BezierCurve` and then adds 3 other control points to the B
 rectangle of the given *size* on each of its sides. A new keyframe will be set at the given *time*.
 
 
-
 .. method:: NatronEngine.Roto.getBaseLayer()
 
 
@@ -114,8 +105,6 @@ rectangle of the given *size* on each of its sides. A new keyframe will be set a
 
 Convenience function to access to the base :doc:`Layer`. Note that all shapes should belong
 to a :doc:`Layer`, the base layer being the top-level parent of all the hierarchy.
-
-
 
 
 .. method:: NatronEngine.Roto.getItemByName(name)
@@ -128,9 +117,5 @@ Returns an item by its *script-name*. See :ref:`this section<autoVar>` for the d
 *script-name* of an item. E.g::
 
     app1.Roto1.roto.Layer1.Bezier1 = app1.Roto1.roto.getItemByName("Bezier1")
-
-
-
-
 
 

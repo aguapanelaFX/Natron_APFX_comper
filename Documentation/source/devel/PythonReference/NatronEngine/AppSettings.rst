@@ -8,7 +8,7 @@ AppSettings
 Synopsis
 --------
 
-This class gathers all settings of Natron. You can access them exactly like you would for 
+This class gathers all settings of SOLVFX. You can access them exactly like you would for 
 the :doc:`Effect` class.
 
 Functions
@@ -33,8 +33,6 @@ Returns a :doc:`Param` by its *scriptName*. See :ref:`this<autoVar>` section for
 explanation of what is the *script-name*.
 
 
-
-
 .. method:: NatronEngine.AppSettings.getParams()
 
 
@@ -43,25 +41,16 @@ explanation of what is the *script-name*.
 Returns a sequence with all :doc:`Param` composing the settings.
 
 
-
-
 .. method:: NatronEngine.AppSettings.restoreDefaultSettings()
 
 
-Restores all settings to their default value shipped with Natron.
-
-
-
+Restores all settings to their default value shipped with SOLVFX.
 
 
 .. method:: NatronEngine.AppSettings.saveSettings()
 
 
-
 Saves all the settings on disk so that they will be restored with their current value
-on the following runs of Natron.
-
-
-
+on the following runs of SOLVFX.
 
 

@@ -41,8 +41,6 @@ Detailed Description
 
 A choice is represented as a drop-down (combobox) in the user interface:
 
-.. figure:: choiceParam.png
-
 You can add options to the menu using the :func:`addOption(option, help)<NatronEngine.ChoiceParam.addOption>` function.
 You can also set them all at once using the :func:`setOptions(options)<NatronEngine.ChoiceParam.setOptions>` function.
 
@@ -63,7 +61,6 @@ Adds a new *option* to the menu. If *help* is not empty, it will be displayed wh
 hovers the entry with the mouse.
 
 
-
 .. method:: NatronEngine.ChoiceParam.get(frame)
 
 
@@ -71,8 +68,6 @@ hovers the entry with the mouse.
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Get the value of the parameter at the given *frame*.
-
-
 
 
 .. method:: NatronEngine.ChoiceParam.get()
@@ -83,16 +78,12 @@ Get the value of the parameter at the given *frame*.
 Get the value of the parameter at the current timeline's time.
 
 
-
-
 .. method:: NatronEngine.ChoiceParam.getDefaultValue()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Get the default value for this parameter.
-
-
 
 
 .. method:: NatronEngine.ChoiceParam.getOption(index)
@@ -102,7 +93,6 @@ Get the default value for this parameter.
     :rtype: :class:`str<NatronEngine.std::string>`
 
 Get the menu entry at the given *index*.
-
 
 
 .. method:: NatronEngine.ChoiceParam.getNumOptions()
@@ -125,8 +115,6 @@ Returns a sequence of string with all menu entries from top to bottom.
 Same as :func:`get()<NatronEngine.ChoiceParam.get>`
 
 
-
-
 .. method:: NatronEngine.ChoiceParam.getValueAtTime(time)
 
 
@@ -136,16 +124,11 @@ Same as :func:`get()<NatronEngine.ChoiceParam.get>`
 Same as :func:`get(frame)<NatronEngine.ChoiceParam.get>`
 
 
-
-
 .. method:: NatronEngine.ChoiceParam.restoreDefaultValue()
-
 
 
 Removes all animation and expression set on this parameter and set the value
 to be the default value.
-
-
 
 
 .. method:: NatronEngine.ChoiceParam.set(x)
@@ -157,8 +140,6 @@ Set the value of this parameter to be *x*. If this parameter is animated (see :f
 then this function will automatically add a keyframe at the timeline's current time.
 
 
-
-
 .. method:: NatronEngine.ChoiceParam.set(x, frame)
 
 
@@ -166,7 +147,6 @@ then this function will automatically add a keyframe at the timeline's current t
     :param frame: :class:`float<PySide.QtCore.float>`
 
 Set a new keyframe on the parameter with the value *x* at the given *frame*.
-
 
 
 .. method:: NatronEngine.ChoiceParam.set(label)
@@ -196,7 +176,6 @@ Set the default value from the *label* for this parameter. The *label* must matc
 Strings will be compared without case sensitivity. If not found, nothing happens.
 
 
-
 .. method:: NatronEngine.ChoiceParam.setOptions(options)
 
 
@@ -204,7 +183,6 @@ Strings will be compared without case sensitivity. If not found, nothing happens
 
 Clears all existing entries in the menu and add all entries contained in *options*
 to the menu.
-
 
 
 .. method:: NatronEngine.ChoiceParam.setValue(value)
@@ -215,8 +193,6 @@ to the menu.
 Same as :func:`set<NatronEngine.ChoiceParam.setValue>`
 
 
-
-
 .. method:: NatronEngine.ChoiceParam.setValueAtTime(value, time)
 
 
@@ -224,8 +200,5 @@ Same as :func:`set<NatronEngine.ChoiceParam.setValue>`
     :param time: :class:`int<PySide.QtCore.int>`
 
 Same as :func:`set(time)<NatronEngine.ChoiceParam.set`
-
-
-
 
 

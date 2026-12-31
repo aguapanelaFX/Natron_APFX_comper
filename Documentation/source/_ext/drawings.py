@@ -139,3 +139,14 @@ def splats():
     for i in range(110): x = 210 + random.uniform(-13, 13); y = random.uniform(120, 186); o += '<ellipse cx="%.0f" cy="%.0f" rx="3" ry="9" fill="%s" fill-opacity=".7"/>' % (x, y, random.choice(['#5c4634', '#7a5f47', '#47362a']))
     o += '<ellipse cx="420" cy="196" rx="50" ry="10" fill="#0b0d08" fill-opacity=".6"/><defs><radialGradient id="ball" cx=".35" cy=".3"><stop stop-color="#fff"/><stop offset=".2" stop-color="#f0935f"/><stop offset="1" stop-color="#7c3414"/></radialGradient></defs>' + '<circle cx="410" cy="150" r="46" fill="url(#ball)"/>'
     return svg(640, 240, o, 'A tree and grass made of splats with a 3D ball in front')
+
+
+def premult():
+    o = ''; g = '<defs><linearGradient id="pmA"><stop stop-color="#fff"/><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient><linearGradient id="pmC"><stop stop-color="#e0743a"/><stop offset=".55" stop-color="#e0743a"/><stop offset="1" stop-color="#000"/></linearGradient></defs>'
+    for x, f, a in [(20, '#e0743a', 'colour'), (240, 'url(#pmA)', 'alpha'), (460, 'url(#pmC)', 'premultiplied')]: o += r(x, 20, 160, 90, f, L) + t(x + 80, 134, a, C if x == 460 else T, 15, 'middle')
+    return svg(640, 148, g + o + t(210, 74, 'x', C, 24, 'middle', 600) + t(430, 74, '=', C, 24, 'middle', 600), 'Colour times alpha is the premultiplied picture')
+
+
+def bbox():
+    o = r(180, 40, 280, 158, '#24201e', C, 0, 2) + t(190, 60, 'format', C, 14) + r(110, 84, 210, 84, '#e0743a2a', O, 0, 1.6, 'stroke-dasharray="5 4"') + '<ellipse cx="215" cy="126" rx="96" ry="34" fill="#e0743a88"/>' + t(170, 160, 'box of an', O, 14, 'end') .replace('y="160.0"', 'y="188.0"') + t(170, 206, 'element', O, 14, 'end')
+    return svg(640, 216, o + t(484, 108, 'What is outside of the', T, 14) + t(484, 126, 'format is still there', T, 14) + t(484, 144, 'when it moves in.', T, 14), 'The box of an element reaches out of the format')

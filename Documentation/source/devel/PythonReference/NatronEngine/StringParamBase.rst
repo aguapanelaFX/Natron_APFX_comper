@@ -44,8 +44,6 @@ Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-
-
 .. method:: NatronEngine.StringParamBase.get()
 
 
@@ -53,8 +51,6 @@ Member functions description
 
 
 Get the value of the parameter at the current timeline's time
-
-
 
 
 .. method:: NatronEngine.StringParamBase.get(frame)
@@ -67,8 +63,6 @@ Get the value of the parameter at the current timeline's time
 Get the value of the parameter at the given *frame*.
 
 
-
-
 .. method:: NatronEngine.StringParamBase.getDefaultValue()
 
 
@@ -77,18 +71,13 @@ Get the value of the parameter at the given *frame*.
 Get the default value for this parameter.
 
 
-
-
-
 .. method:: NatronEngine.StringParamBase.getValue()
 
 
     :rtype: :class:`str<NatronEngine.std::string>`
 
 
-
 Same as :func:`get()<NatronEngine.StringParamBase.get>`
-
 
 
 .. method:: NatronEngine.StringParamBase.getValueAtTime(time)
@@ -100,15 +89,11 @@ Same as :func:`get()<NatronEngine.StringParamBase.get>`
 Same as :func:`get(frame)<NatronEngine.StringParamBase.get>`
 
 
-
 .. method:: NatronEngine.StringParamBase.restoreDefaultValue()
-
 
 
 Removes all animation and expression set on this parameter and set the value
 to be the default value.
-
-
 
 
 .. method:: NatronEngine.StringParamBase.set(x)
@@ -118,8 +103,6 @@ to be the default value.
 
 Set the value of this parameter to be *x*. If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsAnimated>`
 then this function will automatically add a keyframe at the timeline's current time.
-
-
 
 
 .. method:: NatronEngine.StringParamBase.set(x, frame)
@@ -132,16 +115,12 @@ then this function will automatically add a keyframe at the timeline's current t
 Set a new keyframe on the parameter with the value *x* at the given *frame*.
 
 
-
-
 .. method:: NatronEngine.StringParamBase.setDefaultValue(value)
 
 
     :param value: :class:`str<NatronEngine.std::string>`
 
 Set the default *value* for this parameter.
-
-
 
 
 .. method:: NatronEngine.StringParamBase.setValue(value)
@@ -153,8 +132,6 @@ Set the default *value* for this parameter.
 Same as :func:`set<NatronEngine.StringParamBase.setValue>`
 
 
-
-
 .. method:: NatronEngine.StringParamBase.setValueAtTime(value, time)
 
 
@@ -162,9 +139,6 @@ Same as :func:`set<NatronEngine.StringParamBase.setValue>`
     :param time: :class:`float<PySide.QtCore.float>`
 
 
-
 Same as :func:`set(time)<NatronEngine.StringParamBase.set`
-
-
 
 

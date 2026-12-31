@@ -9,7 +9,7 @@ PyCoreApplication
 Synopsis
 --------
 
-This object represents a background instance of Natron.
+This object represents a background instance of SOLVFX.
 See :ref:`detailed description<coreApp.details>`...
 
 Functions
@@ -45,11 +45,11 @@ Functions
 Detailed Description
 --------------------
 
-When running Natron there's a **unique** instance of the :doc:`PyCoreApplication` object.
+When running SOLVFX there's a **unique** instance of the :doc:`PyCoreApplication` object.
 It holds general information about the process.
 
 Generally, throughout your scripts, you can access this object with the variable *natron*
-that Natron pre-declared for you, e.g.:
+that SOLVFX pre-declared for you, e.g.:
 
     natron.getPluginIDs()
 
@@ -91,24 +91,24 @@ that Natron pre-declared for you, e.g.:
         from NatronEngine import NatronEngine.natron as NE
         from NatronGui import NatronGui.natron as NG
 
-This class is used only for background (command-line) runs of Natron, that is when you
-launch Natron in the following ways::
+This class is used only for background (command-line) runs of SOLVFX, that is when you
+launch SOLVFX in the following ways::
 
-    Natron -b ...
-    Natron -t
-    NatronRenderer
+    SOLVFX -b ...
+    SOLVFX -t
+    SOLVFXRenderer
 
-For interactive runs of Natron (with the user interface displayed), the derived class :doc:`../NatronGui/PyGuiApplication` is
+For interactive runs of SOLVFX (with the user interface displayed), the derived class :doc:`../NatronGui/PyGuiApplication` is
 used instead, which gives access to more GUI specific functionalities.
 
 You should never need to make a new instance of this object yourself. Note that even if you
-did, internally the same object will be used and they will all refer to the same Natron
+did, internally the same object will be used and they will all refer to the same SOLVFX
 application.
 
 In GUI mode, a :doc`PyGuiApplication` can have several projects opened. For each project
 you can refer to them with pre-declared variables *app1* , *app2*, etc...
 
-In background mode, there would be only 1 project opened, so Natron does the following
+In background mode, there would be only 1 project opened, so SOLVFX does the following
 assignment for you before calling any scripts:
 
     app = app1
@@ -131,9 +131,8 @@ points to. This is equivalent to calling::
 
     :param path: :class:`str<NatronEngine.std::string>`
 
-Adds a new path to the Natron search paths. See :ref:`this section<natronPath>` for a detailed explanation
-of Natron search paths.
-
+Adds a new path to the SOLVFX search paths. See :ref:`this section<natronPath>` for a detailed explanation
+of SOLVFX search paths.
 
 
 .. method:: NatronEngine.PyCoreApplication.getSettings()
@@ -141,11 +140,8 @@ of Natron search paths.
 
     :rtype: :class:`AppSettings<NatronEngine.AppSettings>`
 
-Returns an object containing all Natron settings. The settings are what can be found in
-the preferences of Natron.
-
-
-
+Returns an object containing all SOLVFX settings. The settings are what can be found in
+the preferences of SOLVFX.
 
 
 .. method:: NatronEngine.PyCoreApplication.getBuildNumber()
@@ -153,13 +149,12 @@ the preferences of Natron.
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
-Returns the build-number of the current version of Natron. Generally this is used for
+Returns the build-number of the current version of SOLVFX. Generally this is used for
 release candidates, e.g.:
 
-    Natron v1.0.0-RC1  : build number = 1
-    Natron v1.0.0-RC2  : build number = 2
-    Natron v1.0.0-RC3  : build number = 3
-
+    SOLVFX v1.0.0-RC1  : build number = 1
+    SOLVFX v1.0.0-RC2  : build number = 2
+    SOLVFX v1.0.0-RC3  : build number = 3
 
 
 .. method:: NatronEngine.PyCoreApplication.getInstance(idx)
@@ -184,14 +179,12 @@ Returns the :doc:`App` instance corresponding to the last project the user inter
 
     :rtype: :class:`str<NatronEngine.std::string>`
 
-Returns a string describing the development status of Natron. This can be one of the following values:
+Returns a string describing the development status of SOLVFX. This can be one of the following values:
 
     * Alpha : Meaning the software has unimplemented functionalities and probably many bugs left
     * Beta : Meaning the software has all features that were planned are implemented but there may be bugs
     * RC : Meaning the software seems in a good shape and should be ready for release unless some last minute show-stoppers are found
     * Release : Meaning the software is ready for production
-
-
 
 
 .. method:: NatronEngine.PyCoreApplication.getNatronPath()
@@ -202,20 +195,18 @@ Returns a string describing the development status of Natron. This can be one of
 Returns a sequence of string with all natron :ref:`search paths<natronPath>`.
 
 
-
-
 .. method:: NatronEngine.PyCoreApplication.getNatronVersionEncoded()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
-Returns an *int* with the version of Natron encoded so that you can compare versions
-of Natron like this::
+Returns an *int* with the version of SOLVFX encoded so that you can compare versions
+of SOLVFX like this::
 
     if natron.getNatronVersionEncoded() >= 20101:
         ...
 
-In that example, Natron's version would be 2.1.1
+In that example, SOLVFX's version would be 2.1.1
 
 
 .. method:: NatronEngine.PyCoreApplication.getNatronVersionMajor()
@@ -223,9 +214,7 @@ In that example, Natron's version would be 2.1.1
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
-Returns the major version of Natron. If the version is 1.0.0, that would return 1.
-
-
+Returns the major version of SOLVFX. If the version is 1.0.0, that would return 1.
 
 
 .. method:: NatronEngine.PyCoreApplication.getNatronVersionMinor()
@@ -233,9 +222,7 @@ Returns the major version of Natron. If the version is 1.0.0, that would return 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
-Get the minor version of Natron. If the version is 1.2.0, that would return 2.
-
-
+Get the minor version of SOLVFX. If the version is 1.2.0, that would return 2.
 
 
 .. method:: NatronEngine.PyCoreApplication.getNatronVersionRevision()
@@ -246,16 +233,12 @@ Get the minor version of Natron. If the version is 1.2.0, that would return 2.
 Returns the revision number of the version. If the version is 1.2.3, that would return 3.
 
 
-
-
 .. method:: NatronEngine.PyCoreApplication.getNatronVersionString()
 
 
     :rtype: :class:`str<NatronEngine.std::string>`
 
-Returns the version of Natron as a string, e.g.: *"1.1.0"*
-
-
+Returns the version of SOLVFX as a string, e.g.: *"1.1.0"*
 
 
 .. method:: NatronEngine.PyCoreApplication.getNumCpus()
@@ -267,16 +250,12 @@ Returns the maximum hardware concurrency of the computer. If the computer has 8
 hyper-threaded cores, that would return 16.
 
 
-
-
 .. method:: NatronEngine.PyCoreApplication.getNumInstances()
 
 
     :rtype: :class:`int<PySide.QtCore.int>`
 
 Returns the number of :doc`App` instances currently active.
-
-
 
 
 .. method:: NatronEngine.PyCoreApplication.getPluginIDs()
@@ -302,10 +281,8 @@ only plug-ins *containing* the given *filter*. Comparison is done **without** ca
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Returns True if Natron is executed in background mode, i.e: from the command-line, without
+Returns True if SOLVFX is executed in background mode, i.e: from the command-line, without
 any graphical user interface displayed.
-
-
 
 
 .. method:: NatronEngine.PyCoreApplication.is64Bit()
@@ -313,9 +290,7 @@ any graphical user interface displayed.
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Returns True if Natron is executed on a 64 bit computer.
-
-
+Returns True if SOLVFX is executed on a 64 bit computer.
 
 
 .. method:: NatronEngine.PyCoreApplication.isLinux()
@@ -323,9 +298,7 @@ Returns True if Natron is executed on a 64 bit computer.
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Returns True if Natron is executed on a Linux or FreeBSD distribution.
-
-
+Returns True if SOLVFX is executed on a Linux or FreeBSD distribution.
 
 
 .. method:: NatronEngine.PyCoreApplication.isMacOSX()
@@ -333,9 +306,7 @@ Returns True if Natron is executed on a Linux or FreeBSD distribution.
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Returns True if Natron is executed on MacOSX.
-
-
+Returns True if SOLVFX is executed on MacOSX.
 
 
 .. method:: NatronEngine.PyCoreApplication.isUnix()
@@ -343,11 +314,9 @@ Returns True if Natron is executed on MacOSX.
 
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
-Returns True if Natron is executed on Unix. Basically this is equivalent to::
+Returns True if SOLVFX is executed on Unix. Basically this is equivalent to::
 
     if natron.isLinux() or natron.isMacOSX():
-
-
 
 
 .. method:: NatronEngine.PyCoreApplication.isWindows()
@@ -356,8 +325,7 @@ Returns True if Natron is executed on Unix. Basically this is equivalent to::
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
 
-Returns True if Natron is executed on Windows.
-
+Returns True if SOLVFX is executed on Windows.
 
 
 .. method:: NatronEngine.PyCoreApplication.setOnProjectCreatedCallback(pythonFunctionName)

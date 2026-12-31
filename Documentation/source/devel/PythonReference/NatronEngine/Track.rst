@@ -56,7 +56,7 @@ Here is an example briefly explaining how to retrieve the tracking data for a tr
 
         # Note that even if the x curve or y curve didn't have a keyframe we
         # could still call getValueAtTime but the value would be interpolated by
-        # Natron with surrounding keyframes, which is not what we want.
+        # SOLVFX with surrounding keyframes, which is not what we want.
 
         x = myTrack.centerPoint.getValueAtTime(frame, 0)
         y = myTrack.centerPoint.getValueAtTime(frame, 1)
@@ -105,7 +105,5 @@ Set the script-name of the track. It will then be accessible via a Python script
 
     Resets the track completely removing any animation on all parameters and any keyframe
     on the pattern.
-
-
 
 

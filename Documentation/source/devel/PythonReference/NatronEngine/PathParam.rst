@@ -29,10 +29,6 @@ By default the user can select a single directory as path, unless
 :func:`setAsMultiPathTable()<NatronEngine.PathParam.setAsMultiPathTable>` is called in which
 case a table is presented to the user to specify multiple directories like this:
 
-.. figure:: multiPathParam.png
-    :width: 400px
-    :align: center
-
 When using multiple paths, internally they are separated by a *;* and the following characters
 are escaped as per the XML specification:
 
@@ -42,9 +38,8 @@ are escaped as per the XML specification:
     * *"* becomes &quot;
     * *'* becomes &apos;
 
-Some more characters are escaped, you can see the full function in the source code of Natron
+Some more characters are escaped, you can see the full function in the source code of SOLVFX
 `here <https://github.com/NatronGitHub/Natron/blob/master/Engine/ProjectPrivate.cpp>`_
-
 
 
 Member functions description

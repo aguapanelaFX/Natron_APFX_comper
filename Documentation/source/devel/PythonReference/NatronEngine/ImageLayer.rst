@@ -45,14 +45,13 @@ such as *DisparityLeft* instead of XY.
 When the ImageLayer does not have a pretty name, its pretty name will just be a concatenation
 of all channel names in order.
 
-There is one special layer in Natron: the color layer. It be represented as 3 different types:
+There is one special layer in SOLVFX: the color layer. It be represented as 3 different types:
 RGBA, RGB or Alpha. If the ImageLayer is a color layer, the method :func:`isColorPlane()<NatronEngine.ImageLayer.isColorPlane>` will
 return True
 
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 
 .. method:: NatronEngine.ImageLayer.ImageLayer(layerName,componentsPrettyName,componentsName)
@@ -69,7 +68,7 @@ Member functions description
     :rtype: :class:`bool<PySide.QtCore.bool>`
 
     Returns True if this layer is a color layer, i.e: it is RGBA, RGB or alpha.
-    The color layer is what is output by default by all nodes in Natron.
+    The color layer is what is output by default by all nodes in SOLVFX.
 
 
 .. method:: NatronEngine.ImageLayer.getNumComponents()

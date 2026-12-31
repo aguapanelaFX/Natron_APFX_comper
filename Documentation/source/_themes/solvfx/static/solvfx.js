@@ -12,7 +12,7 @@
     var b = q('.sv-burger'); if (b) b.onclick = function () { d.body.classList.toggle('menu'); };
     var m = q('.sv-main'); if (m) m.addEventListener('click', function () { d.body.classList.remove('menu'); });
     d.addEventListener('keydown', function (e) { var i = q('.sv-search input'); if (e.key === '/' && i && !/INPUT|TEXTAREA/.test(d.activeElement.tagName)) { e.preventDefault(); i.focus(); } });
-    var cur = q('.sv-side a.current:not([href$="#"])') || q('.sv-side li.current'); if (cur && cur.scrollIntoView && cur.getBoundingClientRect().top > innerHeight * .8) cur.scrollIntoView({ block: 'center' });
+    var cur = q('.sv-side a.current:not([href$="#"])') || q('.sv-side li.current'); var side = q('.sv-side'); if (cur && side && cur.getBoundingClientRect().top > innerHeight * .8) side.scrollTop = cur.getBoundingClientRect().top - innerHeight / 2;
     all('.sv-compare').forEach(function (c) { var r = q('input', c); function f() { c.style.setProperty('--x', r.value + '%'); } r.addEventListener('input', f); f(); });
     // on this page: mark where we are
     var links = all('.sv-toc a').filter(function (a) { return a.hash.length > 1; }), heads = links.map(function (a) { return d.getElementById(decodeURIComponent(a.hash.slice(1))); });

@@ -3,7 +3,7 @@
 Nodes
 =====
 
-This section provides basic and advanced tutorials on manipulating nodes in Natron using python.
+This section provides basic and advanced tutorials on manipulating nodes in SOLVFX using python.
 
 .. toctree::
     :maxdepth: 1
