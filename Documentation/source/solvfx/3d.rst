@@ -43,7 +43,7 @@ What there is
 Menu         Nodes
 ============ ======================================================================================
 Geometry     Card, Cube, Sphere, Cylinder, ReadGeo, WriteGeo, Normals, EditGeo, PointCloud,
-             Particles3D, SplatCrop, SplatGrade
+             Particles3D, SplatCrop, SplatGrade, :doc:`FogBank <fog>`
 Transform    TransformGeo, Axis
 Camera       Camera, VanishingCamera, CameraTracker
 Lights       PointLight, Spotlight, DirectLight, AmbientLight, HDRILight

@@ -119,6 +119,8 @@ struct ScanlineAOV
     // deep samples: rows of the picture (row 0 = originY), what every surface adds to its pixels. x from originX,
     // id = number of the mesh in the scene, from 1. When set, nothing else is rendered.
     std::vector<std::vector<SolvDeep::Fragment> >* deep = nullptr;
+    // banks of fog as volumes, next to the samples in 'deep'. Stays empty when there is none
+    SolvDeep::MutablePtr* fogDeep = nullptr;
     // light on the splats (see splatLighting). When set, nothing is rendered
     std::vector<struct SplatLighting>* splatLight = nullptr;
 };

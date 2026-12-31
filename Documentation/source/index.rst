@@ -91,6 +91,7 @@ Tutorials
    solvfx/3d
    solvfx/camera-tracker
    solvfx/particles
+   solvfx/fog
    solvfx/splats
    solvfx/deep
 

@@ -214,6 +214,7 @@ struct Prim
     std::shared_ptr<Mesh> mesh;
     std::shared_ptr<Camera> camera;
     std::shared_ptr<Light> light;
+    std::shared_ptr<const struct Fog> fog;  // a bank of fog (SolvFog.h), its shape is of size 1 in this space
     std::shared_ptr<const struct ForceField> force; // pushes particles (SolvParticles.h), its area is of size 1 in this space
     std::shared_ptr<Material> material; // material prim (Xform made by a material node, assigned by AssignMaterial)
     std::map<std::string, std::string> attributes; // free attributes (USD "custom" attributes)

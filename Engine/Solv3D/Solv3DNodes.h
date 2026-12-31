@@ -50,6 +50,7 @@
 #define PLUGINID_SOLV3D_EDITGEO        "com.aguapanelafx.solv3d.EditGeo"
 #define PLUGINID_SOLV3D_SPLATCROP      "com.aguapanelafx.solv3d.SplatCrop"
 #define PLUGINID_SOLV3D_SPLATGRADE     "com.aguapanelafx.solv3d.SplatGrade"
+#define PLUGINID_SOLV3D_FOGBANK        "com.aguapanelafx.solv3d.FogBank"
 #define PLUGINID_SOLV3D_PARTICLES      "com.aguapanelafx.solv3d.Particles"
 #define PLUGINID_SOLV3D_FORCEATTRACT   "com.aguapanelafx.solv3d.ForceAttract"
 #define PLUGINID_SOLV3D_FORCEVORTEX    "com.aguapanelafx.solv3d.ForceVortex"
@@ -168,6 +169,8 @@ public:
     // prim path of this node: the 'path' parameter ({nodename} = the script name), else "/<script name>"
     std::string primPath() const;
     std::string nodeName() const;
+    // world matrix of what is connected to an axis input
+    Solv3D::Mat4 parentAt(int inputNb, double time);
 
     // read-only matrix groups follow the transform
     virtual bool knobChanged(KnobI* k, ValueChangedReasonEnum reason, ViewSpec view, double time, bool originatedFromMainThread) OVERRIDE;

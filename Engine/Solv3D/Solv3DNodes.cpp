@@ -428,7 +428,7 @@ solv3DGrouping(const std::string& id,
     if ( (id == PLUGINID_SOLV3D_CARD) || (id == PLUGINID_SOLV3D_CUBE) || (id == PLUGINID_SOLV3D_SPHERE) ||
          (id == PLUGINID_SOLV3D_CYLINDER) || (id == PLUGINID_SOLV3D_READGEO) || (id == PLUGINID_SOLV3D_WRITEGEO) ||
          (id == PLUGINID_SOLV3D_NORMALS) || (id == PLUGINID_SOLV3D_EDITGEO) ||
-         (id == PLUGINID_SOLV3D_SPLATCROP) || (id == PLUGINID_SOLV3D_SPLATGRADE) || (id == PLUGINID_SOLV3D_PARTICLES) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
+         (id == PLUGINID_SOLV3D_SPLATCROP) || (id == PLUGINID_SOLV3D_SPLATGRADE) || (id == PLUGINID_SOLV3D_PARTICLES) || (id == PLUGINID_SOLV3D_FOGBANK) || (id == "com.aguapanelafx.solv3d.PointCloud") ) {
         sub = "Geometry";
     } else if ( (id == PLUGINID_SOLV3D_TRANSFORMGEO) || (id == PLUGINID_SOLV3D_AXIS) ) {
         sub = "Transform";
@@ -937,6 +937,12 @@ axisParent(EffectInstance* fx, int inputNb, double t)
     }
 
     return Mat4();
+}
+
+Mat4
+Solv3DNode::parentAt(int inputNb, double time)
+{
+    return axisParent(this, inputNb, time);
 }
 
 // ============================================================================ primitives
@@ -7087,6 +7093,8 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
     ScanlineAOV aov;
     std::vector<std::vector<SolvDeep::Fragment> > fragments;
     aov.deep = deep ? &fragments : 0;
+    SolvDeep::MutablePtr fogLayers;
+    aov.fogDeep = deep ? &fogLayers : 0;
     aov.depth = wantDepth ? &depthBuf : 0;
     aov.depthInverse = _depthMode.lock()->getValueAtTime(t) == 0;
     aov.shadow = wantShadow ? &shadowBuf : 0;
@@ -7177,6 +7185,12 @@ Solv3DScanline::renderScene(const RenderActionArgs& args, SolvDeep::ImagePtr* de
                         0, &buf, aov);
     if (deep) {
         SolvDeep::MutablePtr d = SolvDeep::fromFragments(&fragments, st.originX, st.originY, st.width, SolvDeep::threadedRows);
+        if (fogLayers) {
+            std::vector<SolvDeep::ImagePtr> both;
+            both.push_back(d);
+            both.push_back(fogLayers);
+            d = SolvDeep::combine(both, SolvDeep::threadedRows);
+        }
         if (distort) {
             // whole pixels: samples can not be blended
             const SolvDeep::Image& src = *d;

@@ -634,6 +634,7 @@ NodeGui::solvfxShapeFor() const
                                  "com.aguapanelafx.solv3d.AssignMaterial", "com.aguapanelafx.solv3d.Normals",
                                  "com.aguapanelafx.solv3d.EditGeo", "com.aguapanelafx.solv3d.SplatCrop",
                                  "com.aguapanelafx.solv3d.SplatGrade", "com.aguapanelafx.solv3d.Particles",
+                                 "com.aguapanelafx.solv3d.FogBank",
                                  "com.aguapanelafx.solv3d.ForceAttract", "com.aguapanelafx.solv3d.ForceVortex",
                                  "com.aguapanelafx.solv3d.ForceWind", "com.aguapanelafx.solv3d.ForceTurbulence",
                                  "com.aguapanelafx.solv3d.ForceDrag",

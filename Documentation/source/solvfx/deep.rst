@@ -61,6 +61,8 @@ Fog that is not even
 - *wind* lets it drift, *evolve* changes the shapes. Both work without keys.
 - *slices*: 6 for haze. Raise it when things stand inside of thick patches.
 
+Is there a 3D scene? :doc:`FogBank <fog>` makes fog in it, and ScanlineRender gives it to the deep nodes.
+
 **DeepNoise** does the same to smoke and clouds that you have already: it makes them thinner where the noise is empty. With *mode: matte* it only
 writes a channel, for DeepGrade. *when it exists: multiply* keeps the noise inside of a shape from DeepMatte.
 

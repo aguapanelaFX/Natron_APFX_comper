@@ -1625,21 +1625,22 @@ SolvDeepMatte::makePicture(double time, ViewIdx view, Flat* rgba, std::vector<fl
 
 // ============================================================================ noise in 3D space
 void
-SolvDeepNoiseKnobs::create(EffectInstance* fx, const KnobPagePtr& page, double startAmount)
+SolvDeepNoiseKnobs::create(EffectInstance* fx, const KnobPagePtr& page, double startAmount, const std::string& prefix)
 {
-    amount = makeDouble(fx, page, "noise_amount", "amount", 1, startAmount, 0., 1., "0 = no noise, 1 = empty places are completely empty.");
-    look = makeChoice(fx, page, "noise_look", "look", list( { "clouds", "billows", "wisps" } ), 0,
+    const auto id = [&prefix](const char* n) { return prefix + n; };
+    amount = makeDouble(fx, page, id("_amount").c_str(), "amount", 1, startAmount, 0., 1., "0 = no noise, 1 = empty places are completely empty.");
+    look = makeChoice(fx, page, id("_look").c_str(), "look", list( { "clouds", "billows", "wisps" } ), 0,
                       "clouds: soft patches. billows: round shapes with dark gaps. wisps: thin bright threads.");
-    size = makeDouble(fx, page, "noise_size", "size", 3, 200., 1., 1000., "Size of the largest shapes in the scene, along x, y and z (1 unit = 1 cm). Low y: flat layers.");
-    detail = makeInt(fx, page, "noise_detail", "detail", 1, 4, "Smaller and smaller shapes on top. 1 = only the large ones. More is slower.");
-    roughness = makeDouble(fx, page, "noise_roughness", "roughness", 1, 0.5, 0., 1., "How strong the small shapes are.");
-    coverage = makeDouble(fx, page, "noise_coverage", "coverage", 1, 0.5, 0., 1., "How much of the space is filled. Low: single patches.");
-    softness = makeDouble(fx, page, "noise_softness", "softness", 1, 0.6, 0., 1., "Soft or clear borders between full and empty.");
-    makeDivider(fx, page, "noise_divider");
-    offset = makeDouble(fx, page, "noise_move", "move", 3, 0., -1000., 1000., "Moves the noise in the scene.");
-    wind = makeDouble(fx, page, "noise_wind", "wind", 3, 0., -10., 10., "Drift for each frame, in scene units. No keys needed.");
-    evolution = makeDouble(fx, page, "noise_evolution", "evolution", 1, 0., 0., 10., "Changes the shapes in place. Another whole number = another pattern.");
-    evolve = makeDouble(fx, page, "noise_evolve", "evolve", 1, 0., 0., 0.1, "Change of the shapes for each frame. 0.01 = slow fog. No keys needed. Takes twice as long as a noise that only drifts.");
+    size = makeDouble(fx, page, id("_size").c_str(), "size", 3, 200., 1., 1000., "Size of the largest shapes in the scene, along x, y and z (1 unit = 1 cm). Low y: flat layers.");
+    detail = makeInt(fx, page, id("_detail").c_str(), "detail", 1, 4, "Smaller and smaller shapes on top. 1 = only the large ones. More is slower.");
+    roughness = makeDouble(fx, page, id("_roughness").c_str(), "roughness", 1, 0.5, 0., 1., "How strong the small shapes are.");
+    coverage = makeDouble(fx, page, id("_coverage").c_str(), "coverage", 1, 0.5, 0., 1., "How much of the space is filled. Low: single patches.");
+    softness = makeDouble(fx, page, id("_softness").c_str(), "softness", 1, 0.6, 0., 1., "Soft or clear borders between full and empty.");
+    makeDivider(fx, page, id("_divider").c_str());
+    offset = makeDouble(fx, page, id("_move").c_str(), "move", 3, 0., -1000., 1000., "Moves the noise in the scene.");
+    wind = makeDouble(fx, page, id("_wind").c_str(), "wind", 3, 0., -10., 10., "Drift for each frame, in scene units. No keys needed.");
+    evolution = makeDouble(fx, page, id("_evolution").c_str(), "evolution", 1, 0., 0., 10., "Changes the shapes in place. Another whole number = another pattern.");
+    evolve = makeDouble(fx, page, id("_evolve").c_str(), "evolve", 1, 0., 0., 0.1, "Change of the shapes for each frame. 0.01 = slow fog. No keys needed. Takes twice as long as a noise that only drifts.");
 }
 
 SolvDeep::Noise

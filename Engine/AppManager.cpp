@@ -119,6 +119,7 @@
 #include "Engine/SolvfxStamp.h"
 #include "Engine/Solv3D/Solv3DNodes.h"
 #include "Engine/Solv3D/Solv3DDeepNodes.h"
+#include "Engine/Solv3D/Solv3DFogBank.h"
 #include "Engine/Solv3D/SolvCameraTracker.h"
 #include "Engine/ExistenceCheckThread.h"
 #include "Engine/FileSystemModel.h"
@@ -1637,6 +1638,7 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<Solv3DSplatCrop>(QString(), false, false);
     registerBuiltInPlugin<Solv3DSplatGrade>(QString(), false, false);
     registerBuiltInPlugin<Solv3DParticles>(QString(), false, false);
+    registerBuiltInPlugin<Solv3DFogBank>(QString(), false, false);
     registerBuiltInPlugin<Solv3DForceAttract>(QString(), false, false);
     registerBuiltInPlugin<Solv3DForceVortex>(QString(), false, false);
     registerBuiltInPlugin<Solv3DForceWind>(QString(), false, false);

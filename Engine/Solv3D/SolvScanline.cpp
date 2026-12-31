@@ -4,6 +4,7 @@
  * ***** END LICENSE BLOCK ***** */
 
 #include "SolvScanline.h"
+#include "SolvFog.h"
 #include "SolvSplatRender.h"
 #include "SolvSplatOps.h"
 #include "SolvSplatTrace.h"
@@ -16,6 +17,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <unordered_map>
 
@@ -764,6 +766,34 @@ struct LightEval
 
         return (double)lit / n;
     }
+
+    // the same for a point in the air: four looks, close together
+    double through(const Vec3& P, double noise) const
+    {
+        const std::vector<ShadowView>& views = this->views;
+        if ( !shadows || views.empty() ) {
+            return 1.;
+        }
+        const ShadowView* sv = &views[0];
+        if (views.size() == 6) {
+            const Vec3 d = P - pos;
+            const double ax = std::fabs(d.x), ay = std::fabs(d.y), az = std::fabs(d.z);
+            sv = &views[(ax >= ay && ax >= az) ? (d.x > 0 ? 0 : 1) : (ay >= az ? (d.y > 0 ? 2 : 3) : (d.z > 0 ? 4 : 5) )];
+        }
+        double u, v, z;
+        if ( !sv->locate(P, &u, &v, &z) ) {
+            return 1.;
+        }
+        z -= std::max(bias, z * 0.0015);
+        int lit = 0;
+        for (int i = 0; i < 4; ++i) {
+            double x, y;
+            vogel(i, 4, noise * 6.283185307, &x, &y);
+            lit += sv->at(u + x * 2., v + y * 2.) >= z;
+        }
+
+        return lit * 0.25;
+    }
 };
 
 static Mat4
@@ -1020,6 +1050,7 @@ struct Step
     bool orthographic = false;
     // splats of the scene, and what their renderer needs of the camera
     std::vector<SplatItem> splats;
+    std::vector<FogItem> fogs;
     Mat4 toPixel;                            // world -> pixels of the picture (times w), depth, w
     double nearClip = 0.01, farClip = 1e30;
     double lensPixels = 0., focus = 1.;      // depth of field: blur radius = lensPixels * |1 / focus - 1 / depth|
@@ -1660,6 +1691,19 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
     const double farC = std::max(1e-6, cam.farClip);
     for (const auto& kv : scene.prims()) {
         const Prim& p = kv.second;
+        if (p.fog) {
+            bool seen = p.visible;
+            for (std::string par = parentPath(kv.first); !par.empty() && seen; par = parentPath(par)) {
+                const Prim* pp = scene.find(par);
+                seen = !pp || pp->visible;
+            }
+            if (seen) {
+                FogItem it;
+                it.fog = p.fog.get();
+                it.world = scene.worldMatrix(kv.first);
+                stp.fogs.push_back(it);
+            }
+        }
         if ( (p.type != PrimType::Mesh) || !p.mesh || !p.visible || (p.render == 0) ) {
             continue;
         }
@@ -2202,6 +2246,54 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             it.orthographic = stp.orthographic;
         }
     }
+    // light in the fog
+    bool litFog = false;
+    for (const FogItem& it : stp.fogs) { litFog = litFog || (it.fog->light > 0.); }
+    if (litFog) {
+        // from everywhere: the mean of the environment
+        Vec3 around = stp.ambientLight;
+        for (const DomeEval& de : stp.domes) {
+            for (int i = 0; i < 6; ++i) {
+                float ir[3];
+                de.data->irradiance( Vec3(i == 0 ? 1. : i == 1 ? -1. : 0., i == 2 ? 1. : i == 3 ? -1. : 0., i == 4 ? 1. : i == 5 ? -1. : 0.), ir );
+                de.tint(ir);
+                around = around + Vec3(ir[0], ir[1], ir[2]) * (de.diffuse / 6.);
+            }
+        }
+        const Step* step = &stp;
+        for (FogItem& it : stp.fogs) {
+            const Fog* fog = it.fog;
+            it.light = [=](const Vec3& P, const Vec3& V, double noise, double* rgb) {
+                Vec3 sum = around;
+                const double g = std::max( 0., std::min(0.95, fog->forward) );
+                for (const LightEval& le : step->lights) {
+                    Vec3 L = le.dir * -1.;
+                    double w = 1.;
+                    if (le.kind != 2) {
+                        const Vec3 d = le.pos - P;
+                        const double dist = std::max( 1e-6, std::sqrt( dot(d, d) ) );
+                        L = d * (1. / dist);
+                        w = (le.falloff == 1) ? 1. / dist : (le.falloff == 2) ? 1. / (dist * dist) : 1.;
+                        if (le.kind == 1) {
+                            const double t = (dot(L * -1., le.dir) - le.cosOuter) / std::max(1e-6, le.cosInner - le.cosOuter), m = std::max( 0., std::min(1., t) );
+                            w *= m * m * (3. - 2. * m);
+                        }
+                    }
+                    if ( (w > 0.) && fog->shadows ) { w *= le.through(P, noise); }
+                    if (w <= 0.) {
+                        continue;
+                    }
+                    if (g > 0.) {
+                        // more of it goes on in its own direction; 1 on average
+                        const double q = 1. + g * g + 2. * g * dot(L, V);
+                        w *= (1. - g * g) / ( q * std::sqrt(q) );
+                    }
+                    sum = sum + le.col * w;
+                }
+                rgb[0] = sum.x; rgb[1] = sum.y; rgb[2] = sum.z;
+            };
+        }
+    }
     // light on the splats
     for (SplatItem& it : stp.splats) {
         const double relight = stp.anyLight ? std::max( 0., std::min(1., it.mesh->splatRelight) ) : 0.;
@@ -2344,14 +2436,17 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
         }
     }
     std::vector<Tri> lerpTris;
-    bool anySplats = false, anyTris = false, lens = false;
+    bool anySplats = false, anyTris = false, lens = false, anyFog = false;
     for (const Step& st : stepsData) {
         anySplats = anySplats || !st.splats.empty();
+        anyFog = anyFog || !st.fogs.empty();
         anyTris = anyTris || !st.tris.empty();
         lens = lens || (st.lensPixels > 0.);
     }
     // uv and lat-long pictures: no splats
     anySplats = anySplats && (s.projectionMode < 3) && (s.output == ScanlineOutput::RGBA);
+    anyFog = anyFog && (s.projectionMode < 3) && (s.output == ScanlineOutput::RGBA);
+    const bool anySoft = anySplats || anyFog;
     std::vector<float> shadowAcc, shadowSample;
     if (aov.shadow) {
         shadowAcc.assign( (size_t)W * H, 0.f );
@@ -2600,7 +2695,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
     // ---- splats: once for the whole picture (soft already), and what is in front of the surfaces at each pixel
     SplatImage splat;
     std::vector<float> splatNodes, sampleZ;
-    if (anySplats) {
+    if (anySoft) {
         if (anyTris && !aov.deep) {
             // depths of the surfaces: up to four per pixel, the first and the last are always kept
             const float none = std::numeric_limits<float>::max();
@@ -2626,6 +2721,14 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 for (int i = 0; i < c; ++i) { n[i] = v[i]; }
             };
             splatNodes.assign(npx * kSplatNodes, none);
+            // surfaces that may have holes or be seen through
+            std::set<const Mesh*> holes;
+            for (const Step& stp : stepsData) {
+                for (const Geo& g : stp.geos) {
+                    const Material& m = g.look->material;
+                    if ( s.zBuffer && ( (m.opacity < 1.) || (s.transparency && g.textured && (g.look->texture || !g.look->projections.empty() || m.maps[Material::eMapOpacity]) ) ) ) { holes.insert(g.look); }
+                }
+            }
             for (int si = 0; si < nS; ++si) {
                 rasterSample(si);
                 const Step& stp = stepsData[ sampleStep[si] ];
@@ -2637,7 +2740,23 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                         }
                         const Tri& t = tris[triId[k]];
                         const double b0 = bary[k * 2], b1 = bary[k * 2 + 1];
-                        add( &splatNodes[k * kSplatNodes], (float)( -stp.view.point(t.P[0] * b0 + t.P[1] * b1 + t.P[2] * (1. - b0 - b1)).z ) );
+                        const Vec3 P = t.P[0] * b0 + t.P[1] * b1 + t.P[2] * (1. - b0 - b1);
+                        add( &splatNodes[k * kSplatNodes], (float)( -stp.view.point(P).z ) );
+                        if ( !holes.count(t.mesh) || stp.rayScene(s.threads).bvh->empty() ) {
+                            continue;
+                        }
+                        // what is behind it
+                        const Vec3 d = stp.orthographic ? stp.forward : normalize(P - stp.camPos);
+                        const float o[3] = { (float)P.x, (float)P.y, (float)P.z }, dir[3] = { (float)d.x, (float)d.y, (float)d.z };
+                        float start = (float)Shader::rayGap(P);
+                        for (int layer = 0; layer < 3; ++layer) {
+                            Bvh::Hit hit;
+                            if ( !stp.rayScene(s.threads).bvh->closest(o, dir, start, &hit) ) {
+                                break;
+                            }
+                            add( &splatNodes[k * kSplatNodes], (float)( -stp.view.point(P + d * hit.t).z ) );
+                            start = hit.t + (float)std::max(Shader::rayGap(P), hit.t * 1e-6);
+                        }
                     }
                 });
             }
@@ -2659,6 +2778,10 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             });
             sampleZ.assign(npx, 0.f);
         }
+    }
+    // splats at other depths: which part of them is in front of the fog
+    std::vector<float> fogNodes, fogFront;
+    if (anySplats) {
         SplatSettings st;
         st.width = W;
         st.height = H;
@@ -2682,14 +2805,14 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
 
             return items;
         };
-        const auto draw = [&](const Step& at, const Step& other, double from, double to, bool motion, SplatImage* o) {
+        const auto draw = [&](const Step& at, const Step& other, double from, double to, bool motion, SplatImage* o, const std::vector<float>* nodes = nullptr) {
             st.nearClip = at.nearClip;
             st.farClip = at.farClip;
             st.focusScale = aov.deep ? 0. : at.lensPixels;
             st.focus = at.focus;
             st.motionFrom = from;
             st.motionTo = to;
-            renderSplats(pair(at.splats, other), st, splatNodes.empty() ? nullptr : &splatNodes, motion, aov.deep != nullptr, o);
+            renderSplats(pair(at.splats, other), st, nodes ? nodes : (splatNodes.empty() ? nullptr : &splatNodes), motion, aov.deep != nullptr, o);
         };
         bool moves = false;
         for (int i = 1; i < nSteps; ++i) { moves = moves || (stepIndex[i] != stepIndex[0]); }
@@ -2726,13 +2849,99 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 splat.motion.swap(one.motion);
             }
         }
+        if (anyFog && !aov.deep) {
+            // most splats of a pixel are close to one depth: right before and after it, and half of the way to both ends
+            float zmax = 1.f;
+            for (float z : splat.depth) { zmax = std::max(zmax, z); }
+            fogNodes.resize(npx * kSplatNodes);
+            for (size_t k = 0; k < npx; ++k) {
+                const float z = splat.depth[k] > 0.f ? splat.depth[k] : zmax * 0.5f;
+                const float v[kSplatNodes] = { z * 0.5f, z * 0.97f, z * 1.03f, z * 1.6f };
+                std::memcpy(&fogNodes[k * kSplatNodes], v, sizeof(v));
+            }
+            SplatImage one;
+            draw(stepsData[stepIndex[nSteps / 2]], stepsData[stepIndex[nSteps / 2]], 0., 0., false, &one, &fogNodes);
+            fogFront.swap(one.front);
+        }
+    }
+    // ---- fog: into the same picture as the splats, each at its depth
+    std::vector<float> splatAlpha;          // of the splats alone, for the data passes
+    if (anyFog) {
+        const Step& at = stepsData[stepIndex[nSteps / 2]];
+        FogView fv;
+        fv.view = at.view;
+        fv.clip = at.viewProj;
+        fv.eye = at.camPos;
+        fv.forward = at.forward;
+        fv.orthographic = at.orthographic;
+        fv.width = W;
+        fv.height = H;
+        fv.originX = s.originX;
+        fv.originY = s.originY;
+        fv.formatX1 = s.formatX1; fv.formatY1 = s.formatY1; fv.formatX2 = s.formatX2; fv.formatY2 = s.formatY2;
+        fv.nearClip = at.nearClip;
+        fv.farClip = at.farClip;
+        fv.threads = s.threads;
+        if (aov.deep) {
+            if (aov.fogDeep) { *aov.fogDeep = fogDeep(at.fogs, fv); }
+        } else {
+            const bool nodes = !splatNodes.empty();
+            if (anySplats) {
+                splatAlpha.resize(npx);
+                for (size_t k = 0; k < npx; ++k) { splatAlpha[k] = splat.rgba[k * 4 + 3]; }
+            } else {
+                splat.rgba.assign(npx * 4, 0.f);
+                if (nodes) { splat.front.assign(npx * kSplatNodes * 4, 0.f); }
+            }
+            const float none = std::numeric_limits<float>::max();
+            fogPieces( at.fogs, fv, [&](int x, int y, const FogPiece* p, int n) {
+                const size_t k = (size_t)y * W + x;
+                float* all = &splat.rgba[k * 4];
+                float* front = nodes ? &splat.front[k * kSplatNodes * 4] : nullptr;
+                const float* sn = nodes ? &splatNodes[k * kSplatNodes] : nullptr;
+                if ( !anySplats || !( (all[3] > 0.f) || (all[0] + all[1] + all[2] > 0.f) ) ) {
+                    fogInFront(p, n, 1e30, all);
+                    for (int i = 0; nodes && i < kSplatNodes; ++i) {
+                        if (sn[i] < none) { fogInFront(p, n, sn[i], &front[i * 4]); } else { std::memcpy(&front[i * 4], all, 16); }
+                    }
+
+                    return;
+                }
+                // splats and fog: both are known in front of some depths. In between, what comes from one kind is seen
+                // through half of what the other kind has there
+                struct At { float z, c[4]; int out; };
+                At a[kSplatNodes * 2 + 2];
+                int m = 0;
+                for (int i = 0; nodes && (i < kSplatNodes) && (sn[i] < none); ++i) { a[m].z = sn[i]; std::memcpy(a[m].c, &front[i * 4], 16); a[m++].out = i; }
+                for (int i = 0; i < kSplatNodes; ++i) { a[m].z = fogNodes[k * kSplatNodes + i]; std::memcpy(a[m].c, &fogFront[(k * kSplatNodes + i) * 4], 16); a[m++].out = -1; }
+                std::sort(a, a + m, [](const At& p, const At& q) { return p.z < q.z; });
+                a[m].z = 1e30f; std::memcpy(a[m].c, all, 16); a[m++].out = -2;
+                float sb[4] = { 0, 0, 0, 0 }, fb[4] = { 0, 0, 0, 0 }, r[4] = { 0, 0, 0, 0 };
+                const int last = nodes ? kSplatNodes : 0;
+                for (int i = 0; i < m; ++i) {
+                    float f[4], q[4];
+                    fogInFront(p, n, a[i].z, f);
+                    for (int c = 0; c < 4; ++c) { q[c] = std::max(sb[c], std::min(all[c], a[i].c[c]) ); }
+                    const float ts = 1.f - 0.5f * (sb[3] + q[3]), tf = 1.f - 0.5f * (fb[3] + f[3]);
+                    for (int c = 0; c < 3; ++c) { r[c] += (q[c] - sb[c]) * tf + (f[c] - fb[c]) * ts; }
+                    r[3] = 1.f - (1.f - q[3]) * (1.f - f[3]);
+                    if (a[i].out >= 0) { std::memcpy(&front[a[i].out * 4], r, 16); }
+                    std::memcpy(sb, q, 16);
+                    std::memcpy(fb, f, 16);
+                }
+                for (int i = 0; i < last; ++i) { if ( !(sn[i] < none) ) { std::memcpy(&front[i * 4], r, 16); } }
+                std::memcpy(all, r, 16);
+            } );
+            std::vector<float>().swap(fogNodes);
+            std::vector<float>().swap(fogFront);
+        }
     }
     const bool mix = !splat.front.empty();   // surfaces and splats in one picture
     // passes of the particles: depths of the surfaces in every pixel (some of the samples, 0 = open)
     const int kSolid = std::min(8, nS);
     std::vector<float> solid(aov.particles && mix ? npx * kSolid : 0, 0.f);
 
-    for (int si = 0; si < nS && (anyTris || !anySplats); ++si) {
+    for (int si = 0; si < nS && (anyTris || !anySoft); ++si) {
         const double ox = ( (si % grid) + 0.5 ) / grid, oy = ( (si / grid) + 0.5 ) / grid;
         const Step& stp = stepsData[ sampleStep[si] ];
         rasterSample(si);
@@ -2887,10 +3096,16 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                         double bp[eScanlinePassCount][3];
                         const float under = 1.f - c[3];
                         std::function<void(const Mesh*, const Vec3&, const float*, double)> seen;
+                        double most = c[3];
                         if (aov.deep) {
                             seen = [&](const Mesh* m, const Vec3& at, const float* lc, double w) { deepAdd(stp, y, x, m, at, lc, w * under); };
+                        } else if (mix) {
+                            // splats and fog go in front of and behind the surface that is seen most
+                            seen = [&](const Mesh*, const Vec3& at, const float* lc, double w) {
+                                if (lc[3] * w * under > most) { most = lc[3] * w * under; sampleZ[k] = (float)( -stp.view.point(at).z ); }
+                            };
                         }
-                        shader.trace(stp, P, d, std::sqrt( dot(P - camPos, P - camPos) ), x, y, si, nS, 0, 0., bc, bp, aov.deep ? &seen : nullptr);
+                        shader.trace(stp, P, d, std::sqrt( dot(P - camPos, P - camPos) ), x, y, si, nS, 0, 0., bc, bp, seen ? &seen : nullptr);
                         for (int ch = 0; ch < 4; ++ch) {
                             c[ch] += bc[ch] * under;
                         }
@@ -3241,7 +3456,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
             pb[k * 3] = src[0] / w; pb[k * 3 + 1] = src[1] / w; pb[k * 3 + 2] = src[2] / w;
         }
     }
-    if (!anySplats) {
+    if (!anySoft) {
         return;
     }
     if (!anyTris && !aov.deep) {
@@ -3290,6 +3505,9 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
 
         return;
     }
+    if (!anySplats) {
+        return;     // fog is not in the data passes
+    }
     // data passes: where the splats are closed enough and closer than the surfaces
     if ( aov.depth || dataAov ) {
         const Step& at = stepsData[stepIndex[nSteps / 2]];
@@ -3299,7 +3517,7 @@ scanlineRenderSteps(const std::vector<const Scene*>& scenes,
                 for (int x = 0; x < W; ++x) {
                     const size_t k = (size_t)y * W + x;
                     const float z = splat.depth[k];
-                    if ( (z <= 0.f) || (splat.rgba[k * 4 + 3] < 0.5f) ) {
+                    if ( (z <= 0.f) || ( (splatAlpha.empty() ? splat.rgba[k * 4 + 3] : splatAlpha[k]) < 0.5f ) ) {
                         continue;
                     }
                     if (aov.depth) {

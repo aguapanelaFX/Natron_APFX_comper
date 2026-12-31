@@ -304,14 +304,14 @@ private:
     Solv3DXformKnobs _xf;
 };
 
-// the noise in 3D space of DeepFog and DeepNoise
+// the noise in 3D space of DeepFog, DeepNoise and FogBank
 struct SolvDeepNoiseKnobs
 {
     KnobChoiceWPtr look;
     KnobDoubleWPtr amount, size, roughness, coverage, softness, offset, wind, evolution, evolve;
     KnobIntWPtr detail;
 
-    void create(EffectInstance* fx, const KnobPagePtr& page, double startAmount);
+    void create(EffectInstance* fx, const KnobPagePtr& page, double startAmount, const std::string& prefix = "noise");
     SolvDeep::Noise at(double time) const;
     bool moves() const; // by itself, without keys
 };

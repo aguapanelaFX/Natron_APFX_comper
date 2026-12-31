@@ -91,6 +91,7 @@ SOURCES += \
     Solv3D/SolvSplatRender.cpp \
     Solv3D/SolvSplatOps.cpp \
     Solv3D/SolvParticles.cpp \
+    Solv3D/SolvFog.cpp \
     Solv3D/SolvSplatTrace.cpp \
     Solv3D/SolvSplatGltf.cpp \
     Solv3D/zstd/zstddeclib.c \
@@ -104,6 +105,7 @@ SOURCES += \
     Solv3D/SolvTexFile.cpp \
     Solv3D/Solv3DNodes.cpp \
     Solv3D/Solv3DDeepNodes.cpp \
+    Solv3D/Solv3DFogBank.cpp \
     Solv3D/Deep/SolvDeep.cpp \
     Solv3D/Deep/SolvDeepExr.cpp \
     Solv3D/Deep/SolvDeepOps.cpp \
@@ -299,6 +301,7 @@ HEADERS += \
     Solv3D/tinyexr.h \
     Solv3D/SolvVanishingCamera.h \
     Solv3D/Solv3DNodes.h \
+    Solv3D/Solv3DFogBank.h \
     Solv3D/Solv3DDeepNodes.h \
     Solv3D/Deep/SolvDeep.h \
     Solv3D/Deep/SolvDeepExr.h \
