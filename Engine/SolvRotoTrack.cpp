@@ -256,6 +256,7 @@ SolvRotoTrack::createKnobs()
 
     KnobBoolPtr showGrid = AppManager::createKnob<KnobBool>( fx, std::string("grid") );
     showGrid->setName("solvTrackShowGrid");
+    showGrid->setHintToolTip( std::string("Draws a grid on the blue surface: easier to see if it slides.") );
     showGrid->setDefaultValue(true);
     showGrid->setAnimationEnabled(false);
     showGrid->setEvaluateOnChange(false);

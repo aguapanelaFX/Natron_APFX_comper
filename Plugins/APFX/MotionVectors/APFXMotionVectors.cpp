@@ -152,9 +152,10 @@ APFXMotionVectorsFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXMotionVectorsFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setTemporalClipAccess(true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The footage that is measured.")->setTemporalClipAccess(true);
     {
         ClipDescriptor* c = desc.defineClip("Matte");
+        c->setHint("Only what is inside the matte is measured.");
         c->setLabel("matte");
         c->addSupportedComponent(ePixelComponentAlpha);
         c->addSupportedComponent(ePixelComponentRGBA);

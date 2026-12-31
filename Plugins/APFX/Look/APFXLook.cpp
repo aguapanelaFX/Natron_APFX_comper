@@ -397,7 +397,7 @@ APFXLookFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setSupportsTiles(true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture to grade, scene linear.")->setSupportsTiles(true);
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false)->setSupportsTiles(true);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Look");
@@ -415,6 +415,7 @@ APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     APFXOfx::defineDouble(desc, page, "vibrance", "vibrance", "Saturates the less saturated colours more.", 0., -1., 1., -1., 5.);
     {
         RGBParamDescriptor* p = desc.defineRGBParam("shadowTint");
+        p->setHint("Colour that is added to the shadows.");
         p->setLabel("shadow tint");
         p->setDefault(0., 0., 0.);
         p->setDisplayRange(-1., -1., -1., 1., 1., 1.);
@@ -422,6 +423,7 @@ APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         RGBParamDescriptor* p = desc.defineRGBParam("highlightTint");
+        p->setHint("Colour that is added to the highlights.");
         p->setLabel("highlight tint");
         p->setDefault(0., 0., 0.);
         p->setDisplayRange(-1., -1., -1., 1., 1., 1.);
@@ -430,6 +432,7 @@ APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     APFXOfx::divider( APFXOfx::defineDouble(desc, page, "balance", "tint balance", "Moves the split between shadow and highlight tint.", 0., -1., 1., -2., 2.) );
     {
         RGBParamDescriptor* p = desc.defineRGBParam("lift");
+        p->setHint("Colour and brightness of the shadows: above 0 brighter, below 0 darker.");
         p->setLabel("shadows wheel");
         p->setDefault(0., 0., 0.);
         p->setDisplayRange(-1., -1., -1., 1., 1., 1.);
@@ -437,6 +440,7 @@ APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         RGBParamDescriptor* p = desc.defineRGBParam("gammaWheel");
+        p->setHint("Colour and brightness of the midtones: above 0 brighter, below 0 darker.");
         p->setLabel("midtones wheel");
         p->setDefault(0., 0., 0.);
         p->setDisplayRange(-1., -1., -1., 1., 1., 1.);
@@ -444,6 +448,7 @@ APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         RGBParamDescriptor* p = desc.defineRGBParam("gain");
+        p->setHint("Colour and brightness of the highlights: above 0 brighter, below 0 darker.");
         p->setLabel("highlights wheel");
         p->setDefault(0., 0., 0.);
         p->setDisplayRange(-1., -1., -1., 1., 1., 1.);
@@ -475,6 +480,7 @@ APFXLookFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         IntParamDescriptor* p = desc.defineIntParam("cubeSize");
+        p->setHint("Points per side of the exported 3D LUT: 33 is the usual size, 65 is finer.");
         p->setLabel("cube size");
         p->setDefault(33);
         p->setRange(2, 129);

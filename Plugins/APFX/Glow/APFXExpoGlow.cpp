@@ -208,7 +208,7 @@ APFXExpoGlowFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXExpoGlowFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture that glows.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     PageParamDescriptor* page = desc.definePageParam("Exponential Glow");
     APFXOfx::defineDouble(desc, page, "falloff", "Falloff", "Weight ratio between successive (doubling) blurs: each bigger blur counts 1/falloff more.", 0.81, 0., 2., 0.001, 100.);

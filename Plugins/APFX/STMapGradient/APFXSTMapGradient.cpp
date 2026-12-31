@@ -172,6 +172,7 @@ APFXSTMapGradientFactory::describeInContext(ImageEffectDescriptor& desc, Context
 {
     if (context == eContextGeneral) {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("Optional: only its format is used.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);

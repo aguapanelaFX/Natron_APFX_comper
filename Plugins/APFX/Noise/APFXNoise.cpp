@@ -555,6 +555,7 @@ APFXNoisePluginFactory::describeInContext(ImageEffectDescriptor& desc,
 {
     if (context == eContextGeneral) {
         ClipDescriptor* srcClip = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        srcClip->setHint("Optional: the noise is written into the chosen channels of this picture.");
         srcClip->addSupportedComponent(ePixelComponentRGBA);
         srcClip->setTemporalClipAccess(false);
         srcClip->setSupportsTiles(true);

@@ -120,10 +120,10 @@ Solv3DXformKnobs::create(EffectInstance* fx, const KnobPagePtr& page, int defaul
                        "Order of scale (S), rotation (R) and translation (T): SRT = scale first, then rotate, then move.", false);
     rotOrder = makeChoice(fx, page, "rot_order", "rotation order", std::vector<std::string>(kRotOrders, kRotOrders + 6), defaultRotOrder,
                           "Order of the X / Y / Z rotations (ZXY = Z first).");
-    translate = makeDouble(fx, page, "translate", "translate", 3, 0., -10., 10.);
+    translate = makeDouble(fx, page, "translate", "translate", 3, 0., -10., 10., "Position in the scene (1 unit = 1 cm, y is up).");
     rotate = makeDouble(fx, page, "rotate", "rotate", 3, 0., -180., 180., "Degrees.");
-    scale = makeDouble(fx, page, "scaling", "scale", 3, 1., 0., 4.);
-    uniform = makeDouble(fx, page, "uniform_scale", "uniform scale", 1, 1., 0., 10.);
+    scale = makeDouble(fx, page, "scaling", "scale", 3, 1., 0., 4., "Size along x, y and z.");
+    uniform = makeDouble(fx, page, "uniform_scale", "uniform scale", 1, 1., 0., 10., "Size in all directions, times the scale.");
     skew = makeDouble(fx, page, "skew", "skew", 3, 0., -1., 1., "Shear: x along y, y along z, x along z.");
     pivot = makeDouble(fx, page, "pivot", "pivot translate", 3, 0., -10., 10., "Centre of rotation and scale.");
     pivotRotate = makeDouble(fx, page, "pivot_rotate", "pivot rotate", 3, 0., -180., 180., "Orientation of the rotation and scale axes.");
@@ -449,6 +449,46 @@ solv3DGrouping(const std::string& id,
     if (sub) {
         grouping->push_back(sub);
     }
+}
+
+std::string
+Solv3DNode::getInputHint(int i) const
+{
+    const std::string l = getInputLabel(i), id = getPluginID();
+    if (id == "com.aguapanelafx.solv3d.CameraTracker") {
+        return l == "src" ? "The plate. Track it as it was shot: no reformat, no stabilising." :
+               l == "mask" ? "White = nothing is tracked there: people, cars, water, sky." : "A model of the place, for the Survey tab.";
+    }
+    static const char* const t[][2] = {
+        { "geo", "The geometry this node works on. Everything else in the scene goes through." },
+        { "img", "The picture that is used: texture, environment or plate." },
+        { "cam", "The camera of the shot (Camera, or the one made by CameraTracker)." },
+        { "axis", "Parent: this node moves with it (Axis, Camera, another object)." },
+        { "look", "Target to look at (look at)." },
+        { "mat", "BasicMaterial or MaterialX." },
+        { "scn", "The rest of the scene: it goes through." },
+        { "obj/scn", "What is rendered: a Scene, or one piece of geometry." },
+        { "bg", "Background: the render is put over it, and it sets the format." },
+        { "forces", "The next force of the chain." },
+        { "deep", "Deep pixels: DeepRead, another deep node or ScanlineRender." },
+        { "color", "Flat picture whose colours go on the samples." },
+        { "depth", "Depth of every pixel." },
+        { "mask", "Limits the effect: white = full." },
+        { "B", "The main deep picture." }
+    };
+    for (size_t k = 0; k < sizeof(t) / sizeof(t[0]); ++k) {
+        if (l == t[k][0]) {
+            return t[k][1];
+        }
+    }
+    if ( !l.empty() && (l[0] == 'A') && (l.size() < 3) ) {
+        return "Goes together with B, each sample at its depth (holdout: cuts B).";
+    }
+    if (id == PLUGINID_SOLV3D_SCENE) {
+        return "Anything 3D: geometry, lights, cameras, particles, another Scene.";
+    }
+
+    return l.empty() ? std::string() : "Texture for " + l + ": multiplies its value.";
 }
 
 void
@@ -926,9 +966,9 @@ std::string
 Solv3DPrimitive::getPluginDescription() const
 {
     switch (_kind) {
-    case eCube: return "A cube (size 1). The img input is used as its texture on every face.";
-    case eSphere: return "A sphere (diameter 1). The img input is wrapped around it (lat-long).";
-    case eCylinder: return "A cylinder (diameter 1, height 1). The img input is wrapped around it.";
+    case eCube: return "A cube. The img input is used as its texture on every face.";
+    case eSphere: return "A sphere. The img input is wrapped around it (lat-long).";
+    case eCylinder: return "A cylinder. The img input is wrapped around it.";
     default: return "A flat card. The img input is its texture; with 'image aspect' the card takes the image proportions (width 1).";
     }
 }
@@ -962,6 +1002,7 @@ Solv3DPrimitive::initializeKnobs()
         _rows = r;
         KnobIntPtr c = AppManager::createKnob<KnobInt>( this, std::string("") );
         c->setName("columns");
+        c->setHintToolTip( std::string("Subdivisions: columns.") );
         c->setDefaultValue(_kind == eCard ? 1 : 48);
         c->setDisplayMinimum(1);
         c->setDisplayMaximum(128);
@@ -1146,9 +1187,10 @@ Solv3DLight::initializeKnobs()
     for (int d = 0; d < 3; ++d) {
         col->setDefaultValue(1., d);
     }
+    col->setHintToolTip( std::string("Colour of the light.") );
     page->addKnob(col);
     _color = col;
-    _intensity = makeDouble(this, page, "intensity", "intensity", 1, 1., 0., 10.);
+    _intensity = makeDouble(this, page, "intensity", "intensity", 1, 1., 0., 10., "Brightness: multiplies the colour. With falloff it has to be much higher.");
     if ( (_kind == ePoint) || (_kind == eSpot) ) {
         const char* fo[3] = { "none", "linear", "quadratic" };
         _falloff = makeChoice(this, page, "falloff_type", "falloff", std::vector<std::string>(fo, fo + 3), 0,
@@ -1229,8 +1271,8 @@ std::string
 Solv3DCamera::getPluginDescription() const
 {
     return "3D camera. Focal length and film back (apertures) in mm, perspective or orthographic, clipping planes, "
-           "window (shift / zoom / roll of the image), shutter and depth of field. It can read a camera from a USD or "
-           "Alembic file (Import/Export tab): live, or copied into the parameters with 'snapshot'. Look through it in the "
+           "window (shift / zoom / roll of the image), shutter and depth of field. It can read a camera from a USD, "
+           "Alembic or FBX file (Import/Export tab): live, or copied into the parameters with 'snapshot'. Look through it in the "
            "3D viewer; ScanlineRender and Project3D use it through their cam input. The axis input parents it.";
 }
 
@@ -1283,8 +1325,8 @@ Solv3DCamera::initializeKnobs()
     _focal = makeDouble(this, fr, "focal", "focal length", 1, 35., 5., 200., "mm");
     _hAperture = makeDouble(this, fr, "haperture", "horiz aperture", 1, 36., 1., 70., "Film back width (mm). The image width fits it.");
     _vAperture = makeDouble(this, fr, "vaperture", "vert aperture", 1, 24., 1., 70., "Film back height (mm), kept for export: the image height follows the format.");
-    _near = makeDouble(this, fr, "near", "clipping near", 1, 0.1, 0.001, 10.);
-    _far = makeDouble(this, fr, "far", "clipping far", 1, 10000., 10., 100000.);
+    _near = makeDouble(this, fr, "near", "clipping near", 1, 0.1, 0.001, 10., "Nothing closer than this is seen (scene units).");
+    _far = makeDouble(this, fr, "far", "clipping far", 1, 10000., 10., 100000., "Nothing farther than this is seen (scene units).");
     KnobGroupPtr win = makeGroup(this, page, "window", "Window", true);
     _winTranslate = makeDouble(this, win, "win_translate", "translate", 2, 0., -1., 1., "Shifts the image (1 = half the frame).");
     _winScale = makeDouble(this, win, "win_scale", "scale", 2, 1., 0.1, 4., "Zooms the image (2 = shows twice the area).");
@@ -1300,7 +1342,7 @@ Solv3DCamera::initializeKnobs()
                               "Weights the samples toward the start (negative) or the end (positive) of the shutter. Stored and exported.");
     KnobGroupPtr dof = makeGroup(this, page, "dof", "Depth of Field", true);
     _focusDist = makeDouble(this, dof, "focal_point", "focal distance", 1, 2., 0.1, 100., "Distance in focus (stored with the camera and exported).");
-    _fStop = makeDouble(this, dof, "fstop", "f-stop", 1, 16., 0.7, 32.);
+    _fStop = makeDouble(this, dof, "fstop", "f-stop", 1, 16., 0.7, 32., "Opening of the lens: lower = more blur in front of and behind the focal distance (ScanlineRender: depth of field, DeepDefocus: use camera).");
     KnobGroupPtr ld = makeGroup(this, page, "lens_distortion", "Lens Distortion", false);
     _distEnabled = makeBool(this, ld, "lens_distortion_enabled", "enable", false,
                             "Distorts the ScanlineRender output like a real lens (ScanlineRender 'apply lens distortion' on).");
@@ -1315,9 +1357,9 @@ Solv3DCamera::initializeKnobs()
     KnobGroupPtr par = makeGroup(this, pos, "parent_xform", "Local Parent Xform", true);
     _parentSync = makeBool(this, par, "parent_xform_sync", "parent xform sync", true,
                            "On: the parent transform below is applied above the local transform. Off: ignored.");
-    _parentT = makeDouble(this, par, "parent_translate", "parent translate", 3, 0., -10., 10.);
+    _parentT = makeDouble(this, par, "parent_translate", "parent translate", 3, 0., -10., 10., "Position of the parent.");
     _parentR = makeDouble(this, par, "parent_rotate", "parent rotate", 3, 0., -180., 180., "Degrees, in the rotation order below.");
-    _parentS = makeDouble(this, par, "parent_scale", "parent scale", 3, 1., 0., 4.);
+    _parentS = makeDouble(this, par, "parent_scale", "parent scale", 3, 1., 0., 4., "Size of the parent.");
     _look.create(this, pos, 0);
     makeDivider(this, pos, "xform_divider");
     _xf.create(this, pos, 4);
@@ -1344,6 +1386,7 @@ Solv3DCamera::initializeKnobs()
                            "Read the camera from a .usd / .usda / .usdc / .usdz, .abc or .fbx file.");
     KnobFilePtr f = AppManager::createKnob<KnobFile>( this, std::string("file path") );
     f->setName("import_file");
+    f->setHintToolTip( std::string("The file with the camera.") );
     f->setAnimationEnabled(false);
     f->setAddNewLine(false);
     io->addKnob(f);
@@ -1803,7 +1846,7 @@ Solv3DVanishingCamera::initializeKnobs()
     KnobGroupPtr res = makeGroup(this, vp, "result", "Result", true);
     _rFocal = makeDouble(this, res, "focal", "focal length", 1, 35., 5., 200., "mm (solved)");
     _rVAperture = makeDouble(this, res, "vaperture", "vert aperture", 1, 24., 1., 70., "mm (film back width / plate aspect)");
-    _rTranslate = makeDouble(this, res, "translate", "translate", 3, 0., -10., 10.);
+    _rTranslate = makeDouble(this, res, "translate", "translate", 3, 0., -10., 10., "Position of the solved camera.");
     _rRotate = makeDouble(this, res, "rotate", "rotate", 3, 0., -180., 180., "Degrees, rotation order XYZ.");
     KnobDoublePtr rk[4] = { _rFocal.lock(), _rVAperture.lock(), _rTranslate.lock(), _rRotate.lock() };
     for (int i = 0; i < 4; ++i) {
@@ -3389,6 +3432,7 @@ Solv3DWriteGeo::initializeKnobs()
                         "USD: the frames written as animation. Splats: one numbered file per frame. Alembic always writes the current frame.");
     KnobIntPtr fi = AppManager::createKnob<KnobInt>( this, std::string("first") );
     fi->setName("first_frame");
+    fi->setHintToolTip( std::string("First frame to write (custom range).") );
     fi->setDefaultValue(1);
     fi->disableSlider();
     fi->setAddNewLine(false);
@@ -3396,12 +3440,14 @@ Solv3DWriteGeo::initializeKnobs()
     _first = fi;
     KnobIntPtr la = AppManager::createKnob<KnobInt>( this, std::string("last") );
     la->setName("last_frame");
+    la->setHintToolTip( std::string("Last frame to write (custom range).") );
     la->setDefaultValue(100);
     la->disableSlider();
     page->addKnob(la);
     _last = la;
     KnobButtonPtr w = AppManager::createKnob<KnobButton>( this, std::string("write") );
     w->setName("write");
+    w->setHintToolTip( std::string("Writes the file now. A file with this name is replaced.") );
     page->addKnob(w);
     _write = w;
 }
@@ -3562,12 +3608,14 @@ Solv3DProject3D::initializeKnobs()
     _crop = crop;
     KnobBoolPtr uh = AppManager::createKnob<KnobBool>( this, std::string("frame hold") );
     uh->setName("use_frame_hold");
+    uh->setHintToolTip( std::string("The projection camera stands still at the frame next to it: for a painting made on one frame.") );
     uh->setDefaultValue(false);
     uh->setAddNewLine(false);
     page->addKnob(uh);
     _useHold = uh;
     KnobIntPtr fh = AppManager::createKnob<KnobInt>( this, std::string("") );
     fh->setName("frame_hold");
+    fh->setHintToolTip( std::string("Frame of the projection camera (frame hold).") );
     fh->setDefaultValue(1001);
     fh->disableSlider();
     page->addKnob(fh);
@@ -4590,7 +4638,7 @@ Solv3DHDRILight::initializeKnobs()
     col->setHintToolTip( std::string("Tints the environment.") );
     page->addKnob(col);
     _color = col;
-    _intensity = makeDouble(this, page, "intensity", "intensity", 1, 1., 0., 10.);
+    _intensity = makeDouble(this, page, "intensity", "intensity", 1, 1., 0., 10., "Brightness: multiplies the environment.");
     _exposure = makeDouble(this, page, "exposure", "exposure", 1, 0., -5., 5., "Brightness in stops (+1 = twice as bright).");
     _saturation = makeDouble(this, page, "saturation", "saturation", 1, 1., 0., 2., "Colour of the light: 0 = grey, 1 = as in the image.");
     _diffuse = makeDouble(this, page, "diffuse", "diffuse", 1, 1., 0., 2., "Amount of diffuse (soft) light.");
@@ -5562,7 +5610,7 @@ Solv3DParticles::initializeKnobs()
     };
     const char* times = "Times something between these two.";
     random(eSizeSpan, page, "size_random", "size random", times, 1. - d.sizeVary, 1. + d.sizeVary, 0., 3.);
-    num(eOpacity, page, "opacity", "opacity", "", d.opacity, 0., 1., true);
+    num(eOpacity, page, "opacity", "opacity", "How much they cover. 0 = not seen.", d.opacity, 0., 1., true);
     random(eOpacitySpan, page, "opacity_random", "opacity random", times, 1., 1., 0., 1.);
 
     KnobGroupPtr g = makeGroup(this, page, "motion", "motion", true);
@@ -5626,7 +5674,7 @@ Solv3DParticles::initializeKnobs()
     random(eValueSpan, g, "value_random", "value random", times, 1. - d.colourVary, 1. + d.colourVary, 0., 2.);
     num(eGlow, g, "glow", "glow", "0 = they cover what is behind them (ash, snow). 1 = they only add light (sparks).", d.glow, 0., 1., true);
     num(eLit, g, "lit", "lit by the scene", "0 = the colours as they are. 1 = the colours times the lights of the scene, with their shadows.", 0., 0., 1., true);
-    num(eFlicker, g, "flicker", "flicker", "", d.flicker, 0., 1., true);
+    num(eFlicker, g, "flicker", "flicker", "How much their brightness goes up and down. 0 = steady.", d.flicker, 0., 1., true);
     num(eShutter, g, "motion_blur", "motion blur", "How long the shutter is open, in frames. When the motion blur of ScanlineRender is on, its own shutter is used instead.", 0.5, 0., 2., true);
     num(eStreak, g, "streak", "streak", "Makes them longer the way they fly (frames), without getting weaker: rain, sparks.", d.streak, 0., 2., true);
     KnobBoolPtr cast = makeBool(this, g, "cast_shadow", "cast shadow", false, "Thick clouds of them (smoke) throw shadows. Needs a light with shadows on.");
@@ -5721,7 +5769,7 @@ Solv3DParticles::initializeKnobs()
                           "The collide input can be animated and can change its shape: a character, a car. Around the camera nothing falls below a roof then.");
     const char* hi[4] = { "bounce", "slide", "stick", "disappear" };
     _hit = makeChoice(this, g, "on_hit", "on hit", std::vector<std::string>(hi, hi + 4), 0, "What they do. stick: they go along with what they lie on (snow). disappear: for rain, with a splash.");
-    num(eGround, g, "ground_height", "ground height", "", 0., -100., 100., false, false);
+    num(eGround, g, "ground_height", "ground height", "Height of the ground (y, scene units).", 0., -100., 100., false, false);
     num(eBounce, g, "bounce", "bounce", "Part of the speed that is left.", 0.4, 0., 1., true, false);
     num(eFriction, g, "friction", "friction", "How much the surface slows them down.", 0.3, 0., 1., true, false);
     num(eSplash, g, "splash", "splash", "How many drops fly off where a particle hits something for the first time. 0 = none. They look like the particle.", 0., 0., 20., true, false);

@@ -122,7 +122,7 @@ APFXToeFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXToeFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture to change.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Toe");

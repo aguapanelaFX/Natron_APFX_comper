@@ -377,7 +377,7 @@ APFXVignetteFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXVignetteFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setSupportsTiles(true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture to change.")->setSupportsTiles(true);
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false)->setSupportsTiles(true);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Vignette");

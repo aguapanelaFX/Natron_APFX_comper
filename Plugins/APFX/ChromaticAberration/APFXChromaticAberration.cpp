@@ -323,12 +323,13 @@ APFXChromaticAberrationFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXChromaticAberrationFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture that gets the colour fringes.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("ChromaticAberration");
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("preset");
+        p->setHint("A starting point for the kind of lens: sets the values below. Change what you like afterwards.");
         p->setLabel("preset");
         for (int i = 0; i < kNbPresets; ++i) {
             p->appendOption(kPresets[i].label);
@@ -383,6 +384,7 @@ APFXChromaticAberrationFactory::describeInContext(ImageEffectDescriptor& desc, C
     for (int c = 0; c < 3; ++c) {
         {
             Double2DParamDescriptor* p = desc.defineDouble2DParam(std::string("translate") + ch[c]);
+            p->setHint("Moves this channel, in pixels.");
             p->setLabel(std::string(nm[c]) + " translate");
             p->setDoubleType(eDoubleTypeXY);
             p->setDefault(0., 0.);
@@ -391,6 +393,7 @@ APFXChromaticAberrationFactory::describeInContext(ImageEffectDescriptor& desc, C
         }
         {
             Double2DParamDescriptor* p = desc.defineDouble2DParam(std::string("scale") + ch[c]);
+            p->setHint("Scales this channel around the optical centre.");
             p->setLabel(std::string(nm[c]) + " scale");
             p->setDefault(1., 1.);
             p->setDisplayRange(0.95, 0.95, 1.05, 1.05);
@@ -398,6 +401,7 @@ APFXChromaticAberrationFactory::describeInContext(ImageEffectDescriptor& desc, C
         }
         {
             DoubleParamDescriptor* p = desc.defineDoubleParam(std::string("rotate") + ch[c]);
+            p->setHint("Turns this channel around the optical centre, in degrees.");
             p->setLabel(std::string(nm[c]) + " rotate");
             p->setDefault(0.);
             p->setDisplayRange(-2., 2.);

@@ -362,6 +362,7 @@ APFXVectorBlendFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The clip to steady or clean.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);
@@ -371,6 +372,7 @@ APFXVectorBlendFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
     }
     {
         ClipDescriptor* c = desc.defineClip("Matte");
+        c->setHint("Where the motion is measured (matte: inside or outside).");
         c->setLabel("matte");
         c->addSupportedComponent(ePixelComponentAlpha);
         c->addSupportedComponent(ePixelComponentRGBA);

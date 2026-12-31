@@ -334,8 +334,8 @@ APFXPMatteFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXPMatteFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setSupportsTiles(true);
-    APFXOfx::defineRGBAClip(desc, "Position", true)->setSupportsTiles(true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture that gets the matte.")->setSupportsTiles(true);
+    APFXOfx::defineRGBAClip(desc, "Position", true, "World position pass (red, green, blue = x, y, z). Without it the source is read as the position.")->setSupportsTiles(true);
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false)->setSupportsTiles(true);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("PMatte");
@@ -368,6 +368,7 @@ APFXPMatteFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     {
         Double3DParamDescriptor* p = desc.defineDouble3DParam("scale");
         p->setLabel("scale");
+        p->setHint("Size of the shape along its own x, y and z.");
         p->setDefault(1., 1., 1.);
         p->setDisplayRange(0., 0., 0., 10., 10., 10.);
         page->addChild(*p);

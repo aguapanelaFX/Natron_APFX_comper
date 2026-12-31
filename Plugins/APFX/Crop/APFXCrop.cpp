@@ -455,6 +455,7 @@ APFXCropFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The picture to crop.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);

@@ -1,0 +1,32 @@
+{%- extends "basic/layout.html" %}
+{# SOLVFX manual. The body tag has a class on purpose: the help server of the application adds its own header to a plain one. #}
+{%- block htmltitle %}<meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title|striptags|e }} - SOLVFX</title>
+<script>try{var t=localStorage.getItem('sv-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>{% endblock %}
+{%- block body_tag %}<body class="sv{% if pagename == master_doc %} home{% endif %}">{% endblock %}
+{%- block header %}
+<header class="sv-top">
+  <button class="sv-burger" aria-label="menu"><i></i><i></i><i></i></button>
+  <a class="sv-logo" href="{{ pathto(master_doc) }}"><img src="{{ pathto('_static/solvfx_logo.png', 1) }}" alt="SOLVFX"></a>
+  <form class="sv-search" action="{{ pathto('search') }}" method="get"><input type="search" name="q" placeholder="search" aria-label="search"><kbd>/</kbd></form>
+  <button class="sv-theme" title="dark / light">light</button>
+</header>
+{% endblock %}
+{%- block relbar1 %}{% endblock %}
+{%- block relbar2 %}{% endblock %}
+{%- block content %}
+<div class="sv-page">
+  <nav class="sv-side">{{ toctree(maxdepth=2, collapse=True, includehidden=True, titles_only=True) }}</nav>
+  <main class="sv-main body" role="main">
+    {% block body %}{% endblock %}
+    {%- if pagename != master_doc and (prev or next) %}
+    <div class="sv-next">
+      {%- if prev %}<a class="p" href="{{ prev.link|e }}"><small>previous</small>{{ prev.title }}</a>{% else %}<span></span>{% endif %}
+      {%- if next %}<a class="n" href="{{ next.link|e }}"><small>next</small>{{ next.title }}</a>{% endif %}
+    </div>
+    {%- endif %}
+    <footer>SOLVFX by AGUAPANELA FX. Manual based on the Natron manual, <a href="{{ pathto('solvfx/about') }}">CC BY-SA 4.0</a>.</footer>
+  </main>
+  {%- if display_toc and pagename != master_doc %}<aside class="sv-toc"><b>on this page</b>{{ toc }}</aside>{% endif %}
+</div>
+{% endblock %}
+{%- block footer %}<script src="{{ pathto('_static/solvfx.js', 1) }}"></script>{% endblock %}

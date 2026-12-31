@@ -220,7 +220,7 @@ DespillProFactory::describe(ImageEffectDescriptor& desc)
 void
 DespillProFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The keyed picture, or the plate, with the colour spill.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("DespillPro");
@@ -320,7 +320,7 @@ DespillToColourFactory::describe(ImageEffectDescriptor& desc)
 void
 DespillToColourFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The keyed picture, or the plate, with the colour spill.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("DespillToColour");
@@ -513,9 +513,9 @@ DespillVectorFactory::describe(ImageEffectDescriptor& desc)
 void
 DespillVectorFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setLabels("fg", "fg", "fg");
-    APFXOfx::defineRGBAClip(desc, "Plate", true)->setLabels("c", "c", "c");
-    APFXOfx::defineRGBAClip(desc, "Bg", true)->setLabels("bg", "bg", "bg");
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The keyed picture, or the plate, with the colour spill.")->setLabels("fg", "fg", "fg");
+    APFXOfx::defineRGBAClip(desc, "Plate", true, "Clean screen (DifScreenColour): the screen colour is read from it for every pixel. For uneven screens.")->setLabels("c", "c", "c");
+    APFXOfx::defineRGBAClip(desc, "Bg", true, "The new background: its blurred colours can take the place of the spill.")->setLabels("bg", "bg", "bg");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Despill");

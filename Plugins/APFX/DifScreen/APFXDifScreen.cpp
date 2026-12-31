@@ -151,7 +151,7 @@ APFXDifScreenColourFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXDifScreenColourFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setLabels("1", "1", "1");
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The green or blue screen plate.")->setLabels("1", "1", "1");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     PageParamDescriptor* page = desc.definePageParam("DifScreenColour");
     // same controls and order as the usual IBK-style colour node: screen type, size, darks, lights | erode | patch black
@@ -422,9 +422,9 @@ void
 APFXDifScreenKeyFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     // inputs fg / c / bg (clip names stay Source / Plate / Bg for old projects)
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setLabels("fg", "fg", "fg");
-    APFXOfx::defineRGBAClip(desc, "Plate", true)->setLabels("c", "c", "c");
-    APFXOfx::defineRGBAClip(desc, "Bg", true)->setLabels("bg", "bg", "bg");
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The green or blue screen plate.")->setLabels("fg", "fg", "fg");
+    APFXOfx::defineRGBAClip(desc, "Plate", true, "The clean screen made by DifScreenColour.")->setLabels("c", "c", "c");
+    APFXOfx::defineRGBAClip(desc, "Bg", true, "The new background: only used by \"use bkg luminance\" and \"use bkg chroma\". Merge it yourself.")->setLabels("bg", "bg", "bg");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     PageParamDescriptor* page = desc.definePageParam("DifScreenKey");
     // no channels row (like Nuke's IBKGizmo)

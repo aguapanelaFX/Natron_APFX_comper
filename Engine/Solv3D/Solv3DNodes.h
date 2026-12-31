@@ -179,6 +179,7 @@ public:
     virtual int getMajorVersion() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 1; }
     virtual int getMinorVersion() const OVERRIDE FINAL WARN_UNUSED_RETURN { return 0; }
     virtual void getPluginGrouping(std::list<std::string>* grouping) const OVERRIDE;
+    virtual std::string getInputHint(int i) const OVERRIDE WARN_UNUSED_RETURN;
     virtual void addAcceptedComponents(int inputNb, std::list<ImagePlaneDesc>* comps) OVERRIDE;
     virtual void addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const OVERRIDE FINAL;
     virtual RenderSafetyEnum renderThreadSafety() const OVERRIDE WARN_UNUSED_RETURN { return eRenderSafetyFullySafeFrame; }

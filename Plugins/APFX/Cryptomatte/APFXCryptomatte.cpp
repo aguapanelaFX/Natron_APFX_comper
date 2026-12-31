@@ -921,6 +921,7 @@ APFXCryptomatteFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The render with the Cryptomatte layers (a Read of the EXR).");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->setSupportsTiles(true);

@@ -1272,11 +1272,12 @@ group(ImageEffectDescriptor& desc, PageParamDescriptor* page, const char* name, 
 void
 APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, true, "The plate they are put over. Without it: on black.");
     for (int i = -1; i <= P::kSprites; ++i) {
         const std::string number( 1, (char)( '0' + std::max(0, i) ) );
         ClipDescriptor* c = desc.defineClip(i < 0 ? std::string("Matte") : i == 0 ? std::string("Collide") : "Image" + number);
         c->setLabel(i < 0 ? std::string("matte") : i == 0 ? std::string("collide") : "img" + number);
+        c->setHint(i < 0 ? "Where they are born: its alpha (emit from: matte or matte edges)." : i == 0 ? "What they hit: its alpha, moving or not (collide with)." : "Your own picture for the particles (shape: image). Every particle takes one of the connected ones.");
         if (i <= 0) { c->addSupportedComponent(ePixelComponentAlpha); }
         c->addSupportedComponent(ePixelComponentRGBA);
         c->setTemporalClipAccess(true);
@@ -1328,7 +1329,7 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
     const char* times = "Times something between these two.";
     APFXOfx::defineDouble(desc, page, "size", "size", "Radius in pixels.", d.size, 0., 60., 0., 1e5);
     random(0, "sizeRandom", "size random", times, 1. - d.sizeVary, 1. + d.sizeVary, 0., 3.);
-    APFXOfx::defineDouble(desc, page, "opacity", "opacity", "", d.opacity, 0., 1., 0., 100.);
+    APFXOfx::defineDouble(desc, page, "opacity", "opacity", "How much they cover. 0 = not seen.", d.opacity, 0., 1., 0., 100.);
     random(0, "opacityRandom", "opacity random", times, 1., 1., 0., 1.);
     APFXOfx::divider( choice(desc, page, "output", "output", "particles only: on black with alpha, to merge or grade them.", { "over the source", "particles only" }) );
 
@@ -1390,7 +1391,7 @@ APFXParticles2DFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
     num("value", "value", "Brightness.", 1., 0., 2., 0., 1e6);
     random(g, "valueRandom", "value random", times, 1. - d.colourVary, 1. + d.colourVary, 0., 2.);
     num("glow", "glow", "0 = they cover what is behind them (ash, snow). 1 = they only add light (sparks).", d.glow, 0., 1., 0., 1.);
-    num("flicker", "flicker", "", d.flicker, 0., 1., 0., 1.);
+    num("flicker", "flicker", "How much their brightness goes up and down. 0 = steady.", d.flicker, 0., 1., 0., 1.);
     num("defocus", "defocus", "Out of focus blur (pixels). Whole frame: grows with the distance from the focus.", d.defocus * 20., 0., 60., 0., 1e5);
     num("focus", "focus", "Whole frame: what is sharp. 0 = near, 1 = far.", 0., 0., 1., 0., 1.);
     num("shutter", "motion blur", "How long the shutter is open, in frames. 0.5 = 180 degrees.", 0.5, 0., 2., 0., 100.);

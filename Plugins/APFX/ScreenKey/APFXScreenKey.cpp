@@ -772,6 +772,7 @@ APFXScreenKeyFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The plate, or the generated clip, in front of the screen.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->setTemporalClipAccess(true);
@@ -779,6 +780,7 @@ APFXScreenKeyFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum
     }
     {
         ClipDescriptor* c = desc.defineClip("Plate");
+        c->setHint("A clean picture of the screen without the subject (clean plate: plate).");
         c->setLabel("plate");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
@@ -790,6 +792,7 @@ APFXScreenKeyFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum
     for (int i = 0; i < 2; ++i) {
         ClipDescriptor* c = desc.defineClip(mn[i]);
         c->setLabel(i == 0 ? "inside" : "outside");
+        c->setHint(i == 0 ? "What is always solid (white)." : "What is always clear (white): lamps, stands, the end of the screen.");
         c->addSupportedComponent(ePixelComponentAlpha);
         c->addSupportedComponent(ePixelComponentRGBA);
         c->setSupportsTiles(false);

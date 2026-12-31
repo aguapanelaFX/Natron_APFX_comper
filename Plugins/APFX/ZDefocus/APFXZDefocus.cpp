@@ -360,13 +360,14 @@ APFXZDefocusFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXZDefocusFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
-    APFXOfx::defineRGBAClip(desc, "Depth", true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture, premultiplied.");
+    APFXOfx::defineRGBAClip(desc, "Depth", true, "The depth pass. Without it the source is read.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("ZDefocus");
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("depthChannel");
+        p->setHint("Channel of the depth input that holds the depth.");
         p->setLabel("depth channel");
         p->appendOption("red");
         p->appendOption("green");

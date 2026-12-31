@@ -479,6 +479,7 @@ APFXRetimeFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The clip to retime.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);

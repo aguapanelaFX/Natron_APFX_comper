@@ -213,7 +213,7 @@ SolvRotoNode::getPluginLabel() const
 std::string
 SolvRotoNode::getPluginDescription() const
 {
-    return "Roto with planar tracking (Mocha / Silhouette basics): select shapes, track them forward / backward on the plate "
+    return "Roto with planar tracking: select shapes, track them forward / backward on the plate "
            "connected to Bg; the shapes follow the surface (baked keyframes). Shapes in a layer named \"exclude\" mask out occluders. "
            "The blue surface shows where a corner pin / trackers will land. Export: CornerPin2D, Transform (linked or baked), Tracker.";
 }

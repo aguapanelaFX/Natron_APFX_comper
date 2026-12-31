@@ -1,49 +1,67 @@
 .. _solvfx-interface:
 
-Interface
-=========
+The window
+==========
 
-Layout
-------
+.. drawing:: interface
 
-The default layout has the Viewer on the left and the Node Graph over Progress, Curve Editor and
-Dope Sheet on the right. A layout file set in the preferences wins over the built-in one.
+   1 toolbar with all nodes, 2 viewer, 3 player and timeline, 4 Node Graph, 5 properties
+
+Hotkeys follow the mouse: the window under the cursor gets the key. :kbd:`Space` makes that window full size and back.
 
 Node Graph
 ----------
 
-- Nodes are flat rectangles coloured by category (Color, Filter, Merge, Transform, Draw, Keyer,
-  Channel, Time, 3D, Other); the Viewer node is a pill. Selected nodes get a yellow outline,
-  disabled nodes a dark cross, nodes in error a red outline and an ``ERROR`` label.
-- **Drag a node onto a pipe** to insert it. A Dot, or a Merge with only A connected, joins the
-  stream (the pipe goes into B / the main input). Hold Ctrl to skip inserting.
-- **Stamps** (F10): select a node to create an Anchor under it; select an Anchor or a Stamp to
-  create a Stamp linked to it. Right-click a Stamp to go to its anchor or reconnect it.
-- Node thumbnails are grabbed once; right-click > *Refresh thumbnails* updates them.
-- The grid (dotted, 110 x 44) is also the snap grid.
+.. nodes:: Colours show the kind of node. Masks go in from the side.
+
+   a: Read image 0,0
+   b: ColorCorrect color 0,1
+   c: Blur filter 0,2
+   d: Merge merge 0,3
+   e: Transform transform 1,1
+   f: Read image 1,0
+   g: Roto draw -1.2,2
+   h: Keyer keyer 1,2
+   i: Write write 0,4
+   a > b
+   b > c
+   c > d.B
+   f > e
+   e > h
+   h > d.A
+   g > c.mask
+   d > i
+
+- **Drag a node onto a pipe** to put it in. A Dot, or a Merge with only A connected, goes in on its B side. Hold
+  :kbd:`Ctrl` to move without joining.
+- **Merge** puts A over B. Keep B as the main line of the comp: a disabled Merge then lets B through.
+- **Connect fast**: select two nodes or more and press :kbd:`Y`. The first one selected gets the others: B first, then A.
+- **Stamps** (:kbd:`F10`): make an Anchor under a node, then Stamps from the Anchor. A Stamp brings the picture to any
+  place without a long pipe. Right-click a Stamp to go to its Anchor.
+- A selected node has a yellow outline, a disabled one a dark cross, one with a problem a red outline and ``ERROR``.
+- *Render > Show Node Timings* (:kbd:`Shift+F2`) writes on every node how long it took.
 
 Properties
 ----------
 
-- Properties open in floating windows when the Properties dock is closed (Esc or X closes them).
-- Each row has a label column, value field, slider, then colour swatch, colour wheel,
-  ``4`` (split the channels) and the curve (animation) button. Panels stretch with their width.
-- Labels are lowercase; checkbox text comes after the box.
-- The bottom block of most nodes is ``mask`` / ``(un)premult by`` / ``mix``.
+- Double-click a node, or select it and press :kbd:`Return`, to open its panel.
+- Type ``=`` in a field to write an expression.
+- :kbd:`Alt` + click a field to set a key at the current frame.
+- The small curve button next to a value opens the animation menu: keys, curve editor, expressions, links, import and
+  export of values.
+- Most nodes end with the same block: *mask*, *(un)premult by*, *mix*.
 
-Parameter fields
-----------------
+================= =========================
+Field colour      Meaning
+================= =========================
+brown             animated
+orange            a key on this frame
+teal              an expression
+purple            linked to another value
+================= =========================
 
-- Type ``=`` in a field to open the expression editor (Python expressions).
-- Alt+click a field to set a key at the current frame.
-- Field colours: animated (brown), on a key (orange), expression (teal), linked (purple).
-- The curve button (and right-click) opens the animation menu: set / delete key, no animation,
-  set to default, curve editor, dope sheet, expressions, interpolation, link, copy / paste, and
-  the **File** (import / export values as text), **Edit** (generate keys, move, reverse, negate)
-  and **Predefined** (loop, ping-pong, reverse, hold, random) submenus.
+Curve Editor and Dope Sheet
+---------------------------
 
-Menus and dialogs
------------------
-
-Menus have rounded corners and a muted orange highlight; shortcuts are shown on the right.
-Dialogs use an orange default button.
+Animated values show up in both. Change the shape of the selected keys with one key: :kbd:`Z` smooth, :kbd:`L` linear,
+:kbd:`K` constant, :kbd:`H` flat, :kbd:`C` cubic, :kbd:`X` break.

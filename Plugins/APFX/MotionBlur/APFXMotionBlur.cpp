@@ -339,10 +339,11 @@ APFXMotionBlurFactory::describe(ImageEffectDescriptor& desc)
 }
 
 static void
-optionalClip(ImageEffectDescriptor& desc, const char* name, const char* label)
+optionalClip(ImageEffectDescriptor& desc, const char* name, const char* label, const char* hint)
 {
     ClipDescriptor* c = desc.defineClip(name);
     c->setLabel(label);
+    c->setHint(hint);
     c->addSupportedComponent(ePixelComponentRGBA);
     c->addSupportedComponent(ePixelComponentRGB);
     c->addSupportedComponent(ePixelComponentAlpha);
@@ -371,10 +372,10 @@ choice(ImageEffectDescriptor& desc, PageParamDescriptor* page, const char* name,
 void
 APFXMotionBlurFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setTemporalClipAccess(true);
-    optionalClip(desc, "Vectors", "vectors");
-    optionalClip(desc, "Plate", "plate");
-    optionalClip(desc, "Depth", "depth");
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture that gets the blur.")->setTemporalClipAccess(true);
+    optionalClip(desc, "Vectors", "vectors", "A motion pass of a render, or files written from MotionVectors (motion from: vectors input).");
+    optionalClip(desc, "Plate", "plate", "The motion is measured here instead: a still element gets the blur of the shot.");
+    optionalClip(desc, "Depth", "depth", "What is in front where two motions meet, for renders (in front: depth input).");
     APFXOfx::defineMaskClip(desc);
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectOutputClipName);

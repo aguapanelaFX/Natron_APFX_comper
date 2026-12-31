@@ -1,0 +1,90 @@
+The 3D scene
+============
+
+.. container:: lead
+
+   3D nodes work like picture nodes: geometry goes down the pipe, ScanlineRender turns it into a picture.
+
+.. nodes:: A scene with one object, a light and the camera of the shot.
+
+   geo: ReadGeo 3d 0,0 "or Card, Cube, Sphere"
+   mat: AssignMaterial 3d 0,1
+   m: BasicMaterial 3d -1.3,0
+   scene: Scene 3d 0,2
+   light: DirectLight 3d -1.3,1.2
+   render: ScanlineRender 3d 0,3.2
+   cam: Camera 3d 1.4,2.4
+   bg: Read image -1.5,3.2
+   geo > mat
+   m > mat.mat
+   mat > scene
+   light > scene
+   scene > render.obj/scn
+   cam > render.cam
+   bg > render.bg
+
+Move around
+-----------
+
+.. drawing:: handles
+
+   The handles and the most used keys
+
+- :kbd:`Tab` over the viewer changes between 2D and 3D. The menu at its top right has all views.
+- :kbd:`Alt` + drag: left turns, middle moves, right goes closer. The wheel goes closer too.
+- **Snap**: hold :kbd:`X` (grid), :kbd:`C` (edges) or :kbd:`V` (points) while you drag. :kbd:`Shift+V` takes the middle of
+  a face.
+- 1 unit is 1 cm and Y is up. A person is about 170 units high. Lights, focus and particles count on this.
+
+What there is
+-------------
+
+============ ======================================================================================
+Menu         Nodes
+============ ======================================================================================
+Geometry     Card, Cube, Sphere, Cylinder, ReadGeo, WriteGeo, Normals, EditGeo, PointCloud,
+             Particles3D, SplatCrop, SplatGrade
+Transform    TransformGeo, Axis
+Camera       Camera, VanishingCamera, CameraTracker
+Lights       PointLight, Spotlight, DirectLight, AmbientLight, HDRILight
+Shading      BasicMaterial, MaterialX, AssignMaterial, Project3D
+Forces       ForceAttract, ForceVortex, ForceWind, ForceTurbulence, ForceDrag
+Render       Scene, ScanlineRender
+============ ======================================================================================
+
+Files
+-----
+
+**ReadGeo** reads ``.obj``, ``.fbx``, ``.abc``, ``.usd`` and :doc:`splats <splats>`. The panel shows everything in the file.
+*units: convert* makes centimetres of it. **Camera** reads cameras from USD, Alembic and FBX: *import from file*.
+**WriteGeo** writes USD, Alembic and splats.
+
+Light and shadow
+----------------
+
+- Shapes are not shaded at first (*lit* off): good for cards and paintings. Turn *lit* on, or give them a material.
+- **HDRILight** lights with a 360 picture and gives the reflections. This is the quickest way to match a place.
+- Shadows are off by default: turn on *cast shadows* in the light.
+- **Shadow catcher**: put a Card where the ground of the plate is and turn on *shadow catcher*. Only the shadow is
+  rendered, black with alpha, to go over the plate.
+
+A camera from one picture
+-------------------------
+
+**VanishingCamera** finds the camera of a still from straight lines.
+
+.. steps::
+
+   1. Connect the picture and turn on *draw lines*. Drag along edges that are parallel in reality: two on one axis, two on
+      another.
+   2. Tell every line its axis. Give one line *on axis* its real *length*: this sets the size of the scene.
+   3. Press *solve*. The *preview plane* must lie on the ground or the wall. Then press *create* for a Camera.
+
+Render
+------
+
+- *samples*: 1 while you work, 16 for clean edges, 64 for hard ones.
+- *motion blur samples*: 8 to 16 for most shots. *shutter* 0.5 is normal.
+- *depth of field*: is there, but :doc:`ZDefocus <tut-depth>` in 2D is faster to change.
+- **Rays** page: *scene reflections* (on) and ambient occlusion.
+- **AOVs** page: depth, position, normal, motion vectors, light and material passes for the comp.

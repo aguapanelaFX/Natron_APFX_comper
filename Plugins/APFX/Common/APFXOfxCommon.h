@@ -160,7 +160,7 @@ describeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const char* 
 }
 
 inline OFX::ClipDescriptor*
-defineRGBAClip(OFX::ImageEffectDescriptor& desc, const char* name, bool optional)
+defineRGBAClip(OFX::ImageEffectDescriptor& desc, const char* name, bool optional, const char* hint = "")
 {
     OFX::ClipDescriptor* c = desc.defineClip(name);
     c->addSupportedComponent(OFX::ePixelComponentRGBA);
@@ -168,6 +168,9 @@ defineRGBAClip(OFX::ImageEffectDescriptor& desc, const char* name, bool optional
     c->setSupportsTiles(false);
     c->setOptional(optional);
     c->setIsMask(false);
+    if (*hint) {
+        c->setHint(hint);
+    }
 
     return c;
 }
@@ -181,6 +184,7 @@ defineMaskClip(OFX::ImageEffectDescriptor& desc)
     m->setOptional(true);
     m->setSupportsTiles(false);
     m->setIsMask(true);
+    m->setHint("Limits the effect: full where it is white, nothing where it is black.");
 }
 
 inline void

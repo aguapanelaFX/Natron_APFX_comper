@@ -567,6 +567,10 @@ DocumentationManager::handler(QHttpRequest *req,
         resp->setHeader( QString::fromUtf8("Content-Type"), QString::fromUtf8("application/javascript; charset=utf-8") );
     } else if ( page.endsWith( QString::fromUtf8(".txt") ) ) {
         resp->setHeader( QString::fromUtf8("Content-Type"), QString::fromUtf8("text/plain; charset=utf-8") );
+    } else if ( page.endsWith( QString::fromUtf8(".svg") ) ) {
+        resp->setHeader( QString::fromUtf8("Content-Type"), QString::fromUtf8("image/svg+xml") );
+    } else if ( page.endsWith( QString::fromUtf8(".ttf") ) ) {
+        resp->setHeader( QString::fromUtf8("Content-Type"), QString::fromUtf8("font/ttf") );
     }
 
     // return result
@@ -600,6 +604,7 @@ DocumentationManager::parser(QString html,
     } else {
         menuHTML.append( QString::fromUtf8("<body role=\"document\">") );
     }
+    menuHTML.append( QString::fromUtf8("<script src=\"/_static/solvfx.js\"></script>") ); // SOLVFX: menu and search of the manual
     menuHTML.append( QString::fromUtf8("<div id=\"header\">"
                                        "<a href=\"/\"><div id=\"logo\"></div></a>") );
     menuHTML.append( QString::fromUtf8("<div id=\"search\">"

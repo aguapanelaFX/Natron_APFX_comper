@@ -386,6 +386,7 @@ APFXContactSheetFactory::describeInContext(ImageEffectDescriptor& desc, ContextE
         snprintf(n, sizeof(n), "%d", i + 1);
         ClipDescriptor* c = desc.defineClip(n);
         c->setLabel(n);
+        c->setHint("A picture for the sheet, in this order.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);

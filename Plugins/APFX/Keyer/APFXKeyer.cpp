@@ -163,12 +163,13 @@ rangeParam(ImageEffectDescriptor& desc, PageParamDescriptor* page, const char* n
 void
 APFXKeyerFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture the matte is made from.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Keyer");
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("operation");
+        p->setHint("What the matte is made from: brightness, one channel, saturation, the smallest or largest channel, or how much greener (bluer) than the other channels a pixel is.");
         p->setLabel("operation");
         p->appendOption("luminance key");
         p->appendOption("red keyer");

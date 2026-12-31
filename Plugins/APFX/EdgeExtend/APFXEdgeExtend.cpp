@@ -145,7 +145,7 @@ APFXEdgeExtendFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXEdgeExtendFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The keyed picture, premultiplied, with its alpha.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("EdgeExtend");

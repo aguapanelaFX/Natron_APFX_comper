@@ -156,6 +156,7 @@ APFXRemoveFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The picture with the layers.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);
@@ -180,6 +181,7 @@ APFXRemoveFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("channels");
+        p->setHint("The channels that are kept or removed.");
         p->setLabel("channels");
         p->appendOption("rgba");
         p->appendOption("rgb");

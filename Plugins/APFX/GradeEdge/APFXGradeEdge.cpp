@@ -390,16 +390,17 @@ textLine(ImageEffectDescriptor& desc, PageParamDescriptor* page, const char* nam
 void
 APFXGradeEdgeFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setLabel("Input");
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture with the alpha whose edge is graded.")->setLabel("Input");
     {
         ClipDescriptor* m = desc.defineClip("mask");
+        m->setHint("Limits the edge to a part of the picture (use mask).");
         m->addSupportedComponent(ePixelComponentAlpha);
         m->addSupportedComponent(ePixelComponentRGBA);
         m->setOptional(true);
         m->setSupportsTiles(false);
         m->setIsMask(true);
     }
-    APFXOfx::defineRGBAClip(desc, "BG", true);
+    APFXOfx::defineRGBAClip(desc, "BG", true, "Background that is added through the edge (use background).");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
 
     PageParamDescriptor* page = desc.definePageParam("User");

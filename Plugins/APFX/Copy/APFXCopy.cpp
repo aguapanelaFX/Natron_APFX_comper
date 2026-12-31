@@ -175,9 +175,11 @@ APFXCopyFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
     // B first: it is the main input (the one that passes through)
     ClipDescriptor* cb = desc.defineClip("B");
+    cb->setHint("The main picture: it goes through, with the copied channels in it.");
     cb->addSupportedComponent(ePixelComponentRGBA);
     cb->setSupportsTiles(true);
     ClipDescriptor* ca = desc.defineClip("A");
+    ca->setHint("The picture the channels are copied from.");
     ca->addSupportedComponent(ePixelComponentRGBA);
     ca->setSupportsTiles(true);
     ca->setOptional(true);
@@ -185,6 +187,7 @@ APFXCopyFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     co->addSupportedComponent(ePixelComponentRGBA);
     co->setSupportsTiles(true);
     ClipDescriptor* cm = desc.defineClip("Mask");
+    cm->setHint("Limits the effect: full where it is white, nothing where it is black.");
     cm->addSupportedComponent(ePixelComponentAlpha);
     cm->setOptional(true);
     cm->setSupportsTiles(true);

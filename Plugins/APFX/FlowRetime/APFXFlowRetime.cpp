@@ -669,6 +669,7 @@ APFXFlowRetimeFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnu
 {
     {
         ClipDescriptor* c = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+        c->setHint("The clip to retime.");
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);
@@ -678,6 +679,7 @@ APFXFlowRetimeFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnu
     }
     {
         ClipDescriptor* c = desc.defineClip("Matte");
+        c->setHint("Matte of the thing in front: it and the background get their own motion, for cleaner edges.");
         c->setLabel("matte");
         c->addSupportedComponent(ePixelComponentAlpha);
         c->addSupportedComponent(ePixelComponentRGBA);

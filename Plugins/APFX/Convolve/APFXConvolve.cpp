@@ -225,8 +225,8 @@ APFXConvolveFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXConvolveFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
-    APFXOfx::defineRGBAClip(desc, "Filter", true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The picture that is blurred with the filter.");
+    APFXOfx::defineRGBAClip(desc, "Filter", true, "The picture used as the blur shape: a bokeh, a star, a streak. Its centre is the centre of its format.");
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Convolve");

@@ -1222,11 +1222,12 @@ number(ImageEffectDescriptor& desc, PageParamDescriptor* page, const char* name,
 void
 APFXInpaintFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setTemporalClipAccess(true);
-    const char* names[3][2] = { { "Matte", "matte" }, { "Detail", "detail" }, { "CopyFrom", "copy from" } };
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The plate.")->setTemporalClipAccess(true);
+    const char* names[3][3] = { { "Matte", "matte", "What is removed: its alpha. Without it the alpha of the source is used. It has to cover the soft edge too." }, { "Detail", "detail", "Fine structure for the fill comes from this picture (detail above 0)." }, { "CopyFrom", "copy from", "White = where the texture may be copied from (fill: texture)." } };
     for (int i = 0; i < 3; ++i) {
         ClipDescriptor* c = desc.defineClip(names[i][0]);
         c->setLabel(names[i][1]);
+        c->setHint(names[i][2]);
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);

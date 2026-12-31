@@ -390,6 +390,7 @@ void
 APFXDefocusPluginFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum /*context*/)
 {
     ClipDescriptor* srcClip = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+    srcClip->setHint("The picture, premultiplied.");
     srcClip->addSupportedComponent(ePixelComponentRGBA);
     srcClip->setTemporalClipAccess(false);
     srcClip->setSupportsTiles(true);
@@ -400,6 +401,7 @@ APFXDefocusPluginFactory::describeInContext(ImageEffectDescriptor& desc, Context
     dstClip->setSupportsTiles(true);
 
     ClipDescriptor* maskClip = desc.defineClip("Mask");
+    maskClip->setHint("Limits the effect: full where it is white, nothing where it is black.");
     maskClip->addSupportedComponent(ePixelComponentAlpha);
     maskClip->setTemporalClipAccess(false);
     maskClip->setOptional(true);
@@ -433,7 +435,7 @@ APFXDefocusPluginFactory::describeInContext(ImageEffectDescriptor& desc, Context
     {
         DoubleParamDescriptor* p = desc.defineDoubleParam(kParamAspect);
         p->setLabel("aspect ratio");
-        p->setHint("Width / height of the bokeh: below 1 = tall ovals, above 1 = wide ovals (anamorphic look).");
+        p->setHint("Width / height of the bokeh: below 1 = tall ovals (anamorphic look), above 1 = wide ovals.");
         p->setDefault(1.);
         p->setRange(0.01, 100.);
         p->setDisplayRange(0.25, 4.);

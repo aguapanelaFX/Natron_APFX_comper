@@ -875,9 +875,9 @@ SolvDeepWrite::initializeKnobs()
     _file = f;
     _precision = makeChoice(this, page, "precision", "colour", list( { "16 bit half", "32 bit float" } ), 0, "Depths are always 32 bit.");
     _range = makeChoice(this, page, "frame_range", "frame range", list( { "current frame", "project range", "custom" } ), 0, "Frames to write.");
-    _first = makeInt(this, page, "first_frame", "first", 1, 1);
+    _first = makeInt(this, page, "first_frame", "first", 1, 1, "First frame to write (custom).");
     _first.lock()->setAddNewLine(false);
-    _last = makeInt(this, page, "last_frame", "last", 1, 100);
+    _last = makeInt(this, page, "last_frame", "last", 1, 100, "Last frame to write (custom).");
     _write = makeButton(this, page, "write", "write", "Writes the frames now. Files that exist are replaced.");
     KnobHelper* quiet[4] = { _precision.lock().get(), _range.lock().get(), _first.lock().get(), _last.lock().get() };
     for (KnobHelper* q : quiet) {
@@ -1242,13 +1242,13 @@ void
 SolvDeepReformat::initializeKnobs()
 {
     KnobPagePtr page = makePage(this, "DeepReformat");
-    _format = makeChoice(this, page, "to", "to", list( { "project format", "size" } ), 0, "", false);
+    _format = makeChoice(this, page, "to", "to", list( { "project format", "size" } ), 0, "New size: the format of the comp, or the width and height next to it.", false);
     _size = makeInt(this, page, "size", "", 2, 1920, "Width and height, with 'size'.");
     _size.lock()->setDefaultValue(1080, 1);
     _resize = makeChoice(this, page, "resize", "resize", list( { "none", "width", "height", "fit", "fill", "distort" } ), 1,
                          "none: pixels stay as they are. width / height: that side fits. fit: all of it is seen. fill: nothing stays empty. "
                          "distort: both sides fit.");
-    _centre = makeBool(this, page, "center", "center", true, "", false);
+    _centre = makeBool(this, page, "center", "center", true, "Puts the picture in the middle of the new format. Off: at the bottom left.", false);
     _flip = makeBool(this, page, "flip", "flip", false, "Upside down.", false);
     _flop = makeBool(this, page, "flop", "flop", false, "Left to right.");
 }
@@ -1324,13 +1324,13 @@ SolvDeepCrop::initializeKnobs()
 {
     KnobPagePtr page = makePage(this, "DeepCrop");
     _useFront = makeBool(this, page, "use_near", "near", true, "Takes away what is closer than this depth.", false);
-    _front = makeDouble(this, page, "near", "", 1, 0., 0., 1000.);
+    _front = makeDouble(this, page, "near", "", 1, 0., 0., 1000., "Depth, in the units of the file.");
     _useBack = makeBool(this, page, "use_far", "far", false, "Takes away what is farther than this depth.", false);
-    _back = makeDouble(this, page, "far", "", 1, 1000., 0., 1000.);
+    _back = makeDouble(this, page, "far", "", 1, 1000., 0., 1000., "Depth, in the units of the file.");
     _soft = makeDouble(this, page, "falloff", "falloff", 1, 0., 0., 100., "Depth over which the samples fade out past the limits, instead of a hard cut.");
     makeDivider(this, page, "box_divider");
     _useBox = makeBool(this, page, "use_box", "box", false, "Keeps only the pixels in the box: left, bottom, right, top.", false);
-    _box = makeInt(this, page, "box", "", 4, 0);
+    _box = makeInt(this, page, "box", "", 4, 0, "Left, bottom, right, top (pixels).");
     _box.lock()->setDefaultValue(1920, 2);
     _box.lock()->setDefaultValue(1080, 3);
     makeDivider(this, page, "outside_divider");
@@ -1412,13 +1412,13 @@ SolvDeepGrade::initializeKnobs()
     KnobPagePtr page = makePage(this, "DeepGrade");
     _gain = makeColor(this, page, "gain", "gain", 4, 1., "Multiplies the colour. Alpha: makes the samples more or less see-through.");
     _offset = makeColor(this, page, "offset", "offset", 4, 0., "Added to the colour.");
-    _gamma = makeColor(this, page, "gamma", "gamma", 4, 1., "");
-    _saturation = makeDouble(this, page, "saturation", "saturation", 1, 1., 0., 4., "");
+    _gamma = makeColor(this, page, "gamma", "gamma", 4, 1., "Above 1 brightens the midtones, below 1 darkens them.");
+    _saturation = makeDouble(this, page, "saturation", "saturation", 1, 1., 0., 4., "0 = grey, 1 = unchanged.");
     makeDivider(this, page, "mask_divider");
     _useMatte = makeBool(this, page, "use_matte", "deep matte", false, "Grades only the samples in this channel (made by DeepMatte).", false);
     _matte = makeString(this, page, "matte_channel", "", "matte", "Name of the channel.");
     _maskChannel = makeChoice(this, page, "mask_channel", "mask", list( { "red", "green", "blue", "alpha" } ), 3, "Channel of the mask input.");
-    _mix = makeDouble(this, page, "mix", "mix", 1, 1., 0., 1., "");
+    _mix = makeDouble(this, page, "mix", "mix", 1, 1., 0., 1., "0 = the samples as they came in, 1 = graded.");
 }
 
 SolvDeep::ImagePtr
@@ -1478,7 +1478,7 @@ SolvDeepMatte::initializeKnobs()
     _shape = makeChoice(this, page, "shape", "shape", list( { "sphere", "cube", "depth range", "object id" } ), 0,
                         "sphere, cube: placed with the transform below, 1 unit in every direction before the scale.");
     _falloff = makeDouble(this, page, "falloff", "falloff", 1, 0.5, 0., 1., "Soft part of the shape, from its border inwards. 0 = hard, 1 = down to the centre.");
-    _invert = makeBool(this, page, "invert", "invert", false, "");
+    _invert = makeBool(this, page, "invert", "invert", false, "The matte is outside of the shape.");
     _name = makeString(this, page, "channel", "channel", "matte", "Name of the channel that holds the matte.");
     _with = makeChoice(this, page, "with", "when it exists", list( { "replace", "add", "multiply" } ), 1,
                        "Several DeepMatte with the same channel: add = both shapes, multiply = only where they overlap.");
@@ -1718,7 +1718,7 @@ SolvDeepDefocus::initializeKnobs()
     makeDivider(this, page, "shape_divider");
     _blades = makeInt(this, page, "blades", "blades", 1, 0, "0 = round, 5 to 9 = shape of a lens iris.");
     _roundness = makeDouble(this, page, "roundness", "roundness", 1, 0., 0., 1., "Curved blades.");
-    _rotation = makeDouble(this, page, "rotation", "rotation", 1, 0., -180., 180., "");
+    _rotation = makeDouble(this, page, "rotation", "rotation", 1, 0., -180., 180., "Turns the blades (degrees).");
     _aspect = makeDouble(this, page, "aspect", "aspect", 1, 1., 0.25, 2., "Width of the blur against its height: 0.5 = anamorphic.");
 }
 

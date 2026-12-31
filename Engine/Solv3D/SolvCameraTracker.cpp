@@ -541,14 +541,14 @@ Solv3DCameraTracker::initializeKnobs()
     }
 
     KnobPagePtr op = makePage(this, "Output");
-    _oTranslate = makeDouble(this, op, "out_translate", "translate", 3, 0., -1000., 1000.);
+    _oTranslate = makeDouble(this, op, "out_translate", "translate", 3, 0., -1000., 1000., "Position of the solved camera (scene setup applied).");
     _oRotate = makeDouble(this, op, "out_rotate", "rotate", 3, 0., -180., 180., "Degrees, rotation order XYZ.");
     _oFocal = makeDouble(this, op, "out_focal", "focal length", 1, 35., 5., 200., "mm");
     _oHAperture = makeDouble(this, op, "out_haperture", "horiz aperture", 1, 36., 1., 70., "mm");
     _oVAperture = makeDouble(this, op, "out_vaperture", "vert aperture", 1, 24., 1., 70., "mm");
-    _oK1 = makeDouble(this, op, "out_k1", "lens k1", 1, 0., -0.5, 0.5);
-    _oK2 = makeDouble(this, op, "out_k2", "lens k2", 1, 0., -0.5, 0.5);
-    _oCenter = makeDouble(this, op, "out_lens_center", "lens centre", 2, 0., -0.15, 0.15);
+    _oK1 = makeDouble(this, op, "out_k1", "lens k1", 1, 0., -0.5, 0.5, "Solved lens distortion, first value. 0 = no distortion.");
+    _oK2 = makeDouble(this, op, "out_k2", "lens k2", 1, 0., -0.5, 0.5, "Solved lens distortion, second value: mostly seen in the corners.");
+    _oCenter = makeDouble(this, op, "out_lens_center", "lens centre", 2, 0., -0.15, 0.15, "Centre of the distortion, from the middle of the plate (units of half the plate width).");
     _oReadout = makeDouble(this, op, "out_readout", "rolling shutter", 1, 0., 0., 1., "Solved readout (0 = global shutter).");
     _oReadout.lock()->setEvaluateOnChange(false);
     _oReadout.lock()->setAllDimensionsEnabled(false);

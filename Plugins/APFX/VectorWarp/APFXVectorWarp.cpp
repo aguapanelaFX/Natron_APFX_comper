@@ -396,11 +396,12 @@ APFXVectorWarpFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXVectorWarpFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false)->setTemporalClipAccess(true);
-    const char* names[3][2] = { { "Plate", "plate" }, { "Vectors", "vectors" }, { "Matte", "matte" } };
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The paint or patch, with alpha, as it lies on the reference frame.")->setTemporalClipAccess(true);
+    const char* names[3][3] = { { "Plate", "plate", "The shot whose surface is followed." }, { "Vectors", "vectors", "Files written from MotionVectors. Not needed: without them the plate is measured." }, { "Matte", "matte", "Limits where the motion is measured, to keep other things out." } };
     for (int i = 0; i < 3; ++i) {
         ClipDescriptor* c = desc.defineClip(names[i][0]);
         c->setLabel(names[i][1]);
+        c->setHint(names[i][2]);
         c->addSupportedComponent(ePixelComponentRGBA);
         c->addSupportedComponent(ePixelComponentRGB);
         c->addSupportedComponent(ePixelComponentAlpha);

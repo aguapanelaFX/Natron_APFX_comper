@@ -1,56 +1,105 @@
-.. Natron documentation master file, created by
-   sphinx-quickstart on Tue Mar 29 18:02:16 2016.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
-.. for help on writing/extending this file, see the reStructuredText cheatsheet
-   http://github.com/ralsina/rst-cheatsheet/raw/master/rst-cheatsheet.pdf
+SOLVFX
+======
 
-SOLVFX documentation
-====================
+.. container:: lead
 
-SOLVFX is a node-based compositing application by AGUAPANELA FX, based on Natron. Start with the
-:ref:`solvfx-guide` for everything SOLVFX adds (interface, project folders, Roto and planar
-tracking, the APFX nodes); the Natron chapters below still describe the engine and most nodes.
+   Node-based compositing by AGUAPANELA FX: keying, roto and tracking, 3D, particles, deep pixels and
+   Gaussian splats in one node graph.
 
-The documentation is organized as follows:
+.. compare:: green.jpg comp.jpg
+   :labels: plate, comp
 
-- The :ref:`solvfx-guide` covers the SOLVFX interface, workflow and the APFX nodes.
+   Pull the line. ScreenKey for the matte, Despill for the colour, ZDefocus on the background: the pictures in this
+   manual were made with the real nodes.
 
-- The :ref:`user-guide` contains everything to get started with Natron, including tutorials.
-- The :ref:`reference-guide` contains the documentation about the user settings and environment variables for Natron, as well as the documentation for each node in Natron.
-- The :ref:`developers-guide` contains documentation about using the Python scripting language within Natron, and using the Natron command-line interface (a.k.a. NatronRenderer).
-- The :ref:`maintainers-guide` contains documentation for developers who want to contribute to Natron's own C++ source code: the global code design, the techniques used, the different modules and their function, a technical TODO list (including the Qt 6 migration plan), and a triage of the open issues.
+New here
+--------
 
-This documentation is also
-`available online <http://natron.readthedocs.io/en/rb-2.6/>`_
-and can be downloaded as a
-`PDF <https://readthedocs.org/projects/natron/downloads/pdf/rb-2.6/>`_,
-`HTML zip <https://readthedocs.org/projects/natron/downloads/htmlzip/rb-2.6/>`_
-or
-`ePub <https://readthedocs.org/projects/natron/downloads/epub/rb-2.6/>`_
-file.
+.. cards::
 
-This manual is maintained largely by volunteers.
+   solvfx/get-started | drawing:stream | From an empty window to a rendered file.
+   solvfx/interface | drawing:interface | Where everything is.
+   solvfx/shortcuts | drawing:handles | The keys, by window.
 
-The `Creative Commons Attribution-ShareAlike 4.0 International License (CC-BY-SA 4.0) <https://creativecommons.org/licenses/by-sa/4.0/>`_ is used for this manual, which is a free and open license. Though there are certain restrictions that come with this license you may in general freely reproduce it and even make changes to it. However, rather than distribute your own version of this manual, we would much prefer if you would send any corrections or changes to the Natron project.
+Tutorials
+---------
 
-The *Natron documentation authors* are:
+.. cards::
 
-- Alexandre Gauthier-Foichat
-- Ole-André Rodlie <rodlie@github>
-- Omar Brown
-- Frédéric Devernay <devernay@github>
-- Alexandre Bon <bonalex01dev@github>
-- <hellocatfood@github>
-- Marc-André Gasser <magdesign@github>
-- Huân Lê-Vương <lehuan5062@github>
-- Fahad Hasan Pathik <cgvirus@github>
+   solvfx/tut-first-comp | glow.jpg | Read, grade, glow, merge, write.
+   solvfx/tut-greenscreen | comp.jpg | Key, despill, edges, background.
+   solvfx/tut-cleanup | inpaint.jpg | Take a sign and a cable off a wall.
+   solvfx/tut-screen | drawing:surface | Follow a flat surface and put a picture on it.
+   solvfx/tut-depth | zdefocus.jpg | Depth pass, focus and lens effects.
+   solvfx/tut-retime | drawing:retime | Slow motion with new frames, and motion blur.
+   solvfx/tut-camera | drawing:tracking | Track the camera and place a 3D object.
+   solvfx/tut-projection | drawing:projection | Paint one frame, project it in 3D.
+   solvfx/tut-alltracker | drawing:grid | A texture that bends with cloth or skin.
+   solvfx/tut-particles | vortex.jpg | Sparks that hit the floor, in 2D and 3D.
+   solvfx/tut-deep | drawing:deep | Put things between smoke without holdouts.
+   solvfx/tut-splats | drawing:splats | A scanned place with 3D objects in it.
 
 .. toctree::
-    :maxdepth: 3
+   :hidden:
+   :caption: Start
 
-    solvfx/index.rst
-    guide/index.rst
-    _group.rst
-    devel/index.rst
-    maintainers/index.rst
+   solvfx/get-started
+   solvfx/interface
+   solvfx/viewer-timeline
+   solvfx/project
+   solvfx/shortcuts
+
+.. toctree::
+   :hidden:
+   :caption: Tutorials
+
+   solvfx/tut-first-comp
+   solvfx/tut-greenscreen
+   solvfx/tut-cleanup
+   solvfx/tut-screen
+   solvfx/tut-depth
+   solvfx/tut-retime
+   solvfx/tut-camera
+   solvfx/tut-projection
+   solvfx/tut-alltracker
+   solvfx/tut-particles
+   solvfx/tut-deep
+   solvfx/tut-splats
+
+.. toctree::
+   :hidden:
+   :caption: 2D
+
+   solvfx/roto
+   solvfx/keying
+   solvfx/look
+   solvfx/inpaint
+   solvfx/motion
+   solvfx/alltracker
+   solvfx/speed
+
+.. toctree::
+   :hidden:
+   :caption: 3D and deep
+
+   solvfx/3d
+   solvfx/camera-tracker
+   solvfx/particles
+   solvfx/splats
+   solvfx/deep
+
+.. toctree::
+   :hidden:
+   :caption: Reference
+
+   solvfx/apfx-nodes
+   Every node <_group>
+   solvfx/about
+
+.. toctree::
+   :hidden:
+   :caption: Engine manual
+
+   guide/index
+   devel/index
+   maintainers/index

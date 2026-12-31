@@ -884,9 +884,9 @@ APFXGrainFactory::describe(ImageEffectDescriptor& desc)
 void
 APFXGrainFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
 {
-    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false);
-    APFXOfx::defineRGBAClip(desc, "Plate", true)->setTemporalClipAccess(true);
-    APFXOfx::defineRGBAClip(desc, "Degrain", true)->setTemporalClipAccess(true);
+    APFXOfx::defineRGBAClip(desc, kOfxImageEffectSimpleSourceClipName, false, "The comp that gets the grain.");
+    APFXOfx::defineRGBAClip(desc, "Plate", true, "match: the original plate with its grain.")->setTemporalClipAccess(true);
+    APFXOfx::defineRGBAClip(desc, "Degrain", true, "match: the same plate without grain. Without it a simple degrain is made inside.")->setTemporalClipAccess(true);
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Grain");
@@ -923,6 +923,7 @@ APFXGrainFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         StringParamDescriptor* p = desc.defineStringParam("presetName");
+        p->setHint("Name for save preset.");
         p->setLabel("preset name");
         p->setLayoutHint(eLayoutHintNoNewLine, 1);
         p->setAnimates(false);
@@ -1010,6 +1011,7 @@ APFXGrainFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("output");
+        p->setHint("result: the comp with its grain. grain: only the grain, on grey. replace mask: where match puts new grain (white).");
         p->setLabel("output");
         p->appendOption("result");
         p->appendOption("grain (QC)");
@@ -1020,6 +1022,7 @@ APFXGrainFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     }
     {
         IntParamDescriptor* p = desc.defineIntParam("seed");
+        p->setHint("Another number, another grain pattern.");
         p->setLabel("seed");
         p->setDefault(0);
         p->setRange(0, 1000000);
