@@ -17,6 +17,7 @@
 
 #include "APFXOfxCommon.h"
 #include "APFXFFT.h"
+#include "APFXGpuImage.h"
 
 using namespace OFX;
 
@@ -35,6 +36,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _flt = fetchClip("Filter");
         _std.fetch(*this, true, true);
         _chan = fetchChoiceParam("filterChannel");
@@ -153,6 +155,17 @@ private:
                     todo.push_back(c);
                 }
             }
+            if ( _gpu.on() && (kw > 0) && (kh > 0) && !todo.empty() ) {
+                const float* each[4];
+                float gains[4];
+                for (int c = 0; c < 4; ++c) {
+                    each[c] = o.proc[c] ? k[shared ? 0 : c].data() : NULL;
+                    gains[c] = scale[shared ? 0 : c];
+                }
+                if ( APFXGpu::convolve(sp.d, sp.w, sp.h, win.x1 - sb.x1, win.y1 - sb.y1, each, gains, kw, kh, kcx, kcy, W, H, [this]() { return abort(); }, res.d) ) {
+                    todo.clear();
+                }
+            }
             for (size_t q = 0; q < todo.size() && kw > 0 && kh > 0 && W > 0 && H > 0; q += 2) {
                 if ( abort() ) {
                     break;
@@ -201,6 +214,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _flt;
     APFXOfx::StdParams _std;
@@ -230,6 +244,7 @@ APFXConvolveFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("Convolve");
+    APFXOfx::defineGpu(desc, page);
     APFXOfx::defineChannels(desc, page, true);
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("filterChannel");

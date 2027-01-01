@@ -46,6 +46,7 @@ struct Settings
     bool transparent = false;               // elements with an alpha: what is outside is empty. false: closed picture
     bool cubic = false;
     bool sharpen = false;                   // measured vectors: sharp borders between motions
+    bool gpu = false;                       // the pixels on the graphics card
 };
 
 struct Input
@@ -129,6 +130,16 @@ addMotion(Tile& t, const Vel& v, float s0, float s1, float tol, float z = 0.f)
     return false;
 }
 } // namespace detail
+
+// the last step on the graphics card (Gpu/APFXGpuMotion.cpp), not set in programs without it
+typedef bool (*GpuBlur)(const Input& in, const Settings& st, const std::vector<Vel>& vel, const std::vector<detail::Tile>& tiles, int TW, Plane& out);
+inline GpuBlur&
+gpuBlur()
+{
+    static GpuBlur f = NULL;
+
+    return f;
+}
 
 // velocities of soft and empty pixels at the edge of an element come from the solid pixels next to them
 inline void
@@ -431,6 +442,9 @@ motionBlur(const Input& in, const Settings& st, Plane& out, const ParallelFor& p
     }
 
     // ---- pixels
+    if ( st.gpu && gpuBlur() && gpuBlur()(in, st, *now, tiles, TW, out) ) {
+        return;
+    }
     pf([&](int r0, int r1) {
         struct Hit { float c[4]; float score, w; };
         struct Hole { float s, w; };

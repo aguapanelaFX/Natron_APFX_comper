@@ -47,7 +47,19 @@ struct Settings
     bool unpremult = false;       // rgb unpremultiplied (edges extended) while warping
     bool keepAlpha = false;
     bool clampAlpha = false;
+    bool gpu = false;
 };
+
+// the last step on the graphics card (Gpu/APFXGpuMotion.cpp), not set in programs without it
+typedef bool (*GpuBlend)(const std::vector<Plane>& work, const std::vector<bool>& have, const std::vector<const Field*>& V, int R, int br, const Settings& st,
+                         const Field& C, const Plane& now, Plane& out);
+inline GpuBlend&
+gpuBlend()
+{
+    static GpuBlend f = NULL;
+
+    return f;
+}
 
 // smoothed offset of a path sampled at offsets t[i] (t = 0 sample is the origin, value 0)
 inline float
@@ -117,7 +129,7 @@ smoothPath(const float* d, const float* t, const bool* ok, int n, int op, float 
 
 // working copy of a frame: unpremultiplied (with edge extension) and / or log
 inline Plane
-prepare(const Plane& src, const Settings& st, const ParallelFor& pf)
+prepare(const Plane& src, const Settings& st, const ParallelFor& pf, bool toLog)
 {
     Plane p = src;
     const size_t n = (size_t)p.w * p.h;
@@ -138,7 +150,7 @@ prepare(const Plane& src, const Settings& st, const ParallelFor& pf)
             }
         }
     }
-    if (st.logSpace) {
+    if (toLog) {
         pf([&](int y0, int y1) {
             for (size_t i = (size_t)y0 * p.w; i < (size_t)y1 * p.w; ++i) {
                 for (int c = 0; c < 3; ++c) {
@@ -163,11 +175,12 @@ vectorBlend(const std::vector<const Plane*>& frames, const std::vector<const Fie
     out.resize(W, H, 4);
     // working copies of the frames used for blending
     const int br = std::min(R, std::max(0, st.blendRadius));
+    bool card = st.gpu && gpuBlend() && !corr;  // the logarithm is made there
     std::vector<Plane> work(2 * R + 1);
     std::vector<bool> have(2 * R + 1, false);
     for (int k = -br; k <= br; ++k) {
         if ( frames[k + R] && ( (k == 0) || V[k + R] ) ) {
-            work[k + R] = prepare(*frames[k + R], st, pf);
+            work[k + R] = prepare(*frames[k + R], st, pf, st.logSpace && !card);
             have[k + R] = true;
         }
     }
@@ -214,6 +227,14 @@ vectorBlend(const std::vector<const Plane*>& frames, const std::vector<const Fie
         corr->resize(W, H, 4);
     }
     const bool smooth = !C.empty();
+    if (card) {
+        if ( gpuBlend()(work, have, V, R, br, st, C, *cur, out) ) {
+            return;
+        }
+        for (int k = -br; (k <= br) && st.logSpace; ++k) {
+            if (have[k + R]) { work[k + R] = prepare(*frames[k + R], st, pf, true); }
+        }
+    }
     pf([&](int y0, int y1) {
         std::vector<float> vals( (size_t)(2 * br + 1) * 4 );
         float tmp[4];

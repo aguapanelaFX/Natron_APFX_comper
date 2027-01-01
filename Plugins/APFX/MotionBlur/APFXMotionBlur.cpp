@@ -38,6 +38,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _vec = fetchClip("Vectors");
         _plate = fetchClip("Plate");
         _depth = fetchClip("Depth");
@@ -186,6 +187,7 @@ private:
             tr.scale = args.renderScale.x;
             tr.prm.detail = (float)_detail->getValueAtTime(t);
             tr.prm.smoothness = (float)_smooth->getValueAtTime(t);
+        tr.prm.gpu = _gpu.on();
             tr.pf = pf;
             const OfxRangeD c = watched()->getFrameRange();
             APFXFlow::Field f, b;
@@ -256,6 +258,7 @@ private:
         st.close = st.open + sh;
         st.maxSamples = std::max( 3, _samples->getValueAtTime(t) );
         st.transparent = element;
+        st.gpu = _gpu.on();
         if ( element && _edges->getValueAtTime(t) ) {
             APFXMotion::solidEdges(vel, src, 3, pf);
         }
@@ -302,6 +305,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _vec;
     Clip* _plate;
@@ -383,6 +387,7 @@ APFXMotionBlurFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnu
         c->setSupportsTiles(false);
     }
     PageParamDescriptor* page = desc.definePageParam("MotionBlur");
+    APFXOfx::defineGpu(desc, page);
     APFXOfx::defineDouble(desc, page, "shutter", "shutter", "How long the shutter is open, in frames. 0.5 = 180 degrees, 1 = 360 degrees.", 0.5, 0., 2., 0., 10.);
     choice(desc, page, "shutterOffset", "shutter offset", "centred: around the frame. start: opens at the frame. end: closes at the frame.", { "centred", "start", "end" });
     {

@@ -17,6 +17,19 @@ What helps
 - **Vector nodes**: *vector detail* 0.25 while you work, 0.5 for the final.
 - **3D**: *samples* 1 while you place things, 16 or more for the final.
 
+Graphics card
+-------------
+
+The heavy nodes have *use GPU if available* at the top of their panel, with the name of the card next to it. It is on at first.
+
+- Nodes: Defocus, ZDefocus, Convolve, ChromaticAberration, MotionBlur, MotionVectors, VectorWarp, VectorBlend, FlowRetime.
+- The picture is the same with and without it, apart from rounding. A render machine without a card makes the same picture.
+- It pays off with large pictures and long blurs. Small jobs stay on the processor by themselves.
+- To compare, turn on *Show Node Timings* and switch the box on and off.
+- When the card has too little memory or something goes wrong, the processor does the work.
+
+It needs the normal driver of an NVIDIA or AMD card, nothing else. Graphics inside of the processor are not used.
+
 Files on a server
 -----------------
 

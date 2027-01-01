@@ -22,6 +22,7 @@
 
 #include "APFXOfxCommon.h"
 #include "APFXLensOps.h"
+#include "APFXGpuImage.h"
 
 using namespace OFX;
 
@@ -70,6 +71,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _std.fetch(*this, true, false);
         _preset = fetchChoiceParam("preset");
         _mode = fetchChoiceParam("mode");
@@ -251,6 +253,22 @@ private:
         }
 
         APFXOps::Plane res(W, H, 4);
+        bool made = false;
+        if ( _gpu.on() ) {
+            APFXGpu::Fringes g;
+            g.cx = (float)pcx; g.cy = (float)pcy; g.halfDiag = (float)halfDiag; g.lateral = (float)lat; g.k2 = (float)k2; g.edge = (float)edge;
+            for (int c = 0; c < 3; ++c) {
+                const double v[6] = { xf[c].a, xf[c].b, xf[c].c, xf[c].d, xf[c].tx, xf[c].ty };
+                for (int i = 0; i < 6; ++i) { g.xf[c][i] = (float)v[i]; }
+            }
+            for (size_t i = 0; i < sScale.size(); ++i) {
+                g.samples.push_back( (float)sScale[i] );
+                for (int c = 0; c < 3; ++c) { g.samples.push_back( (float)sW[c][i] ); }
+            }
+            const float* planes[3] = { ch[0].d.data(), ch[1].d.data(), ch[2].d.data() };
+            res.d = in.d;       // keeps the alpha
+            made = APFXGpu::fringes(planes, W, H, g, [this]() { return abort(); }, res.d);
+        }
         pf([&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = 0; x < W; ++x) {
@@ -282,7 +300,7 @@ private:
                     o[3] = in.px(x, y)[3];
                 }
             }
-        }, H);
+        }, made ? 0 : H);
 
         APFXOfx::OutputArgs o;
         Image* mask = _std.get(t, o);
@@ -293,6 +311,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     APFXOfx::StdParams _std;
     ChoiceParam* _preset;
@@ -327,6 +346,7 @@ APFXChromaticAberrationFactory::describeInContext(ImageEffectDescriptor& desc, C
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("ChromaticAberration");
+    APFXOfx::defineGpu(desc, page);
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("preset");
         p->setHint("A starting point for the kind of lens: sets the values below. Change what you like afterwards.");

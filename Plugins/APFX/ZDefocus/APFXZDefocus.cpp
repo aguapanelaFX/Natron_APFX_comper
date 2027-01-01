@@ -19,6 +19,7 @@
 
 #include "APFXOfxCommon.h"
 #include "APFXDefocusMath.h"
+#include "APFXGpuImage.h"
 
 using namespace OFX;
 
@@ -38,6 +39,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _depth = fetchClip("Depth");
         _std.fetch(*this, true, false);
         _depthChan = fetchChoiceParam("depthChannel");
@@ -220,6 +222,15 @@ private:
             }
         }, bh);
         APFXDefocus::Buffer B;
+        if ( _gpu.on() && (bw > 0) && (bh > 0) && src->getPixelAddress(bx1, by1) && (src->getRowBytes() > 0) ) {
+            const APFXGpu::Region in = { (const float*)src->getPixelAddress(bx1, by1), (size_t)src->getRowBytes(), bx1, by1, bw, bh };
+            const APFXGpu::Window place = { win.x1, win.y1, ww, wh };
+            std::vector<float> made;
+            if ( APFXGpu::layeredDefocus(in, place, layer, from, to, nl, step, order, sp, [this]() { return abort(); }, made) ) {
+                accum.swap(made);
+                order.clear();  // all done
+            }
+        }
         for (int li : order) {
             if ( abort() ) {
                 break;
@@ -327,6 +338,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _depth;
     APFXOfx::StdParams _std;
@@ -365,6 +377,7 @@ APFXZDefocusFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnum)
     APFXOfx::defineRGBAClip(desc, kOfxImageEffectOutputClipName, false);
     APFXOfx::defineMaskClip(desc);
     PageParamDescriptor* page = desc.definePageParam("ZDefocus");
+    APFXOfx::defineGpu(desc, page);
     {
         ChoiceParamDescriptor* p = desc.defineChoiceParam("depthChannel");
         p->setHint("Channel of the depth input that holds the depth.");

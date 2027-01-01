@@ -183,7 +183,23 @@ struct Params
     float smoothness = 0.5f;   // 0 = raw patch vectors, 1 = very smooth fields
     int iterations = 10;       // Gauss-Newton steps per patch
     bool lookAround = true;    // searches farther where nothing fits (small things that move fast)
+    bool gpu = false;          // on the graphics card where that is faster (only in the plug-ins: see Gpu/APFXGpuMotion.cpp)
 };
+
+// the same steps on the graphics card. Not set in programs without it; false = the processor has to do it
+struct GpuSteps
+{
+    bool (*refine)(const Gray& I0, const Gray& I1, const Gray* W, Field& flow, std::vector<float>& conf, const Params& prm, bool finest);
+    bool (*between)(const Plane& A, const Plane& B, const std::vector<float>& g6, int fw, int fh, float scale, float a, int filter, Plane& out, Plane* seen);
+};
+
+inline GpuSteps&
+gpu()
+{
+    static GpuSteps g = { NULL, NULL };
+
+    return g;
+}
 
 typedef std::vector<Gray> Pyramid;
 
@@ -437,6 +453,9 @@ refineLevel(const Gray& I0, const Gray& I1, const Gray* W, Field& flow, std::vec
     if ( (w < 9) || (h < 9) ) {
         conf.assign( (size_t)w * h, 0.f );
 
+        return;
+    }
+    if ( prm.gpu && gpu().refine && gpu().refine(I0, I1, W, flow, conf, prm, finest) ) {
         return;
     }
     const int ps = 8, st = finest ? 3 : 4;
@@ -1012,7 +1031,7 @@ struct InterpDebug
 // channel count (premultiplied colours). fl: flows of the pair at any grid scale.
 inline void
 interpolate(const Plane& A, const Plane& B, const PairFlows& fl, float a, int filter, Plane& out,
-            const ParallelFor& pf, InterpDebug* dbg = NULL)
+            const ParallelFor& pf, InterpDebug* dbg = NULL, bool onGpu = false)
 {
     const Field& F01 = fl.f01;
     const Field& F10 = fl.f10;
@@ -1103,6 +1122,9 @@ interpolate(const Plane& A, const Plane& B, const PairFlows& fl, float a, int fi
         dbg->occlusion.resize(W, H, 2);
     }
     const float s = F01.scale, is = 1.f / s;
+    if ( onGpu && gpu().between && gpu().between(A, B, g6, fw, fh, s, a, filter, out, dbg ? &dbg->occlusion : NULL) ) {
+        return;
+    }
     pf([&](int y0, int y1) {
         std::vector<float> ca(c), cb(c);
         for (int y = y0; y < y1; ++y) {

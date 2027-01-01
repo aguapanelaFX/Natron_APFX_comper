@@ -28,17 +28,18 @@ endif
 
 DEFS = -DOFX_EXTENSIONS_NUKE -DOFX_EXTENSIONS_NATRON -DOFX_EXTENSIONS_VEGAS -DOFX_SUPPORTS_PARAMETRIC \
        -DOFX_SUPPORTS_MULTITHREAD -DOFX_SUPPORTS_OPENGLRENDER -DOFX_SUPPORTS_DIALOG -DOFX_EXTENSIONS_RESOLVE
-INCS = -I$(OFX_ROOT)/include -I$(OFX_ROOT)/Support/include -I$(OFX_ROOT)/Support/Plugins/include -INoise -IDefocus -ICommon -I$(OFX_ROOT)/include/nuke
+INCS = -I$(OFX_ROOT)/include -I$(OFX_ROOT)/Support/include -I$(OFX_ROOT)/Support/Plugins/include -INoise -IDefocus -ICommon -IGpu -I$(OFX_ROOT)/include/nuke
 CXXFLAGS += -std=c++11 $(OPTFLAG) $(CXXFLAGS_OS) $(DEFS) $(INCS) -Wall
 
 SUPPORT_SRC = $(addprefix $(OFX_ROOT)/Support/Library/, ofxsCore.cpp ofxsImageEffect.cpp ofxsInteract.cpp ofxsLog.cpp \
               ofxsMultiThread.cpp ofxsParams.cpp ofxsProperty.cpp ofxsPropertyValidation.cpp)
-SRC = Noise/APFXNoise.cpp Defocus/APFXDefocus.cpp EdgeExtend/APFXEdgeExtend.cpp Glow/APFXExpoGlow.cpp DifScreen/APFXDifScreen.cpp Copy/APFXCopy.cpp Retime/APFXRetime.cpp STMapGradient/APFXSTMapGradient.cpp Cryptomatte/APFXCryptomatte.cpp GradeEdge/APFXGradeEdge.cpp Vignette/APFXVignette.cpp Halation/APFXHalation.cpp ChromaticAberration/APFXChromaticAberration.cpp Toe/APFXToe.cpp Remove/APFXRemove.cpp Keyer/APFXKeyer.cpp Grain/APFXGrain.cpp Look/APFXLook.cpp Convolve/APFXConvolve.cpp ZDefocus/APFXZDefocus.cpp PMatte/APFXPMatte.cpp FlowRetime/APFXFlowRetime.cpp VectorBlend/APFXVectorBlend.cpp ScreenKey/APFXScreenKey.cpp ContactSheet/APFXContactSheet.cpp Crop/APFXCrop.cpp Despill/APFXDespill.cpp MotionVectors/APFXMotionVectors.cpp MotionBlur/APFXMotionBlur.cpp VectorWarp/APFXVectorWarp.cpp Inpaint/APFXInpaint.cpp Particles2D/APFXParticles2D.cpp AllTracker/APFXAllTracker.cpp AllTracker/APFXAllTrackerTools.cpp
+SRC = Noise/APFXNoise.cpp Defocus/APFXDefocus.cpp EdgeExtend/APFXEdgeExtend.cpp Glow/APFXExpoGlow.cpp DifScreen/APFXDifScreen.cpp Copy/APFXCopy.cpp Retime/APFXRetime.cpp STMapGradient/APFXSTMapGradient.cpp Cryptomatte/APFXCryptomatte.cpp GradeEdge/APFXGradeEdge.cpp Vignette/APFXVignette.cpp Halation/APFXHalation.cpp ChromaticAberration/APFXChromaticAberration.cpp Toe/APFXToe.cpp Remove/APFXRemove.cpp Keyer/APFXKeyer.cpp Grain/APFXGrain.cpp Look/APFXLook.cpp Convolve/APFXConvolve.cpp ZDefocus/APFXZDefocus.cpp PMatte/APFXPMatte.cpp FlowRetime/APFXFlowRetime.cpp VectorBlend/APFXVectorBlend.cpp ScreenKey/APFXScreenKey.cpp ContactSheet/APFXContactSheet.cpp Crop/APFXCrop.cpp Despill/APFXDespill.cpp MotionVectors/APFXMotionVectors.cpp MotionBlur/APFXMotionBlur.cpp VectorWarp/APFXVectorWarp.cpp Inpaint/APFXInpaint.cpp Particles2D/APFXParticles2D.cpp AllTracker/APFXAllTracker.cpp AllTracker/APFXAllTrackerTools.cpp \
+      Gpu/APFXGpu.cpp Gpu/APFXGpuImage.cpp Gpu/APFXGpuMotion.cpp
 
 BUILD = build-$(BUNDLE_ARCH)
 OBJS = $(addprefix $(BUILD)/, $(notdir $(SRC:.cpp=.o)) $(notdir $(SUPPORT_SRC:.cpp=.o)))
 
-vpath %.cpp . Noise Defocus EdgeExtend Glow DifScreen Copy Retime STMapGradient Cryptomatte GradeEdge Vignette Halation ChromaticAberration Toe Remove Keyer Grain Look Convolve ZDefocus PMatte FlowRetime VectorBlend ScreenKey ContactSheet Crop Despill MotionVectors MotionBlur VectorWarp Inpaint Particles2D AllTracker $(OFX_ROOT)/Support/Library
+vpath %.cpp . Noise Defocus EdgeExtend Glow DifScreen Copy Retime STMapGradient Cryptomatte GradeEdge Vignette Halation ChromaticAberration Toe Remove Keyer Grain Look Convolve ZDefocus PMatte FlowRetime VectorBlend ScreenKey ContactSheet Crop Despill MotionVectors MotionBlur VectorWarp Inpaint Particles2D AllTracker Gpu $(OFX_ROOT)/Support/Library
 
 all: APFX.ofx.bundle
 

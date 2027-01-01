@@ -32,6 +32,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _matte = fetchClip("Matte");
         _detail = fetchDoubleParam("vectorDetail");
         _smooth = fetchDoubleParam("smoothness");
@@ -84,6 +85,7 @@ private:
         tr.scale = args.renderScale.x;
         tr.prm.detail = (float)_detail->getValueAtTime(t);
         tr.prm.smoothness = (float)_smooth->getValueAtTime(t);
+        tr.prm.gpu = _gpu.on();
         tr.pf = APFXOfx::hostParallelFor();
         const OfxRangeD c = _src->getFrameRange();
         APFXFlow::Field f, b;
@@ -128,6 +130,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _matte;
     DoubleParam* _detail;
@@ -170,6 +173,7 @@ APFXMotionVectorsFactory::describeInContext(ImageEffectDescriptor& desc, Context
         c->setSupportsTiles(false);
     }
     PageParamDescriptor* page = desc.definePageParam("MotionVectors");
+    APFXOfx::defineGpu(desc, page);
     APFXOfx::defineDouble(desc, page, "vectorDetail", "vector detail",
                           "Resolution of the vectors: 1 = full (small details, slowest), 0.5 = half (default), 0.25 = quarter (fast).", 0.5, 0.1, 1., 0.05, 1.);
     APFXOfx::divider( APFXOfx::defineDouble(desc, page, "smoothness", "smoothness",

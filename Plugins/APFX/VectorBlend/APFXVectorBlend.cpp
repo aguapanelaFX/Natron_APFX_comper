@@ -39,6 +39,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _matte = fetchClip("Matte");
         _blendOn = fetchBooleanParam("enableBlending");
         _blendR = fetchIntParam("blendRadius");
@@ -187,6 +188,7 @@ private:
         Params prm;
         prm.detail = (float)_detail->getValueAtTime(t);
         prm.smoothness = (float)_smooth->getValueAtTime(t);
+        prm.gpu = _gpu.on();
         auto frameData = [&](double f) -> FrameData& {
             FrameData& d = fs.frame(f);
             if ( (matteUse != eMatteNone) && d.weights.d.empty() ) {
@@ -247,6 +249,7 @@ private:
         st.unpremult = _unpremult->getValueAtTime(t);
         st.keepAlpha = _keepAlpha->getValueAtTime(t);
         st.clampAlpha = _clampAlpha->getValueAtTime(t);
+        st.gpu = _gpu.on();
 
         Plane res, corr;
         const int output = _output->getValueAtTime(t);
@@ -302,6 +305,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _matte;
     BooleanParam* _blendOn;
@@ -390,6 +394,7 @@ APFXVectorBlendFactory::describeInContext(ImageEffectDescriptor& desc, ContextEn
         c->setSupportsTiles(false);
     }
     PageParamDescriptor* page = desc.definePageParam("VectorBlend");
+    APFXOfx::defineGpu(desc, page);
 #ifdef OFX_EXTENSIONS_NATRON
     {
         StringParamDescriptor* p = desc.defineStringParam(kNatronOfxParamStringSublabelName);

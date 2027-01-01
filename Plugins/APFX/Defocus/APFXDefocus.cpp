@@ -22,6 +22,8 @@
 #include "ofxNatron.h"
 
 #include "APFXDefocusMath.h"
+#include "APFXGpuImage.h"
+#include "APFXOfxCommon.h"
 
 #ifndef OVERRIDE
 #define OVERRIDE override
@@ -89,6 +91,7 @@ public:
     {
         _dstClip = fetchClip(kOfxImageEffectOutputClipName);
         _srcClip = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _maskClip = fetchClip("Mask");
         _processR = fetchBooleanParam(kNatronOfxParamProcessR);
         _processG = fetchBooleanParam(kNatronOfxParamProcessG);
@@ -209,6 +212,7 @@ private:
     void render(const RenderArguments& args) OVERRIDE FINAL;
 
     Clip* _dstClip;
+    APFXOfx::GpuParam _gpu;
     Clip* _srcClip;
     Clip* _maskClip;
     BooleanParam* _processR;
@@ -285,7 +289,16 @@ APFXDefocusPlugin::render(const RenderArguments& args)
     }
     const int bx1 = std::max(sb.x1, win.x1 - K.rx), bx2 = std::min(sb.x2, win.x2 + K.rx);
     const int by1 = std::max(sb.y1, win.y1 - K.ry), by2 = std::min(sb.y2, win.y2 + K.ry);
-    if ( src && (bx2 > bx1) && (by2 > by1) ) {
+    std::vector<float> done;    // the whole window, from the graphics card
+    if ( _gpu.on() && src && (bx2 > bx1) && (by2 > by1) && src->getPixelAddress(bx1, by1) && (src->getRowBytes() > 0) ) {
+        const APFXGpu::Region from = { (const float*)src->getPixelAddress(bx1, by1), (size_t)src->getRowBytes(), bx1, by1, bx2 - bx1, by2 - by1 };
+        const APFXGpu::Window to = { win.x1, win.y1, win.x2 - win.x1, win.y2 - win.y1 };
+        const APFXGpu::DefocusLook look = { extend, hiTh, hiBoost, gammaBias };
+        if ( !APFXGpu::defocus(from, to, K, look, [this]() { return abort(); }, done) ) {
+            done.clear();
+        }
+    }
+    if ( done.empty() && src && (bx2 > bx1) && (by2 > by1) ) {
         B.allocate(bx1, by1, bx2 - bx1, by2 - by1);
         // 1) copy + highlight boost + gamma bias, 2) prefix sums (parallel by rows)
         Job prep([&](unsigned id, unsigned n) {
@@ -327,13 +340,17 @@ APFXDefocusPlugin::render(const RenderArguments& args)
             if ( abort() ) {
                 break;
             }
-            APFXDefocus::convolveRow(B, K, extend, y, win.x1, win.x2, acc.data());
+            if ( done.empty() ) {
+                APFXDefocus::convolveRow(B, K, extend, y, win.x1, win.x2, acc.data());
+            }
+            const float* line = done.empty() ? acc.data() : &done[(size_t)(y - win.y1) * (win.x2 - win.x1) * 4];
+            const bool final = !done.empty();
             float* d = (float*)dst->getPixelAddress(win.x1, y);
             if (!d) {
                 continue;
             }
             for (int x = win.x1; x < win.x2; ++x, d += 4) {
-                const float* a = &acc[(size_t)(x - win.x1) * 4];
+                const float* a = line + (size_t)(x - win.x1) * 4;
                 const float* s = src ? (const float*)src->getPixelAddress(x, y) : NULL;
                 float m = mix;
                 if (mask) {
@@ -345,8 +362,8 @@ APFXDefocusPlugin::render(const RenderArguments& args)
                     m *= std::max(0.f, std::min(1.f, mv));
                 }
                 for (int c = 0; c < 4; ++c) {
-                    float b = a[c] * inv;
-                    if ( (c < 3) && (gammaBias != 1.f) && (b > 0.f) ) {
+                    float b = final ? a[c] : a[c] * inv;
+                    if ( !final && (c < 3) && (gammaBias != 1.f) && (b > 0.f) ) {
                         b = std::pow(b, invGamma);
                     }
                     const float o = s ? s[c] : 0.f;
@@ -409,6 +426,7 @@ APFXDefocusPluginFactory::describeInContext(ImageEffectDescriptor& desc, Context
     maskClip->setIsMask(true);
 
     PageParamDescriptor* page = desc.definePageParam("Defocus");
+    APFXOfx::defineGpu(desc, page);
 
     const char* chNames[4] = { kNatronOfxParamProcessR, kNatronOfxParamProcessG, kNatronOfxParamProcessB, kNatronOfxParamProcessA };
     const char* chLabels[4] = { "red", "green", "blue", "alpha" };

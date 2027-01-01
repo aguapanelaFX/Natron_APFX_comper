@@ -390,6 +390,7 @@ struct Step
     const Gray* refHalf = NULL;
     bool lock = true;
     float smoothness = 0.5f;
+    bool gpu = false;
 };
 
 // map of the frame from the map of its neighbour. F: frame -> neighbour, B: neighbour -> frame
@@ -448,6 +449,7 @@ step(const Map& before, const Field& F, const Field& B, const Step& s, const Par
     prm.smoothness = std::max(0.5f, s.smoothness);
     prm.iterations = 6;
     prm.lookAround = false;     // small corrections only
+    prm.gpu = s.gpu;
     if (s.nowHalf) {
         const Gray wh = APFXFlow::half(W, pf);
         d.resize(wh.w, wh.h, 2.f);

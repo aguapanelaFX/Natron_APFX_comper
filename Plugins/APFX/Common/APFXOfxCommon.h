@@ -21,6 +21,7 @@
 #include "ofxsMultiThread.h"
 #include "ofxNatron.h"
 
+#include "APFXGpu.h"
 #include "APFXImageOps.h"
 
 #ifndef OVERRIDE
@@ -259,6 +260,47 @@ defineBool(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page, con
 
     return p;
 }
+
+// "use GPU if available" and the name of the card next to it, first thing in the panel of the nodes that have a GPU version
+inline void
+defineGpu(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page)
+{
+    {
+        OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("useGpu");
+        p->setLabel("use GPU if available");
+        p->setHint("On: the heavy part of this node runs on the graphics card. Without a card, with too little memory on it, or for small jobs the processor "
+                   "does it. The picture is the same either way, apart from rounding. Switch it off to compare the speed.");
+        p->setDefault(true);
+        p->setAnimates(false);
+        p->setLayoutHint(OFX::eLayoutHintNoNewLine, 1);
+        page->addChild(*p);
+    }
+    {
+        OFX::StringParamDescriptor* p = desc.defineStringParam("gpuName");
+        p->setLabel("");
+        p->setHint("The graphics card that is used.");
+        p->setStringType(OFX::eStringTypeLabel);
+        p->setDefault("");
+        p->setAnimates(false);
+        p->setEvaluateOnChange(false);
+        p->setIsPersistent(false);
+        p->setLayoutHint(OFX::eLayoutHintDivider);
+        page->addChild(*p);
+    }
+}
+
+struct GpuParam
+{
+    OFX::BooleanParam* use = NULL;
+
+    void fetch(OFX::ImageEffect& fx)
+    {
+        use = fx.fetchBooleanParam("useGpu");
+        const std::string& n = APFXGpu::deviceName();
+        fx.fetchStringParam("gpuName")->setValue( n.empty() ? std::string("no GPU found") : n );
+    }
+    bool on() const { return use && use->getValue(); }
+};
 
 // fetches the standard output arguments (channels, mask, mix) of an instance
 struct StdParams

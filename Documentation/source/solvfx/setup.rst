@@ -6,7 +6,7 @@ Computer
 
 - Windows 10 or 11, 64 bit.
 - 16 GB of memory work, 32 GB or more is better for 4K, deep and splats.
-- A graphics card with OpenGL 3.3 for the viewer and the 3D view. Nodes work on the processor: more cores, faster.
+- A graphics card with OpenGL 3.3 for the viewer and the 3D view. Most nodes work on the processor: more cores, faster. The heavy ones can use the card, see :doc:`speed`.
 - A fast disk (SSD) for the cache and for local copies.
 
 Preferences

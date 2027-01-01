@@ -159,6 +159,7 @@ public:
                 const PairPtr p = pair(now, before);
                 APFXVectors::Step s;
                 s.smoothness = prm.smoothness;
+                s.gpu = prm.gpu;
                 s.lock = lock && plate && plate->isConnected();
                 FramePtr a, r;
                 if (s.lock) {

@@ -52,6 +52,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _matte = fetchClip("Matte");
         _timing = fetchChoiceParam("timing");
         _inF = fetchIntParam("inputFirst");
@@ -280,6 +281,7 @@ private:
         Params p;
         p.detail = (float)_detail->getValueAtTime(t);
         p.smoothness = (float)_smooth->getValueAtTime(t);
+        p.gpu = _gpu.on();
 
         return p;
     }
@@ -462,7 +464,7 @@ private:
                 return;
             }
             InterpDebug dbg;
-            interpolate(A, B, *fl, (float)a, filter, out, pf, occ ? &dbg : NULL);
+            interpolate(A, B, *fl, (float)a, filter, out, pf, occ ? &dbg : NULL, prm.gpu);
             if (occ) {
                 occ->resize(A.w, A.h, 4);
                 for (size_t i = 0; i < (size_t)A.w * A.h; ++i) {
@@ -502,7 +504,7 @@ private:
         }
         Plane fg, bg;
         interpolate(fA, fB, *flFg, (float)a, filter, fg, pf);
-        interpolate(A, B, *flBg, (float)a, filter, bg, pf, NULL);
+        interpolate(A, B, *flBg, (float)a, filter, bg, pf, NULL, prm.gpu);
         out.resize(A.w, A.h, 4);
         for (size_t i = 0; i < (size_t)A.w * A.h; ++i) {
             const float m = std::max( 0.f, std::min(1.f, fg.d[i * 5 + 4]) );
@@ -575,6 +577,7 @@ private:
     }
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _matte;
     ChoiceParam* _timing;
@@ -696,6 +699,7 @@ APFXFlowRetimeFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnu
         c->setSupportsTiles(false);
     }
     PageParamDescriptor* page = desc.definePageParam("FlowRetime");
+    APFXOfx::defineGpu(desc, page);
 #ifdef OFX_EXTENSIONS_NATRON
     {
         StringParamDescriptor* p = desc.defineStringParam(kNatronOfxParamStringSublabelName);

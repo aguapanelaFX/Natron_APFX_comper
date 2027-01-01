@@ -33,6 +33,7 @@ public:
     {
         _dst = fetchClip(kOfxImageEffectOutputClipName);
         _src = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        _gpu.fetch(*this);
         _plate = fetchClip("Plate");
         _vec = fetchClip("Vectors");
         _matte = fetchClip("Matte");
@@ -332,6 +333,7 @@ private:
         tr.scale = args.renderScale.x;
         tr.prm.detail = (float)_detail->getValueAtTime(t);
         tr.prm.smoothness = (float)_smooth->getValueAtTime(t);
+        tr.prm.gpu = _gpu.on();
         tr.lock = _lock->getValueAtTime(t);
         tr.pf = APFXOfx::hostParallelFor();
         tr.stop = [this]() { return abort(); };
@@ -357,6 +359,7 @@ private:
     typedef APFXVectors::MapPtr MapPtr;
 
     Clip* _dst;
+    APFXOfx::GpuParam _gpu;
     Clip* _src;
     Clip* _plate;
     Clip* _vec;
@@ -416,6 +419,7 @@ APFXVectorWarpFactory::describeInContext(ImageEffectDescriptor& desc, ContextEnu
         c->setSupportsTiles(false);
     }
     PageParamDescriptor* page = desc.definePageParam("VectorWarp");
+    APFXOfx::defineGpu(desc, page);
 #ifdef OFX_EXTENSIONS_NATRON
     {
         StringParamDescriptor* p = desc.defineStringParam(kNatronOfxParamStringSublabelName);
